@@ -78,7 +78,7 @@ The mod already hooks `ProcessEvent`, so it can call all of these from the game 
 
 - **Video:** `IDXGISwapChain::Present`/`Present1` hook (vtable from a throwaway swap chain). The
   back buffer goes through a 3-deep staging ring and is read back two frames late (no GPU stall),
-  stamped with QPC, resampled to constant 60 fps (gaps repeat the last frame, surplus frames are
+  stamped with QPC, resampled to constant 30 fps by default (gaps repeat the last frame, surplus frames are
   dropped, both counted) and piped to ffmpeg. The GPU is AMD (no NVENC): x264 `ultrafast -qp 0
   yuv420p` runs at ~3x real time on 16 cores, so the capture is already the service codec.
   Only the game's back buffer is captured: overlays, other windows and the taskbar never appear.

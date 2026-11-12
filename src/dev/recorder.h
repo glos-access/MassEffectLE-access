@@ -22,15 +22,20 @@
 
 namespace Recorder {
 
+/// Every recording's file name starts with this (added when missing), so the files say which
+/// game they come from once they leave this machine.
+inline constexpr const char* kFilePrefix = "me1le_";
+
 using HookInstaller = bool (*)(const char* name, void* target, void* detour, void** original);
 
 /// Hook Present/Present1 (vtable taken from a throwaway swap chain). Call once at attach.
 bool Init(HookInstaller install);
 
 struct Options {
-    std::string base;    // output path without extension: <base>.mkv, .wav, .marks.tsv, .json
+    std::string base;    // output path without extension: <base>.mkv, .wav, .marks.tsv, .txt;
+                         // the file name always gets the kFilePrefix
     std::string ffmpeg;  // ffmpeg.exe (empty: search PATH)
-    int fps = 60;
+    int fps = 30;        // 30: the audio-description deliverable's rate, half the size of 60
     std::string videoArgs = "-c:v libx264 -preset ultrafast -qp 0 -pix_fmt yuv420p";
 };
 

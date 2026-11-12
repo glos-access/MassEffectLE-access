@@ -655,8 +655,14 @@ std::string Start(const Options& options)
 
     auto s = std::make_shared<Session>();
     s->opt = options;
-    s->marks = _wfopen(Widen(options.base + ".marks.tsv").c_str(), L"w");
-    if (!s->marks) return "error: cannot write " + options.base + ".marks.tsv (does the folder exist?)\n";
+    {
+        const size_t slash = s->opt.base.find_last_of("/\\");
+        const size_t name = slash == std::string::npos ? 0 : slash + 1;
+        if (s->opt.base.compare(name, strlen(kFilePrefix), kFilePrefix) != 0)
+            s->opt.base.insert(name, kFilePrefix);
+    }
+    s->marks = _wfopen(Widen(s->opt.base + ".marks.tsv").c_str(), L"w");
+    if (!s->marks) return "error: cannot write " + s->opt.base + ".marks.tsv (does the folder exist?)\n";
     s->previousMute = Speech::Muted();
     Speech::SetMuted(true);
     s->audioStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -667,8 +673,8 @@ std::string Start(const Options& options)
     s->audio = std::thread(AudioThread, s);
     gSession = s;
     gRecording.store(true, std::memory_order_release);
-    LOG_INFO("Recorder: start %s", options.base.c_str());
-    return "recording " + options.base + "\n";
+    LOG_INFO("Recorder: start %s", s->opt.base.c_str());
+    return "recording " + s->opt.base + "\n";
 }
 
 std::string Stop()

@@ -525,7 +525,7 @@ const char* kUsage =
     "                               proc, below claims, works backgrounded); &hold= &gap= ms\n"
     "  GET  /mute?on=1|0            mute the mod's own speech (cutscene capture)\n"
     "  GET  /screenshot[?path=&foreground=0&output=N]  PNG of the game's monitor\n"
-    "  GET  /record?out=<base>[&ffmpeg=<exe>&fps=60&vargs=<ffmpeg video args>]  start recording\n"
+    "  GET  /record?out=<base>[&ffmpeg=<exe>&fps=30&vargs=<ffmpeg video args>]  start recording (name gets me1le_)\n"
     "  GET  /option?id=N[&set=V]    BioGamerProfile option (5 = subtitles), in memory\n"
     "  GET  /record?mark=<text> | /record?stop=1 | /record   marker, stop + summary, status\n";
 
@@ -566,7 +566,7 @@ std::string Route(const Request& req, int& status)
             Recorder::Options o;
             o.base = QueryParam(req.query, "out");
             o.ffmpeg = QueryParam(req.query, "ffmpeg");
-            o.fps = static_cast<int>(QueryInt(req.query, "fps", 60));
+            o.fps = static_cast<int>(QueryInt(req.query, "fps", 30));
             const std::string args = QueryParam(req.query, "vargs");
             if (!args.empty()) o.videoArgs = args;
             // Subtitles are kept out of the picture by hiding the subtitle movie clip each frame

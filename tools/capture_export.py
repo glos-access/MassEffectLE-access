@@ -18,6 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+PREFIX = "me1le_"  # src/dev/recorder.h kFilePrefix
+
 
 def read_marks(path):
     marks = []
@@ -61,6 +63,8 @@ def main():
     args = ap.parse_args()
 
     base = Path(args.base)
+    if not base.with_suffix(".mkv").exists() and not base.name.startswith(PREFIX):
+        base = base.with_name(PREFIX + base.name)  # the recorder adds the prefix to every capture
     video, audio = base.with_suffix(".mkv"), base.with_suffix(".wav")
     for p in (video, audio):
         if not p.exists():
