@@ -88,12 +88,23 @@ void Shutdown() {
     (void)prism_set_log_handler(PrismLogHandler{nullptr, nullptr});
 }
 
+namespace {
+std::atomic<SpeakObserver> sObserver{nullptr};
+std::atomic<bool> sMuted{false};
+} // namespace
+
+void SetObserver(SpeakObserver observer) { sObserver.store(observer); }
+void SetMuted(bool muted) { sMuted.store(muted); }
+bool Muted() { return sMuted.load(); }
+
 void Speak(const std::string& text, bool interrupt) {
     if (text.empty()) return;
+    if (SpeakObserver obs = sObserver.load()) obs(text);
     std::lock_guard lock(sMutex);
     if (!sCtx) return;
 
-    LOG_INFO("Speak: \"%s\"", text.c_str());
+    LOG_INFO("Speak: \"%s\"%s", text.c_str(), sMuted.load() ? " (muted)" : "");
+    if (sMuted.load()) return;
 
     if (sRebindRequested.exchange(false, std::memory_order_relaxed) || !sBackend)
         RebindBackend();

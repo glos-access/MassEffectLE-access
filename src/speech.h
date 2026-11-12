@@ -14,4 +14,13 @@ void Shutdown();
 void Speak(const std::string& text, bool interrupt = false);
 void Silence();
 
+/// Dev harness: called with every text handed to Speak (before muting), on the caller's thread.
+using SpeakObserver = void (*)(const std::string& text);
+void SetObserver(SpeakObserver observer);
+
+/// While muted, Speak logs and reports to the observer but says nothing — cutscene capture must
+/// not record the mod's own voice.
+void SetMuted(bool muted);
+bool Muted();
+
 } // namespace Speech

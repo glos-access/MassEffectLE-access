@@ -7,3 +7,4 @@ compile_commands.json
 # Research material: third-party tool sources, extracted game assets (SWFs, scripts, TLK
 # dumps), decompiler output. Local only — never shipped, never committed.
 /reference/
+__pycache__/

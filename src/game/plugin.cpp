@@ -101,12 +101,18 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 // The SDK-facing half of the GameUI interface (src/game/game_ui.h) — it needs the SDK and
 // ProcessEvent_orig, so it is compiled as part of this translation unit.
 #include "game_ui_impl.inl"
+#include "dev_host_impl.inl"
 
 namespace {
 
 void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void* Result) {
 #ifdef LE1ACCESS_TRACE_EVENTS
     if (Function) TraceEvent(Context, Function);
+#endif
+#ifdef LE1ACCESS_DEVSERVER
+    DevHost::ObserveEvent(Context, Function);
+    if (Function && Function == gViewportTick)
+        DevServer::Pump();
 #endif
     GameUI::ObserveEvent(Context, Function);
     ResolveTickFunction();
@@ -142,12 +148,28 @@ SPI_IMPLEMENT_ATTACH
     if (Speech::Init())
         Speech::Speak(Vocab::Loaded);
 
+#ifdef LE1ACCESS_DEVSERVER
+    {
+        // The marker file sits beside the .asi; resolve our own module, not the working directory.
+        HMODULE self = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&ProcessEvent_hook), &self);
+        char path[MAX_PATH] = {};
+        GetModuleFileNameA(self, path, MAX_PATH);
+        std::string dir(path);
+        DevServer::Start(dir.substr(0, dir.find_last_of("\\/")));
+    }
+#endif
+
     return true;
 }
 
 SPI_IMPLEMENT_DETACH
 {
     LOG_INFO("LE1Access detaching");
+#ifdef LE1ACCESS_DEVSERVER
+    DevServer::Stop();
+#endif
     InputArbiter::Shutdown();
     Speech::Shutdown();
     CrashLog::Uninstall();

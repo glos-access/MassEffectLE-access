@@ -110,6 +110,11 @@ void OnTick();
 /// and speaks, the game executes the same key it would have got without us.
 bool InjectKey(uint8_t vk);
 
+/// Dev harness (/input?mode=graph): queue a synthetic event straight into the claim that owns
+/// (vk, mods), exactly as if the window procedure had swallowed it. Returns false when no active
+/// claim matches — that chord would have reached the game. Any thread (the queue is locked).
+bool InjectSynthetic(const KeyEvent& e);
+
 /// Restore the original window procedure (only if ours is still the current one).
 void Shutdown();
 

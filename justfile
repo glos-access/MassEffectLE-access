@@ -7,6 +7,8 @@ game_dir := env_var_or_default("MELE_GAME_DIR", "C:/Program Files (x86)/Steam/st
 build_dir := "build/ninja"
 config := "Release"
 trace := "ON"
+# Dev harness compiled in (docs/dev-harness.md); it still needs `just arm` to listen.
+devserver := "ON"
 
 # The MSVC toolchain is pinned here. Ninja needs cl.exe, link.exe and lib.exe on PATH, which only a
 # Developer environment provides, so every cmake step enters one first.
@@ -23,7 +25,7 @@ go: kill deploy run
 
 # Configure the CMake build tree (Ninja, single-config: pass config=Debug for a debug tree).
 configure:
-    {{ devshell }} cmake -B {{ build_dir }} -S . -G Ninja -DCMAKE_BUILD_TYPE={{ config }} -DMELE_GAME_DIR="{{ game_dir }}" -DLE1ACCESS_TRACE_EVENTS={{ trace }}
+    {{ devshell }} cmake -B {{ build_dir }} -S . -G Ninja -DCMAKE_BUILD_TYPE={{ config }} -DMELE_GAME_DIR="{{ game_dir }}" -DLE1ACCESS_TRACE_EVENTS={{ trace }} -DLE1ACCESS_DEVSERVER={{ devserver }}
 
 [private]
 configured:
@@ -62,3 +64,44 @@ log:
 # Print the ASI loader's log.
 proxylog:
     Get-Content "{{ win64 }}/bink2w64_proxy.log"
+
+# ---- dev harness (docs/dev-harness.md) ----------------------------------------------------------
+
+dev_port := "8775"
+# System32 curl: the MSYS2 curl on PATH mangles URL arguments.
+curl := '& "$env:SystemRoot/System32/curl.exe" -s'
+
+# Write the runtime marker so the next launch starts the dev server.
+arm:
+    Set-Content -Path "{{ win64 }}/ASI/LE1Access.devserver" -Value "{{ dev_port }}"
+
+# Remove the marker: the next launch starts no server.
+disarm:
+    Remove-Item "{{ win64 }}/ASI/LE1Access.devserver" -ErrorAction SilentlyContinue; exit 0
+
+# Any endpoint: just dev 'status' / just dev 'plot?kind=bool&id=812'
+dev path="health":
+    {{ curl }} "http://127.0.0.1:{{ dev_port }}/{{ path }}"
+
+dev-health:
+    {{ curl }} "http://127.0.0.1:{{ dev_port }}/health"
+
+dev-status:
+    {{ curl }} "http://127.0.0.1:{{ dev_port }}/status"
+
+dev-log tail="50":
+    {{ curl }} "http://127.0.0.1:{{ dev_port }}/log?tail={{ tail }}"
+
+dev-speech since="0":
+    {{ curl }} "http://127.0.0.1:{{ dev_port }}/speech?since={{ since }}"
+
+# Console command (POSTed, so no URL encoding): just dev-exec "AT BIOA_STA00"
+dev-exec cmd:
+    {{ curl }} --data-binary "{{ cmd }}" "http://127.0.0.1:{{ dev_port }}/exec"
+
+# Keys: just dev-input "Down,Enter" [graph|game]
+dev-input keys mode="":
+    {{ curl }} "http://127.0.0.1:{{ dev_port }}/input?keys={{ keys }}&mode={{ mode }}"
+
+dev-shot:
+    {{ curl }} "http://127.0.0.1:{{ dev_port }}/screenshot"

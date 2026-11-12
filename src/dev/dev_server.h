@@ -1,0 +1,72 @@
+#pragma once
+
+// Dev harness: a loopback HTTP server for observing and driving the live game without eyes or
+// hands on it — the LE1 sibling of the XCOM2 (8774), RTAccess (8772) and CyberAccess (8773)
+// harnesses. Manual: docs/dev-harness.md.
+//
+// Double-gated. Compile: -DLE1ACCESS_DEVSERVER=ON (the justfile's `devserver` variable); OFF means
+// none of this is built and a release .asi holds no socket code. Runtime: the marker file
+// `Binaries/Win64/ASI/LE1Access.devserver` (optional first line = port), written by `just arm`.
+//
+// Threading: the accept thread owns the socket and never touches engine memory. Engine work is
+// queued as a job that Pump() runs on the GAME thread (the viewport tick). /health, /log,
+// /speech, SendInput /input and /screenshot answer off-thread, so they keep working while the
+// game thread is the broken thing.
+
+#ifdef LE1ACCESS_DEVSERVER
+
+#include <string>
+#include <vector>
+
+namespace DevServer {
+
+void Start(const std::string& asiDir);
+void Stop();
+
+/// Game thread, once per frame: runs queued jobs and stamps the liveness clock.
+void Pump();
+
+} // namespace DevServer
+
+// The engine half, implemented in src/game/dev_host_impl.inl (the SDK translation unit).
+// GAME THREAD ONLY, every function.
+namespace DevHost {
+
+/// Map, player pawn location, cinematic state, plot sanity.
+std::string Status();
+
+/// PlayerController.ConsoleCommand(cmd) — the exec functions of BioCheatManager included
+/// (`AT <area> <start>`, `InitPlotManagerValueByIndex`, `CauseEvent`, `StreamLevelIn`, ...).
+std::string Console(const std::string& cmd);
+
+/// Plot variable read, or write when `set` is non-empty. kind: bool | int | float.
+std::string Plot(const std::string& kind, int index, const std::string& set);
+
+/// Fire every live SeqEvent_RemoteEvent named `name` (case-insensitive), as
+/// SeqAct_ActivateRemoteEvent would.
+std::string RemoteEvent(const std::string& name);
+
+/// Set a named world streaming state (as BioSeqAct_SetStreamingState does), or with an empty
+/// name list every state the world's BioTriggerStreams declare plus the enabled ones.
+std::string Stream(const std::string& state, bool on);
+
+/// Live objects whose class name contains `classFilter` and whose full path contains
+/// `pathFilter` (both case-insensitive), at most `limit`.
+std::string Objects(const std::string& classFilter, const std::string& pathFilter, int limit);
+
+/// ProcessEvent trace: record every call whose function name contains one of the watched
+/// substrings (case-insensitive). Empty list = off. Read back with TraceSince.
+void SetTraceWatch(const std::vector<std::string>& substrings);
+std::string TraceWatchList();
+
+/// Called from the ProcessEvent hook for every event. Cheap when no watch is set.
+void ObserveEvent(void* object, void* function);
+
+} // namespace DevHost
+
+// Trace ring shared by the two halves (dev_server.cpp owns it; the host appends to it).
+namespace DevServer {
+void RecordTrace(const std::string& line);
+}
+
+#endif // LE1ACCESS_DEVSERVER

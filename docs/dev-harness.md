@@ -1,0 +1,51 @@
+# Dev harness — the loopback server and how to drive it
+
+Loopback HTTP server for observing and driving the live game, sibling of the XCOM2 (8774),
+RTAccess (8772) and CyberAccess (8773) harnesses; this one owns **8775**. Source: `src/dev/`
+(server, screenshot) and `src/game/dev_host_impl.inl` (the engine half, compiled into the SDK
+translation unit).
+
+**Double-gated.** Compile: `-DLE1ACCESS_DEVSERVER=ON` (the justfile's `devserver` variable, ON for
+the local tree; a release tree leaves it OFF and the `.asi` holds no socket code). Runtime: the
+marker file `Game/ME1/Binaries/Win64/ASI/LE1Access.devserver` (optional first line = port), written
+by `just arm`, removed by `just disarm`. A file rather than an env var: neither Steam nor `just run`
+passes our environment to the game.
+
+**Threading.** The accept thread owns the socket and never touches engine memory. Engine-facing
+endpoints queue a job that `DevServer::Pump()` runs on the game thread, at the
+`GameViewportClient.Tick` ProcessEvent (once per frame, menus included). `/health`, `/log`,
+`/speech`, `/trace`, `/mute`, `/screenshot` and SendInput `/input` answer off-thread, so they work
+while the game thread is the broken thing. A game-thread `[timeout]` means the game is not ticking
+(loading screen, Bink movie, hang): check `pump-age-ms` in `/health` first.
+
+⛔ **Shared-harness rule:** do not drive the live game while another session or the user is
+testing in it. Ask first.
+
+## Endpoints
+
+| Endpoint | Thread | What |
+|---|---|---|
+| `/health` | off | `.asi` mtime (is the new build the one running?), port, `pump-age-ms`, speech mute |
+| `/log?since=N&tail=N` | off | the ASI log ring (2000 lines), cursor-paged |
+| `/speech?since=N` | off | everything `Speech::Speak` was handed, muted or not |
+| `/status` | game | map, world, player controller (cinematic flag, cheat manager), pawn location, plot table, navigator recipe, current subtitle, conversation panel, every GUI panel with focus/modal/visible |
+| `/exec?cmd=…` (or POST body) | game | `PlayerController.ConsoleCommand`: every `exec function` of `BioCheatManager`/`CheatManager` — `AT <area> [start]`, `InitPlotManagerValueByIndex`, `CauseEvent`, `StreamLevelIn`, `BioSaveGame`/`BioLoadGame`, `slomo`, ... Returns ConsoleCommand's string (often empty: exec output goes to the game log) |
+| `/plot?kind=bool\|int\|float&id=N[&set=V]` | game | read/write a plot variable (`BioGlobalVariableTable`); names in `reference/extracted/plotdb/le1.json` |
+| `/remote?name=E` | game | `CheckActivate` every live `SeqEvent_RemoteEvent` named E (what `SeqAct_ActivateRemoteEvent` does). Says per listener fired/refused; none found = its level is not streamed in |
+| `/stream[?state=S&on=1\|0]` | game | set a world streaming state exactly as `BioSeqAct_SetStreamingState` does (borrows a live op, runs its own `Activated`). Bare: every state the world's `BioTriggerStream`s declare, and the enabled ones |
+| `/objects?class=X&path=Y&limit=N` | game | live objects by class-name / full-path substring, with addresses |
+| `/trace?watch=a,b` / `/trace?since=N` | off | record every ProcessEvent whose function name contains a or b (with the object it ran on, timestamped); `watch=` empty turns it off |
+| `/input?keys=Down,Enter[&mode=graph\|game][&hold=&gap=]` | off / game | default: SendInput scancodes to the raised game window (drives everything; UE3 reads Raw Input). `mode=graph`: straight into our claims (drives only the graph UI, says claimed / not claimed). `mode=game`: the game's original window procedure, below our claims, works backgrounded (bare keys only) |
+| `/mute?on=1\|0` | off | mute the mod's own speech (capture must not record it) |
+| `/screenshot[?path=&foreground=0&output=N]` | off | PNG of the game's monitor via DXGI Desktop Duplication |
+
+Keys: `Up Down Left Right Home End PageUp PageDown Insert Delete Enter Esc Space Tab Backspace Comma
+Period Tilde F1-F24 A-Z 0-9`, modifiers `Ctrl+ Shift+ Alt+` (a space separates too, since `+` is a
+space in a query string).
+
+## Driving it
+
+`just arm`, launch, then `just dev-health` / `dev-status` / `dev-log [tail]` / `dev-speech [since]`
+/ `dev-exec "<cmd>"` / `dev-input <keys> [graph|game]` / `dev-shot`, or `just dev '<endpoint>?<query>'`
+for anything else. The recipes call `$env:SystemRoot/System32/curl.exe`: the MSYS2 curl on PATH
+mangles URL arguments.

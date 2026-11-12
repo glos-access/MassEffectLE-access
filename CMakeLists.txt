@@ -26,6 +26,8 @@ endif()
 
 option(LE1ACCESS_TRACE_EVENTS
     "Log every distinct UFunction that passes through ProcessEvent (research builds)" ON)
+option(LE1ACCESS_DEVSERVER
+    "Build the loopback dev harness (src/dev, docs/dev-harness.md); still needs the runtime marker file" OFF)
 option(LE1ACCESS_BUILD_TESTS "Build the Graph kernel conformance tests" ON)
 
 # ---- MSVC runtime, pinned before any dependency configures --------------------------------------
@@ -113,6 +115,13 @@ target_compile_definitions(LE1Access PRIVATE
 
 if(LE1ACCESS_TRACE_EVENTS)
     target_compile_definitions(LE1Access PRIVATE LE1ACCESS_TRACE_EVENTS)
+endif()
+
+# Dev harness: off in release trees, so a shipped .asi holds no socket code at all.
+if(LE1ACCESS_DEVSERVER)
+    target_sources(LE1Access PRIVATE src/dev/dev_server.cpp src/dev/screen_capture.cpp)
+    target_compile_definitions(LE1Access PRIVATE LE1ACCESS_DEVSERVER)
+    target_link_libraries(LE1Access PRIVATE ws2_32 d3d11 dxgi gdiplus)
 endif()
 
 target_link_libraries(LE1Access PRIVATE prism::prism)

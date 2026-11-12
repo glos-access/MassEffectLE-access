@@ -5,7 +5,10 @@
 #include <cstdarg>
 #include <cstdio>
 #include <filesystem>
+#include <deque>
 #include <mutex>
+#include <string>
+#include <vector>
 
 namespace Log {
 
@@ -13,6 +16,11 @@ namespace {
 
 std::mutex sMutex;
 FILE* sFile = nullptr;
+
+// The last lines, for the dev harness's /log (cursor-paged by global line index).
+constexpr size_t kRingCapacity = 2000;
+std::deque<std::string> sRing;
+long long sRingBase = 0;
 
 // The directory this .asi was loaded from, not the game's working directory.
 std::filesystem::path ModuleDir() {
@@ -47,15 +55,36 @@ void Write(const char* level, const char* fmt, ...) {
 
     SYSTEMTIME t;
     GetLocalTime(&t);
-    fprintf(sFile, "%02u:%02u:%02u.%03u [%s] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, level);
+    char head[48];
+    snprintf(head, sizeof(head), "%02u:%02u:%02u.%03u [%s] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, level);
 
     va_list args;
     va_start(args, fmt);
-    vfprintf(sFile, fmt, args);
+    const int n = vsnprintf(nullptr, 0, fmt, args);
     va_end(args);
+    std::string body(n > 0 ? static_cast<size_t>(n) : 0, '\0');
+    if (n > 0) {
+        va_start(args, fmt);
+        vsnprintf(body.data(), body.size() + 1, fmt, args);
+        va_end(args);
+    }
 
+    fputs(head, sFile);
+    fputs(body.c_str(), sFile);
     fputc('\n', sFile);
     fflush(sFile);
+
+    sRing.push_back(std::string(head) + body);
+    while (sRing.size() > kRingCapacity) {
+        sRing.pop_front();
+        sRingBase++;
+    }
+}
+
+std::vector<std::string> Recent(long long& base) {
+    std::lock_guard lock(sMutex);
+    base = sRingBase;
+    return {sRing.begin(), sRing.end()};
 }
 
 } // namespace Log

@@ -518,6 +518,15 @@ void PumpInjected()
 
 } // namespace
 
+bool InjectSynthetic(const KeyEvent& e)
+{
+    const int claim = FindClaim(e.vk, e.mods);
+    if (claim < 0)
+        return false;
+    Enqueue(e, claim);
+    return true;
+}
+
 bool InjectKey(uint8_t vk)
 {
     if (!sHwnd || !sOriginalProc)
