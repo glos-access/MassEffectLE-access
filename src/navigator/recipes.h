@@ -1,0 +1,29 @@
+#pragma once
+
+// Every screen recipe, one line each — and NOT the order they are probed in. The order is the
+// kRecipes literal in navigator.cpp (topmost screen first); keeping it one explicit list beside
+// the loop that scans it is the point. Adding a recipe: define it in its family TU under
+// src/navigator/recipes/, declare it here, bump kRecipeCount, and place it in kRecipes.
+
+#include "navigator/recipe.h"
+
+#include <cstddef>
+
+namespace Navigator {
+namespace Recipes {
+
+// ---- shell (recipes/shell.cpp) — docs/surfaces/main-menu.md ----
+extern const Recipe kMainMenuRecipe;
+extern const Recipe kSplashRecipe;     // "PRESS ANY KEY" + legal blurb (BioSFHandler_PCSplash)
+extern const Recipe kMessageBoxRecipe; // gui_sf_utility.WindowPop (BioSFHandler_MessageBox)
+
+// ---- settings (recipes/options.cpp) — docs/surfaces/options.md ----
+extern const Recipe kOptionsRecipe; // BioSFHandler_PCOptions, also the gameplay page in a new career
+
+// ---- character creation (recipes/new_character.cpp) — docs/surfaces/new-character.md ----
+extern const Recipe kNewCharacterRecipe;
+
+constexpr std::size_t kRecipeCount = 5;
+
+} // namespace Recipes
+} // namespace Navigator

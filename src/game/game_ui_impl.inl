@@ -1,0 +1,269 @@
+// GameUI implementation — see game_ui.h. Included by plugin.cpp ONLY, after the SDK and after
+// ProcessEvent_orig is declared (the one-TU rule for the SDK headers).
+//
+// Calls go straight to the ORIGINAL ProcessEvent with our own parameter blocks, not through the
+// SDK's generated wrappers: those OR garbage into UFunction::FunctionFlags around every call
+// (`FunctionFlags |= ~0x400`), which permanently rewrites the function's flags.
+
+#include "game_ui.h"
+
+#include <string>
+#include <unordered_map>
+
+namespace GameUI {
+
+namespace {
+
+UBioSFManager* gManager = nullptr;
+
+std::string Narrow(const wchar_t* text, int length = -1)
+{
+    if (!text || length == 0)
+        return {};
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0)
+        return {};
+    std::string out(static_cast<size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text, length, out.data(), bytes, nullptr, nullptr);
+    if (length < 0 && !out.empty() && out.back() == '\0')
+        out.pop_back();
+    return out;
+}
+
+std::wstring Widen(const std::string& text)
+{
+    if (text.empty())
+        return {};
+    int chars = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(chars), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), chars);
+    return out;
+}
+
+// An FString parameter that borrows our buffer. Natives copy what they read (P_GET_STR), and
+// ProcessEvent never frees caller-owned parameters, so nothing of ours reaches the game allocator.
+struct BorrowedFString {
+    std::wstring storage;
+    FString value;
+
+    explicit BorrowedFString(const std::string& text) : storage(Widen(text))
+    {
+        value.Data = storage.data();
+        value.Count = static_cast<int>(storage.size()) + 1; // includes the terminator
+        value.Max = value.Count;
+    }
+};
+
+// A returned FString was allocated by the game; take its text and give the memory back.
+std::string TakeFString(FString& s)
+{
+    std::string out = (s.Data && s.Count > 0) ? Narrow(s.Data, s.Count - 1) : std::string();
+    if (s.Data)
+        GMalloc.Free(s.Data);
+    s.Data = nullptr;
+    s.Count = s.Max = 0;
+    return out;
+}
+
+// Function lookup by full name, cached (FindObject walks GObjects).
+UFunction* Fn(const char* fullName)
+{
+    static std::unordered_map<std::string, UFunction*> cache;
+    auto it = cache.find(fullName);
+    if (it != cache.end())
+        return it->second;
+    UFunction* fn = UObject::FindObject<UFunction>(const_cast<char*>(fullName));
+    if (!fn)
+        LOG_ERROR("GameUI: function not found: %s", fullName);
+    cache.emplace(fullName, fn);
+    return fn;
+}
+
+bool Call(void* object, const char* function, void* parms)
+{
+    UFunction* fn = Fn(function);
+    if (!object || !fn || !ProcessEvent_orig)
+        return false;
+    ProcessEvent_orig(static_cast<UObject*>(object), fn, parms, nullptr);
+    return true;
+}
+
+PanelInfo Describe(UBioSFPanel* panel)
+{
+    PanelInfo info;
+    info.panel = panel;
+    if (!panel)
+        return info;
+    UBioSFHandler* handler = panel->ScriptHandlers.Count > 0 ? panel->ScriptHandlers.Data[0]
+                                                               : panel->m_DefaultHandler;
+    info.handler = handler;
+    if (handler && handler->Class)
+        info.handlerClass = handler->Class->GetName();
+    info.tag = panel->nmTag.GetName();
+    info.visible = panel->IsVisible;
+    info.inputDisabled = panel->bInputDisabled;
+    if (gManager) {
+        for (int i = 0; i < gManager->m_lstModalStack.Count; i++)
+            if (gManager->m_lstModalStack.Data[i] == panel)
+                info.modal = true;
+        info.focus = gManager->m_FocusPanel == panel;
+    }
+    return info;
+}
+
+} // namespace
+
+void ObserveEvent(void* object, void* /*function*/)
+{
+    if (gManager || !object)
+        return;
+    auto* obj = static_cast<UObject*>(object);
+    if (!obj->Class || !obj->IsA(UBioSFManager::StaticClass()))
+        return;
+    // The class default object answers IsA too, and never ticks a real panel list.
+    if (strncmp(obj->Name.GetName(), "Default__", 9) == 0)
+        return;
+    gManager = static_cast<UBioSFManager*>(obj);
+    std::string path = obj->GetFullPath();
+    LOG_INFO("GameUI: GUI manager is %s", path.c_str());
+}
+
+bool Ready()
+{
+    return gManager != nullptr;
+}
+
+std::vector<PanelInfo> ListPanels()
+{
+    std::vector<PanelInfo> out;
+    if (!gManager)
+        return out;
+    for (int i = 0; i < gManager->m_lstPanels.Count; i++)
+        if (UBioSFPanel* panel = gManager->m_lstPanels.Data[i])
+            out.push_back(Describe(panel));
+    return out;
+}
+
+PanelInfo FocusPanel()
+{
+    if (!gManager || !gManager->m_FocusPanel)
+        return {};
+    return Describe(gManager->m_FocusPanel);
+}
+
+PanelInfo FindPanelByHandler(const char* handlerClass)
+{
+    if (!gManager)
+        return {};
+    for (int i = 0; i < gManager->m_lstPanels.Count; i++) {
+        UBioSFPanel* panel = gManager->m_lstPanels.Data[i];
+        if (!panel || panel->bToBeRemoved)
+            continue;
+        for (int h = 0; h < panel->ScriptHandlers.Count; h++) {
+            UBioSFHandler* handler = panel->ScriptHandlers.Data[h];
+            if (handler && handler->Class && strcmp(handler->Class->GetName(), handlerClass) == 0) {
+                PanelInfo info = Describe(panel);
+                info.handler = handler;
+                info.handlerClass = handlerClass;
+                return info;
+            }
+        }
+    }
+    return {};
+}
+
+bool IsLivePanel(void* panel)
+{
+    if (!gManager || !panel)
+        return false;
+    for (int i = 0; i < gManager->m_lstPanels.Count; i++)
+        if (gManager->m_lstPanels.Data[i] == panel)
+            return !static_cast<UBioSFPanel*>(panel)->bToBeRemoved;
+    return false;
+}
+
+// ---- Flash ----
+
+bool FlashAvailable(void* panel, const std::string& path)
+{
+    BorrowedFString arg(path);
+    UBioSFPanel_execIsAvailable_Parms p{};
+    p.sPath = arg.value;
+    return Call(panel, "Function Engine.BioSFPanel.IsAvailable", &p) && p.ReturnValue;
+}
+
+std::string FlashString(void* panel, const std::string& path)
+{
+    BorrowedFString arg(path);
+    UBioSFPanel_execGetVariableString_Parms p{};
+    p.sPath = arg.value;
+    if (!Call(panel, "Function Engine.BioSFPanel.GetVariableString", &p))
+        return {};
+    return TakeFString(p.ReturnValue);
+}
+
+int FlashInt(void* panel, const std::string& path)
+{
+    BorrowedFString arg(path);
+    UBioSFPanel_execGetVariableInt_Parms p{};
+    p.sPath = arg.value;
+    return Call(panel, "Function Engine.BioSFPanel.GetVariableInt", &p) ? p.ReturnValue : 0;
+}
+
+bool FlashBool(void* panel, const std::string& path)
+{
+    BorrowedFString arg(path);
+    UBioSFPanel_execGetVariableBool_Parms p{};
+    p.sPath = arg.value;
+    return Call(panel, "Function Engine.BioSFPanel.GetVariableBool", &p) && p.ReturnValue;
+}
+
+void FlashInvoke(void* panel, const std::string& method)
+{
+    BorrowedFString arg(method);
+    UBioSFPanel_execInvokeMethod_Parms p{};
+    p.sMethodName = arg.value;
+    Call(panel, "Function Engine.BioSFPanel.InvokeMethod", &p);
+}
+
+// ---- script ----
+
+bool CallHandleEvent(void* handler, const char* function, int command)
+{
+    // Same layout for every BioSFHandler subclass's HandleEvent: byte, then the (out) argument
+    // array at 0x4. The locals after it live in the frame ProcessEvent allocates, not here.
+#pragma pack(push, 4)
+    struct {
+        unsigned char nCommand;
+        TArray<FString> lstArguments;
+    } p{};
+#pragma pack(pop)
+    static_assert(offsetof(decltype(p), lstArguments) == 0x4);
+    p.nCommand = static_cast<unsigned char>(command);
+    bool ok = Call(handler, function, &p);
+    for (int i = 0; i < p.lstArguments.Count; i++)
+        TakeFString(p.lstArguments.Data[i]);
+    if (p.lstArguments.Data)
+        GMalloc.Free(p.lstArguments.Data);
+    LOG_INFO("GameUI: %s(%d) on %p -> %s", function, command, handler, ok ? "called" : "FAILED");
+    return ok;
+}
+
+std::string StringRef(int /*id*/)
+{
+    // TODO: decode from the live BioTlkFile (m_HashTable / m_HuffmanTree / m_sStringEntries) once
+    // a screen is found whose Flash text reads back untranslated.
+    return {};
+}
+
+std::string ResolveLabel(const std::string& text)
+{
+    if (text.size() > 1 && text[0] == '$' && text.find_first_not_of("0123456789", 1) == std::string::npos) {
+        std::string resolved = StringRef(std::atoi(text.c_str() + 1));
+        if (!resolved.empty())
+            return resolved;
+    }
+    return text;
+}
+
+} // namespace GameUI

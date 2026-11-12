@@ -1,0 +1,9 @@
+[submodule "third_party/prism"]
+	path = third_party/prism
+	url = https://github.com/ethindp/prism.git
+[submodule "third_party/LEBinkProxy"]
+	path = third_party/LEBinkProxy
+	url = https://github.com/ME3Tweaks/LEBinkProxy.git
+[submodule "third_party/LEASIMods"]
+	path = third_party/LEASIMods
+	url = https://github.com/ME3Tweaks/LEASIMods.git
