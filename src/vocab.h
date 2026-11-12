@@ -25,6 +25,14 @@ inline constexpr const char* Back = "Back";
 inline constexpr const char* PleaseWait = "Please wait";
 inline constexpr const char* NotYetReadable = "This page is not readable yet.";
 
+// Conversation wheel. Slot order matches the Flash movie's Con0..Con5.
+inline constexpr const char* ScreenReplies = "Replies";
+inline constexpr const char* WheelPlace[6] = {
+    "right", "lower right", "lower left", "left", "upper left", "upper right",
+};
+inline constexpr const char* ReplyCharm = "charm";
+inline constexpr const char* ReplyIntimidate = "intimidate";
+inline constexpr const char* ReplyUnavailable = "unavailable";
 inline std::string Position(int index, int count)
 {
     return std::to_string(index) + " of " + std::to_string(count); // the kernel passes it 1-based

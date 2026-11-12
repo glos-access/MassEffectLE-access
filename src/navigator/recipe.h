@@ -35,6 +35,10 @@ struct Recipe {
     // the landing — the player needs the whole message, not its first line.
     bool readAllOnAttach = false;
 
+    // The first utterance on attach cuts off whatever is being spoken (a new screen replaces the
+    // old one). False for a screen that appears over speech worth finishing — the reply wheel
+    // comes up while the NPC's subtitle is still being read.
+    bool interruptOnAttach = true;
 };
 
 // The screen the attached recipe was probed onto — what every Build() reads.

@@ -7,6 +7,7 @@
 
 #include "game_ui.h"
 
+#include <cmath>
 #include <string>
 #include <unordered_map>
 
@@ -224,6 +225,84 @@ void FlashInvoke(void* panel, const std::string& method)
     UBioSFPanel_execInvokeMethod_Parms p{};
     p.sMethodName = arg.value;
     Call(panel, "Function Engine.BioSFPanel.InvokeMethod", &p);
+}
+
+// ---- subtitles ----
+
+SubtitleInfo CurrentSubtitle()
+{
+    SubtitleInfo info;
+    // The manager is the viewport client's MassEffectGuiManager; it holds the session's world
+    // info and drops it in GameSessionEnded, so the pointer is current or null, never stale.
+    if (!gManager || !gManager->IsA(UMassEffectGuiManager::StaticClass()))
+        return info;
+    ABioWorldInfo* world = static_cast<UMassEffectGuiManager*>(gManager)->oBioWorldInfo;
+    if (!world)
+        return info;
+    UBioSubtitles* subtitles = world->m_Subtitles;
+    if (!subtitles)
+        return info;
+    info.available = true;
+    const FString& s = subtitles->m_sSubtitle;
+    if (s.Data && s.Count > 1) {
+        // Wrapped lines carry breaks; collapse every whitespace run to one space for speech.
+        for (char c : Narrow(s.Data, s.Count - 1)) {
+            const bool ws = c == ' ' || c == '\r' || c == '\n' || c == '\t';
+            if (ws && (info.text.empty() || info.text.back() == ' '))
+                continue;
+            info.text.push_back(ws ? ' ' : c);
+        }
+        if (!info.text.empty() && info.text.back() == ' ')
+            info.text.pop_back();
+    }
+    info.renderMode = subtitles->m_CurrentRenderMode;
+    info.alert = subtitles->m_bAlert;
+    return info;
+}
+
+// ---- conversation ----
+
+ConversationInfo Conversation()
+{
+    ConversationInfo info;
+    PanelInfo panel = FindPanelByHandler("BioSFHandler_Conversation");
+    if (!panel.panel)
+        return info;
+    info.panel = panel.panel;
+    info.handler = panel.handler;
+    info.live = panel.visible && !panel.inputDisabled;
+    // Runs every frame: walk the modal stack directly (no per-panel Describe, no name strings).
+    bool covered = false;
+    if (gManager)
+        for (int i = 0; i < gManager->m_lstModalStack.Count; i++) {
+            UBioSFPanel* other = gManager->m_lstModalStack.Data[i];
+            if (other && other != panel.panel && other->IsVisible && !other->bToBeRemoved)
+                covered = true;
+        }
+    info.focused = panel.focus || !covered;
+    if (auto* handler = static_cast<UBioSFHandler_Conversation*>(panel.handler))
+        info.investigateMenu = handler->m_bDisplayInvestigateSubMenu;
+    return info;
+}
+
+void ConversationAim(void* handlerPtr, int slot)
+{
+    auto* handler = static_cast<UBioSFHandler_Conversation*>(handlerPtr);
+    if (!handler || slot < 0 || slot >= 6)
+        return;
+    // Flash's setArrowPosition maps degrees to slots: 0 = 330..30, 5 = 30..90, 4 = 90..150,
+    // 3 = 150..210, 2 = 210..270, 1 = 270..330. Aim at each sector's centre.
+    static constexpr float kCentreDegrees[6] = {0.f, 300.f, 240.f, 180.f, 120.f, 60.f};
+    const float radians = kCentreDegrees[slot] * 3.14159265f / 180.f;
+    handler->vMouseInput.X = std::cos(radians);
+    handler->vMouseInput.Y = std::sin(radians);
+    handler->vMouseInput.Z = 0.f;
+}
+
+void ConversationSelect(void* handler)
+{
+    unsigned char none[8]{};
+    Call(handler, "Function SFXGame.BioSFHandler_Conversation.SelectConversationSegment", none);
 }
 
 // ---- script ----

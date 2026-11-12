@@ -79,6 +79,7 @@ const Recipe* const kRecipes[] = {
     &kMainMenuRecipe,
     &kOptionsRecipe,
     &kNewCharacterRecipe,
+    &kConversationRecipe,
 };
 static_assert(sizeof(kRecipes) / sizeof(kRecipes[0]) == Recipes::kRecipeCount,
     "a recipe was declared in recipes.h and not listed here — it would never be probed");
@@ -175,7 +176,7 @@ void Attach()
     }
     gAttached = true;
 
-    bool interrupt = true; // the first utterance of a new screen cuts off the old one
+    bool interrupt = gActive->interruptOnAttach; // a new screen's first line cuts off the old one
     auto say = [&interrupt](const std::string& line) {
         if (line.empty())
             return;
@@ -373,11 +374,17 @@ void Init()
     // Escape is NOT claimed: it is the game's own back/close key on every screen, and the differ
     // follows whatever it changes.
 
+    // Conversation keys while a line plays (no wheel, so no graph): Enter / Backspace.
+    ConversationInit();
+
     LOG_INFO("Navigator: initialized (%zu screen recipes)", sizeof(kRecipes) / sizeof(kRecipes[0]));
 }
 
 void OnTick()
 {
+    if (GameUI::Ready())
+        ConversationTick(); // every frame: deferred picks and the conversation-key predicates
+
     uint64_t now = GetTickCount64();
     if (now - gLastPollMs < kPollIntervalMs)
         return;

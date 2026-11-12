@@ -14,6 +14,7 @@
 // Handles are valid for the tick that produced them; never keep one across ticks without
 // revalidating it with IsLivePanel.
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,45 @@ std::string FlashString(void* panel, const std::string& path);
 int FlashInt(void* panel, const std::string& path);
 bool FlashBool(void* panel, const std::string& path);
 void FlashInvoke(void* panel, const std::string& method);
+
+// ---- subtitles ----
+
+/// The game's one BioSubtitles object (BioWorldInfo.m_Subtitles). Every on-screen subtitle goes
+/// through it: conversation lines, ambient barks, cinematics, the loading-screen text
+/// (docs/surfaces/conversation.md).
+struct SubtitleInfo {
+    bool available = false;  // a world with a subtitles object exists
+    std::string text;        // m_sSubtitle, whitespace collapsed; empty when nothing is showing
+    int renderMode = 0;      // ESubtitlesRenderMode: 0 none, 1 default, 2 top, 3 bottom, 4 ambient, 5 loadscreen
+    bool alert = false;      // m_bAlert
+};
+
+SubtitleInfo CurrentSubtitle();
+// Every TU must lay these structs out alike; plugin.cpp includes this after the SDK, whose
+// Utilities.h leaks `#pragma pack(4)` (reset there with `#pragma pack()`). Fails the build if it
+// ever leaks again instead of crashing the game.
+static_assert(offsetof(SubtitleInfo, text) == 8, "GameUI structs under a leaked #pragma pack");
+
+// ---- conversation (docs/surfaces/conversation.md) ----
+
+/// The Conversation panel (BioSFHandler_Conversation on GUI_SF_Conversation.Conversation).
+struct ConversationInfo {
+    void* panel = nullptr;
+    void* handler = nullptr;
+    bool live = false;            // up, visible and input-enabled: a real conversation, not a bark
+    bool focused = false;         // the input-focus panel, or at least no other modal panel covers it
+    bool investigateMenu = false; // m_bDisplayInvestigateSubMenu
+};
+
+ConversationInfo Conversation();
+
+/// Point the handler's mouse vector at a slot; its own Update moves the arrow next frame (with
+/// the vanilla ConversationOptionChange sound).
+void ConversationAim(void* handler, int slot);
+
+/// handler.SelectConversationSegment() — exactly a left click (SelectResponse): queue the reply
+/// under the arrow, or bring the wheel up early while a line plays.
+void ConversationSelect(void* handler);
 
 // ---- script ----
 

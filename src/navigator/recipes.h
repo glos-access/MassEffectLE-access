@@ -23,7 +23,12 @@ extern const Recipe kOptionsRecipe; // BioSFHandler_PCOptions, also the gameplay
 // ---- character creation (recipes/new_character.cpp) — docs/surfaces/new-character.md ----
 extern const Recipe kNewCharacterRecipe;
 
-constexpr std::size_t kRecipeCount = 5;
+// ---- conversation (recipes/conversation.cpp) — docs/surfaces/conversation.md ----
+extern const Recipe kConversationRecipe; // the reply wheel (BioSFHandler_Conversation)
+void ConversationInit();                 // Enter / Backspace claims while a line plays (no wheel)
+void ConversationTick();                 // every frame, from Navigator::OnTick: deferred picks
+
+constexpr std::size_t kRecipeCount = 6;
 
 } // namespace Recipes
 } // namespace Navigator

@@ -10,10 +10,19 @@
 #include "../../third_party/LEASIMods/Shared-ASI/Common.h"
 #include "../../third_party/LEASIMods/Shared-ASI/ME3Tweaks/ME3TweaksHeader.h"
 
+// Shared-ASI/ME3Tweaks/Utilities.h sets `#pragma pack(4)` and never restores it. Left active, every
+// struct of OURS declared below (game_ui.h, input_arbiter.h, ...) gets a different layout here than
+// in the other translation units — a SubtitleInfo returned from this TU put its std::string at +4
+// while its callers read +8, and the game crashed on the first subtitle read. The SDK's own types
+// are already defined above with their intended packing; reset to the compiler default for ours.
+#pragma pack()
+
 #include "input_arbiter.h"
+#include "crash_log.h"
 #include "log.h"
 #include "navigator/navigator.h"
 #include "speech.h"
+#include "subtitles.h"
 #include "vocab.h"
 
 #include <mutex>
@@ -77,6 +86,7 @@ void GameTick()
     try {
         InputArbiter::OnTick();
         Navigator::OnTick();
+        Subtitles::OnTick();
     } catch (const std::exception& e) {
         LOG_ERROR("Game tick exception: %s", e.what());
     } catch (...) {
@@ -110,6 +120,7 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 SPI_IMPLEMENT_ATTACH
 {
     Log::Init();
+    CrashLog::Install();
     LOG_INFO("LE1Access %s attaching", LE1ACCESS_VERSION);
 
     INIT_CHECK_SDK()
@@ -139,6 +150,7 @@ SPI_IMPLEMENT_DETACH
     LOG_INFO("LE1Access detaching");
     InputArbiter::Shutdown();
     Speech::Shutdown();
+    CrashLog::Uninstall();
     Log::Shutdown();
     return true;
 }
