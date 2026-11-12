@@ -38,6 +38,8 @@ testing in it. Ask first.
 | `/input?keys=Down,Enter[&mode=graph\|game][&hold=&gap=]` | off / game | default: SendInput scancodes to the raised game window (drives everything; UE3 reads Raw Input). `mode=graph`: straight into our claims (drives only the graph UI, says claimed / not claimed). `mode=game`: the game's original window procedure, below our claims, works backgrounded (bare keys only) |
 | `/mute?on=1\|0` | off | mute the mod's own speech (capture must not record it) |
 | `/screenshot[?path=&foreground=0&output=N]` | off | PNG of the game's monitor via DXGI Desktop Duplication |
+| `/record?out=<base>[&ffmpeg=&fps=60&vargs=]` | off | start the cutscene recorder (`src/dev/recorder.h`): game frames from the `Present` hook → ffmpeg (`<base>.mkv`, H.264 lossless yuv420p), game-only audio via process loopback (`<base>.wav`), marks (`<base>.marks.tsv`). Mutes the mod's speech and switches the subtitles option off (profile option 5, in memory) until stop, which restores both; refuses to start if subtitles cannot be switched off. While recording, every `/trace` hit is also written as a mark |
+| `/record?mark=T` / `?stop=1` / bare | off | add a mark / stop (waits for ffmpeg, returns the summary, also saved as `<base>.txt`) / status counters |
 
 Keys: `Up Down Left Right Home End PageUp PageDown Insert Delete Enter Esc Space Tab Backspace Comma
 Period Tilde F1-F24 A-Z 0-9`, modifiers `Ctrl+ Shift+ Alt+` (a space separates too, since `+` is a
@@ -47,5 +49,7 @@ space in a query string).
 
 `just arm`, launch, then `just dev-health` / `dev-status` / `dev-log [tail]` / `dev-speech [since]`
 / `dev-exec "<cmd>"` / `dev-input <keys> [graph|game]` / `dev-shot`, or `just dev '<endpoint>?<query>'`
-for anything else. The recipes call `$env:SystemRoot/System32/curl.exe`: the MSYS2 curl on PATH
+for anything else. Recorder: `just rec-start <name>` (writes to `LE1_CAPTURE_DIR`, default
+`D:/LE1Capture`, and passes our ffmpeg — the game's PATH may not have it), `rec-mark <text>`,
+`rec-stop`, `rec-status`, `rec-export <name> [from] [to]`. The recipes call `$env:SystemRoot/System32/curl.exe`: the MSYS2 curl on PATH
 mangles URL arguments.

@@ -105,3 +105,24 @@ dev-input keys mode="":
 
 dev-shot:
     {{ curl }} "http://127.0.0.1:{{ dev_port }}/screenshot"
+
+# ---- cutscene recorder (docs/cutscene-capture.md) ----
+# Lossless 1080p60 runs ~1-3 GB per minute: keep captures off the system drive.
+capture_dir := env_var_or_default("LE1_CAPTURE_DIR", "D:/LE1Capture")
+
+# Start recording to <capture_dir>/<name>.{mkv,wav,marks.tsv}. The game's PATH may lack ffmpeg: pass ours.
+rec-start name:
+    New-Item -ItemType Directory -Force "{{ capture_dir }}" | Out-Null; $ff = [uri]::EscapeDataString((Get-Command ffmpeg).Source); {{ curl }} "http://127.0.0.1:{{ dev_port }}/record?out={{ capture_dir }}/{{ name }}&ffmpeg=$ff"
+
+rec-mark text:
+    {{ curl }} "http://127.0.0.1:{{ dev_port }}/record?mark={{ text }}"
+
+rec-stop:
+    {{ curl }} -m 180 "http://127.0.0.1:{{ dev_port }}/record?stop=1"
+
+rec-status:
+    {{ curl }} "http://127.0.0.1:{{ dev_port }}/record"
+
+# Export a capture to the service format: just rec-export opening [from] [to] (seconds or mark names).
+rec-export name from="" to="":
+    python tools/capture_export.py "{{ capture_dir }}/{{ name }}" {{ if from != "" { "--from " + from } else { "" } }} {{ if to != "" { "--to " + to } else { "" } }}

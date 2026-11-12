@@ -12,6 +12,7 @@
 #include <windows.h>
 
 #include "dev/dev_server.h"
+#include "dev/recorder.h"
 #include "dev/screen_capture.h"
 
 #include "game/game_ui.h"
@@ -107,6 +108,9 @@ void FinishJob(const std::shared_ptr<Job>& job, std::string result)
     }
     job->done.notify_all();
 }
+
+// The player's subtitles option while a recording has it switched off; -1 = not overridden.
+std::atomic<int> gSubtitlesBefore{-1};
 
 // Accept thread: run one unit of work on the game thread, blocking up to the timeout.
 std::string OnGameThread(std::function<std::string()> work, uint32_t timeoutMs = kJobTimeoutMs)
@@ -517,7 +521,9 @@ const char* kUsage =
     "                               &mode=graph (into our claims only), &mode=game (game's window\n"
     "                               proc, below claims, works backgrounded); &hold= &gap= ms\n"
     "  GET  /mute?on=1|0            mute the mod's own speech (cutscene capture)\n"
-    "  GET  /screenshot[?path=&foreground=0&output=N]  PNG of the game's monitor\n";
+    "  GET  /screenshot[?path=&foreground=0&output=N]  PNG of the game's monitor\n"
+    "  GET  /record?out=<base>[&ffmpeg=<exe>&fps=60&vargs=<ffmpeg video args>]  start recording\n"
+    "  GET  /record?mark=<text> | /record?stop=1 | /record   marker, stop + summary, status\n";
 
 std::string Route(const Request& req, int& status)
 {
@@ -543,6 +549,46 @@ std::string Route(const Request& req, int& status)
             return DevHost::TraceWatchList();
         }
         return RenderRing(gTrace, QueryInt(req.query, "since", 0));
+    }
+    if (req.path == "/record") {
+        // Off-thread: the recorder hooks Present and owns its threads; nothing here touches the engine.
+        if (req.query.find("start=") != std::string::npos || req.query.find("out=") != std::string::npos) {
+            Recorder::Options o;
+            o.base = QueryParam(req.query, "out");
+            o.ffmpeg = QueryParam(req.query, "ffmpeg");
+            o.fps = static_cast<int>(QueryInt(req.query, "fps", 60));
+            const std::string args = QueryParam(req.query, "vargs");
+            if (!args.empty()) o.videoArgs = args;
+            if (Recorder::Active())
+                return Recorder::Start(o);  // reports "already recording"
+            // Subtitles would be burned into the picture: off for the recording, the player's
+            // setting back at stop. Refuse to record rather than record them by accident.
+            const std::string before = OnGameThread([] {
+                return std::to_string(DevHost::ProfileOption(DevHost::kOptionSubtitles, 0));
+            });
+            const int was = atoi(before.c_str());
+            if (before.empty() || !isdigit(static_cast<unsigned char>(before[0])) || was < 0)
+                return "error: cannot switch subtitles off (" + before + "); not recording\n";
+            gSubtitlesBefore.store(was);
+            std::string result = Recorder::Start(o);
+            if (result.rfind("recording", 0) != 0) {
+                OnGameThread([was] { return std::to_string(DevHost::ProfileOption(DevHost::kOptionSubtitles, was)); });
+                gSubtitlesBefore.store(-1);
+            }
+            return result + "subtitles: off (were " + std::to_string(was) + ")\n";
+        }
+        if (req.query.find("stop=") != std::string::npos) {
+            std::string result = Recorder::Stop();
+            const int was = gSubtitlesBefore.exchange(-1);
+            if (was >= 0)
+                result += "subtitles restored: " + OnGameThread([was] {
+                    return std::to_string(DevHost::ProfileOption(DevHost::kOptionSubtitles, was));
+                }) + "\n";
+            return result;
+        }
+        if (req.query.find("mark=") != std::string::npos)
+            return Recorder::Mark(QueryParam(req.query, "mark"));
+        return Recorder::Status();
     }
     if (req.path == "/screenshot")
         return ScreenshotText(QueryParam(req.query, "path"), QueryInt(req.query, "foreground", 1) != 0,

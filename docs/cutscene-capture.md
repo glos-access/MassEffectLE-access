@@ -74,6 +74,43 @@ The mod already hooks `ProcessEvent`, so it can call all of these from the game 
    file; a script cuts, checks and reels the clips (ports of XCOM2 `export_movies.py` /
    `build_movie_reels.py`).
 
+## Recorder (built: `src/dev/recorder.h`, `/record`, `tools/capture_export.py`)
+
+- **Video:** `IDXGISwapChain::Present`/`Present1` hook (vtable from a throwaway swap chain). The
+  back buffer goes through a 3-deep staging ring and is read back two frames late (no GPU stall),
+  stamped with QPC, resampled to constant 60 fps (gaps repeat the last frame, surplus frames are
+  dropped, both counted) and piped to ffmpeg. The GPU is AMD (no NVENC): x264 `ultrafast -qp 0
+  yuv420p` runs at ~3x real time on 16 cores, so the capture is already the service codec.
+  Only the game's back buffer is captured: overlays, other windows and the taskbar never appear.
+- **Audio:** WASAPI process loopback of the game's process tree, 48 kHz float stereo. The screen
+  reader is another process and is not recorded; the mod's own speech is muted for the duration.
+  Packets carry QPC positions; silence the engine does not deliver is padded, so audio and video
+  share t0 and mux with no offset.
+- **Subtitles:** off while recording (they would be burned into the picture): `/record` sets
+  `BioGamerProfile` option 5 to 0 on the game thread before starting and restores the player's
+  value at stop. In memory only, like the options page before its profile save.
+- **Marks:** `start`/`stop`, `/record?mark=`, and every `/trace` hit while recording.
+- **Export:** `just rec-export <name> [from] [to]` — trims on seconds or mark names, re-encodes
+  H.264 qp0 yuv420p + ALAC 24-bit `.mov` (the XCOM2 format), verifies with ffprobe.
+
+## First scene: the opening (pipeline test)
+
+New career → `BIOA_PRO00`. `BIOA_NOR10_01_DS1` level-loaded with plot bool 3497 `GameStarted`
+false → `re_preamble` → `BIOA_NOR10_13_LAY`: black screen, cinematic mode, the 145 s flyby Interp
+(remote events `CE_Prime1..7` drive `BIOA_GLO00_A_Opening_Flyby_CIN`), `Mass_Effect_Logo_Movie.bik`
+→ `re_openingCutscene` → Earth card (38 s) → intro text (20 s) → `nor10_backgrounds_dlg` →
+`re_openingCutscene_done` back in NOR10_01 → the Joker relay conversation (interactive, not part
+of the scene). Reached by driving the menus: main menu Down, Enter (New career); Enter (confirm
+John Shepard), Enter ×3 (name, profile, confirm); options page End, Enter (OK).
+
+`nor10_backgrounds_dlg` branches on `Childhood` (cond 146 = global int 1: 1 spacer, 2 colonist,
+3 earthborn) and `Reputation` (cond 148 = global int 2: 1 sole survivor, 2 war hero, 3 ruthless)
+and on gender (cond 143 = bool 4639 `PlayerIsFemale`); `BioAutoConditionals.F146/F148/F143`.
+Different lines, speakers and length per branch, so all 9 origin × reputation combinations are
+separate variants. The flyby and title card do not vary. Default quick-start John Shepard =
+Earthborn + Sole Survivor. Variants: `/plot?kind=int&id=1&set=N` and `id=2` during the flyby,
+before the dialogue starts (the conditions are evaluated as each line is chosen).
+
 ## Spike: Citadel arrival (driven through the dev harness, docs/dev-harness.md)
 
 From any loaded save (`/status` shows a world and a pawn):

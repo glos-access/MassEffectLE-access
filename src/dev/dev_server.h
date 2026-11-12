@@ -42,6 +42,11 @@ std::string Console(const std::string& cmd);
 /// Plot variable read, or write when `set` is non-empty. kind: bool | int | float.
 std::string Plot(const std::string& kind, int index, const std::string& set);
 
+/// BioGamerProfile option `type` (5 = subtitles), after setting it to `set` when set >= 0.
+/// In memory only; -1 when there is no world/profile yet.
+int ProfileOption(int type, int set);
+constexpr int kOptionSubtitles = 5;
+
 /// Fire every live SeqEvent_RemoteEvent named `name` (case-insensitive), as
 /// SeqAct_ActivateRemoteEvent would.
 std::string RemoteEvent(const std::string& name);

@@ -159,6 +159,10 @@ SPI_IMPLEMENT_ATTACH
         std::string dir(path);
         DevServer::Start(dir.substr(0, dir.find_last_of("\\/")));
     }
+    static ISharedProxyInterface* sSpi = InterfacePtr;  // a capture-less lambda converts to a fn pointer
+    Recorder::Init([](const char* name, void* target, void* detour, void** original) {
+        return sSpi->InstallHook(name, target, detour, original) == SPIReturn::Success;
+    });
 #endif
 
     return true;

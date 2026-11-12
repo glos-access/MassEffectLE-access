@@ -8,6 +8,7 @@
 #ifdef LE1ACCESS_DEVSERVER
 
 #include "../dev/dev_server.h"
+#include "../dev/recorder.h"
 
 #include <algorithm>
 #include <atomic>
@@ -123,6 +124,29 @@ std::string Console(const std::string& cmd)
     std::string result = GameUI::TakeFString(p.ReturnValue);
     LOG_INFO("DevHost exec: %s -> \"%s\"", cmd.c_str(), result.c_str());
     return result;
+}
+
+int ProfileOption(int type, int set)
+{
+    ABioWorldInfo* world = World();
+    if (!world)
+        return -1;
+    ABioWorldInfo_execGetBioGamerProfile_Parms p{};
+    GameUI::Call(world, "Function SFXGame.BioWorldInfo.GetBioGamerProfile", &p);
+    if (!p.ReturnValue)
+        return -1;
+    if (set >= 0) {
+        // In memory only (as the options page's Apply, before its profile save).
+        UBioGamerProfile_execSetOption_Parms s{};
+        s.i_nOptionType = type;
+        s.i_nOptionValue = set;
+        s.i_bSuppressUpdate = 0;
+        GameUI::Call(p.ReturnValue, "Function SFXGame.BioGamerProfile.SetOption", &s);
+    }
+    UBioGamerProfile_execGetOption_Parms g{};
+    g.i_nOptionType = type;
+    GameUI::Call(p.ReturnValue, "Function SFXGame.BioGamerProfile.GetOption", &g);
+    return g.i_nOptionValue;
 }
 
 std::string Plot(const std::string& kind, int index, const std::string& set)
@@ -321,6 +345,9 @@ void ObserveEvent(void* object, void* function)
     char stamp[32];
     snprintf(stamp, sizeof(stamp), "%llu ", static_cast<unsigned long long>(GetTickCount64()));
     DevServer::RecordTrace(stamp + fnName + "  on  " + ctx);
+    // While recording, the trace doubles as the capture's event log: cut points come from these.
+    if (Recorder::Active())
+        Recorder::Mark(fnName + "  on  " + ctx);
 }
 
 } // namespace DevHost
