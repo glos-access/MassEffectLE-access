@@ -45,7 +45,7 @@ std::string Plot(const std::string& kind, int index, const std::string& set);
 /// BioGamerProfile option `type` (5 = subtitles), after setting it to `set` when set >= 0.
 /// In memory only; -1 when there is no world/profile yet.
 int ProfileOption(int type, int set);
-constexpr int kOptionSubtitles = 5;
+inline constexpr int kOptionSubtitles = 5;
 
 /// Fire every live SeqEvent_RemoteEvent named `name` (case-insensitive), as
 /// SeqAct_ActivateRemoteEvent would.
@@ -66,6 +66,10 @@ std::string TraceWatchList();
 
 /// Called from the ProcessEvent hook for every event. Cheap when no watch is set.
 void ObserveEvent(void* object, void* function);
+
+/// Called from the ProcessEvent hook after every event: while recording, hides the subtitle
+/// line right after the conversation panel's per-frame Update puts it up.
+void AfterEvent(void* object, void* function);
 
 } // namespace DevHost
 

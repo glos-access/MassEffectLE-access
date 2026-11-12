@@ -126,13 +126,31 @@ std::string Console(const std::string& cmd)
     return result;
 }
 
+void AfterEvent(void* object, void* function)
+{
+    // While recording, keep subtitles out of the picture without touching the player's option:
+    // BioSFHandler_Conversation.Update (an event, once per frame) is what calls the movie's
+    // setSubtitle; hiding right after it runs is before the frame is drawn. Update itself only
+    // re-shows on a new line, so this is one GFx call per frame only while a line is up.
+    static UFunction* convUpdate = nullptr;
+    if (!convUpdate) {
+        static unsigned tries = 0;
+        if ((++tries % 4096) != 1) return;
+        convUpdate = UObject::FindObject<UFunction>(const_cast<char*>("Function SFXGame.BioSFHandler_Conversation.Update"));
+        if (!convUpdate) return;
+    }
+    if (function != convUpdate || !object || !Recorder::Active())
+        return;
+    auto* handler = static_cast<UBioSFHandler*>(object);
+    if (handler->oPanel && !GameUI::CurrentSubtitle().text.empty())
+        GameUI::FlashInvoke(handler->oPanel, "HideSubtitle");
+}
+
 int ProfileOption(int type, int set)
 {
-    ABioWorldInfo* world = World();
-    if (!world)
-        return -1;
-    ABioWorldInfo_execGetBioGamerProfile_Parms p{};
-    GameUI::Call(world, "Function SFXGame.BioWorldInfo.GetBioGamerProfile", &p);
+    // The profile is a single transient object; BioWorldInfo.GetBioGamerProfile returned None from
+    // the main menu (two worlds live there: entrymenu and BIOG_UIWorld).
+    struct { UBioGamerProfile* ReturnValue; } p{FindLive<UBioGamerProfile>()};
     if (!p.ReturnValue)
         return -1;
     if (set >= 0) {

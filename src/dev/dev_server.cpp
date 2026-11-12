@@ -109,9 +109,6 @@ void FinishJob(const std::shared_ptr<Job>& job, std::string result)
     job->done.notify_all();
 }
 
-// The player's subtitles option while a recording has it switched off; -1 = not overridden.
-std::atomic<int> gSubtitlesBefore{-1};
-
 // Accept thread: run one unit of work on the game thread, blocking up to the timeout.
 std::string OnGameThread(std::function<std::string()> work, uint32_t timeoutMs = kJobTimeoutMs)
 {
@@ -150,7 +147,13 @@ std::string RenderRing(Ring& ring, long long since)
     return RenderLines(ring.lines, ring.base, since);
 }
 
-void OnSpeak(const std::string& text) { gSpeech.Push(text); }
+void OnSpeak(const std::string& text)
+{
+    gSpeech.Push(text);
+    // Subtitle lines and announcements, timed against the picture: the describer's script.
+    if (Recorder::Active())
+        Recorder::Mark("say " + text);
+}
 
 // ---- endpoint bodies ------------------------------------------------------------------------
 
@@ -523,6 +526,7 @@ const char* kUsage =
     "  GET  /mute?on=1|0            mute the mod's own speech (cutscene capture)\n"
     "  GET  /screenshot[?path=&foreground=0&output=N]  PNG of the game's monitor\n"
     "  GET  /record?out=<base>[&ffmpeg=<exe>&fps=60&vargs=<ffmpeg video args>]  start recording\n"
+    "  GET  /option?id=N[&set=V]    BioGamerProfile option (5 = subtitles), in memory\n"
     "  GET  /record?mark=<text> | /record?stop=1 | /record   marker, stop + summary, status\n";
 
 std::string Route(const Request& req, int& status)
@@ -550,6 +554,12 @@ std::string Route(const Request& req, int& status)
         }
         return RenderRing(gTrace, QueryInt(req.query, "since", 0));
     }
+    if (req.path == "/option") {
+        const int type = static_cast<int>(QueryInt(req.query, "id", DevHost::kOptionSubtitles));
+        const int set = static_cast<int>(QueryInt(req.query, "set", -1));
+        return "option " + std::to_string(type) + " = " +
+            OnGameThread([type, set] { return std::to_string(DevHost::ProfileOption(type, set)); }) + "\n";
+    }
     if (req.path == "/record") {
         // Off-thread: the recorder hooks Present and owns its threads; nothing here touches the engine.
         if (req.query.find("start=") != std::string::npos || req.query.find("out=") != std::string::npos) {
@@ -559,33 +569,13 @@ std::string Route(const Request& req, int& status)
             o.fps = static_cast<int>(QueryInt(req.query, "fps", 60));
             const std::string args = QueryParam(req.query, "vargs");
             if (!args.empty()) o.videoArgs = args;
-            if (Recorder::Active())
-                return Recorder::Start(o);  // reports "already recording"
-            // Subtitles would be burned into the picture: off for the recording, the player's
-            // setting back at stop. Refuse to record rather than record them by accident.
-            const std::string before = OnGameThread([] {
-                return std::to_string(DevHost::ProfileOption(DevHost::kOptionSubtitles, 0));
-            });
-            const int was = atoi(before.c_str());
-            if (before.empty() || !isdigit(static_cast<unsigned char>(before[0])) || was < 0)
-                return "error: cannot switch subtitles off (" + before + "); not recording\n";
-            gSubtitlesBefore.store(was);
-            std::string result = Recorder::Start(o);
-            if (result.rfind("recording", 0) != 0) {
-                OnGameThread([was] { return std::to_string(DevHost::ProfileOption(DevHost::kOptionSubtitles, was)); });
-                gSubtitlesBefore.store(-1);
-            }
-            return result + "subtitles: off (were " + std::to_string(was) + ")\n";
+            // Subtitles are kept out of the picture by hiding the subtitle movie clip each frame
+            // while recording (DevHost::AfterEvent): the player's option is never touched, since
+            // character creation saves options to the profile mid-recording.
+            return Recorder::Start(o);
         }
-        if (req.query.find("stop=") != std::string::npos) {
-            std::string result = Recorder::Stop();
-            const int was = gSubtitlesBefore.exchange(-1);
-            if (was >= 0)
-                result += "subtitles restored: " + OnGameThread([was] {
-                    return std::to_string(DevHost::ProfileOption(DevHost::kOptionSubtitles, was));
-                }) + "\n";
-            return result;
-        }
+        if (req.query.find("stop=") != std::string::npos)
+            return Recorder::Stop();
         if (req.query.find("mark=") != std::string::npos)
             return Recorder::Mark(QueryParam(req.query, "mark"));
         return Recorder::Status();

@@ -379,6 +379,14 @@ void WriterThread(std::shared_ptr<Session> sp)
                 }
                 if (broken) Fail(s, s.videoFailed, s.videoError, "ffmpeg closed its input (see .ffmpeg.log)");
                 std::swap(last, f);
+                // Health on the timeline: where in the recording frames were lost, if any.
+                if (next / (s.opt.fps * 10) != (next - 1) / (s.opt.fps * 10)) {
+                    char buf[160];
+                    snprintf(buf, sizeof buf, "stats written=%lld repeated=%lld skipped=%lld queue-drops=%lld queued=%zu",
+                             s.written.load(), s.repeated.load(), s.skipped.load(), s.queueDrops.load(),
+                             [&] { std::lock_guard l(s.qMutex); return s.queue.size(); }());
+                    Mark(buf);
+                }
             }
         }
         if (f) {

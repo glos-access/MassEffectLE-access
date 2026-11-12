@@ -38,7 +38,8 @@ testing in it. Ask first.
 | `/input?keys=Down,Enter[&mode=graph\|game][&hold=&gap=]` | off / game | default: SendInput scancodes to the raised game window (drives everything; UE3 reads Raw Input). `mode=graph`: straight into our claims (drives only the graph UI, says claimed / not claimed). `mode=game`: the game's original window procedure, below our claims, works backgrounded (bare keys only) |
 | `/mute?on=1\|0` | off | mute the mod's own speech (capture must not record it) |
 | `/screenshot[?path=&foreground=0&output=N]` | off | PNG of the game's monitor via DXGI Desktop Duplication |
-| `/record?out=<base>[&ffmpeg=&fps=60&vargs=]` | off | start the cutscene recorder (`src/dev/recorder.h`): game frames from the `Present` hook → ffmpeg (`<base>.mkv`, H.264 lossless yuv420p), game-only audio via process loopback (`<base>.wav`), marks (`<base>.marks.tsv`). Mutes the mod's speech and switches the subtitles option off (profile option 5, in memory) until stop, which restores both; refuses to start if subtitles cannot be switched off. While recording, every `/trace` hit is also written as a mark |
+| `/record?out=<base>[&ffmpeg=&fps=60&vargs=]` | off | start the cutscene recorder (`src/dev/recorder.h`): game frames from the `Present` hook → ffmpeg (`<base>.mkv`, H.264 lossless yuv420p), game-only audio via process loopback (`<base>.wav`), marks (`<base>.marks.tsv`). Mutes the mod's speech until stop; hides the subtitle line every frame (the player's option is never touched); every line the mod would have spoken becomes a `say …` mark. While recording, every `/trace` hit is also written as a mark |
+| `/option?id=N[&set=V]` | game | read / set (in memory) a `BioGamerProfile` option; 5 = subtitles |
 | `/record?mark=T` / `?stop=1` / bare | off | add a mark / stop (waits for ffmpeg, returns the summary, also saved as `<base>.txt`) / status counters |
 
 Keys: `Up Down Left Right Home End PageUp PageDown Insert Delete Enter Esc Space Tab Backspace Comma

@@ -86,9 +86,12 @@ The mod already hooks `ProcessEvent`, so it can call all of these from the game 
   reader is another process and is not recorded; the mod's own speech is muted for the duration.
   Packets carry QPC positions; silence the engine does not deliver is padded, so audio and video
   share t0 and mux with no offset.
-- **Subtitles:** off while recording (they would be burned into the picture): `/record` sets
-  `BioGamerProfile` option 5 to 0 on the game thread before starting and restores the player's
-  value at stop. In memory only, like the options page before its profile save.
+- **Subtitles:** kept out of the picture without touching the player's option. Toggling profile
+  option 5 was tried and dropped: character creation (the opening) saves options to the profile
+  mid-recording, which wrote "off" to the player's settings. Instead, while recording, right after
+  `BioSFHandler_Conversation.Update` (the per-frame event that calls the movie's `setSubtitle`)
+  the mod invokes `HideSubtitle`, before the frame is drawn. The text still reaches the mod,
+  so every line becomes a `say …` mark with its time: a ready dialogue track for the describer.
 - **Marks:** `start`/`stop`, `/record?mark=`, and every `/trace` hit while recording.
 - **Export:** `just rec-export <name> [from] [to]` — trims on seconds or mark names, re-encodes
   H.264 qp0 yuv420p + ALAC 24-bit `.mov` (the XCOM2 format), verifies with ffprobe.

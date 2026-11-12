@@ -107,8 +107,9 @@ dev-shot:
     {{ curl }} "http://127.0.0.1:{{ dev_port }}/screenshot"
 
 # ---- cutscene recorder (docs/cutscene-capture.md) ----
-# Lossless 1080p60 runs ~1-3 GB per minute: keep captures off the system drive.
-capture_dir := env_var_or_default("LE1_CAPTURE_DIR", "D:/LE1Capture")
+# Lossless 1080p60 runs ~1.6 GB per minute. The live capture must not share a disk with the game
+# (D: holds it and is a slow virtual disk: frames were dropped there); C: is the NVMe.
+capture_dir := env_var_or_default("LE1_CAPTURE_DIR", "C:/LE1Capture")
 
 # Start recording to <capture_dir>/<name>.{mkv,wav,marks.tsv}. The game's PATH may lack ffmpeg: pass ours.
 rec-start name:

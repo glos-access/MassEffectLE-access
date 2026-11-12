@@ -117,6 +117,9 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
     GameUI::ObserveEvent(Context, Function);
     ResolveTickFunction();
     ProcessEvent_orig(Context, Function, Parms, Result);
+#ifdef LE1ACCESS_DEVSERVER
+    DevHost::AfterEvent(Context, Function);
+#endif
     if (Function && Function == gViewportTick)
         GameTick();
 }
