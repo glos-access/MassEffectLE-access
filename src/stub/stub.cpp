@@ -293,8 +293,9 @@ SPI_IMPLEMENT_ATTACH
 
 SPI_IMPLEMENT_DETACH
 {
-    // Process exit, under the loader lock: every other thread is already gone, so the bounded
-    // wait returns at once; no reload can be in progress.
+    // Only an explicit LEBinkProxyShutdown gets here: LEBinkProxy does not call SpiOnDetach when the
+    // game exits, so at exit nothing of ours runs and the core's globals must survive being
+    // destroyed as they are (ExitSafe::Thread). No reload can be in progress.
     if (gWatcher) {
         SetEvent(gWatcherQuit);
         WaitForSingleObject(gWatcher, 1000);

@@ -1,5 +1,6 @@
 #include "ad_player.h"
 
+#include "exit_safe_thread.h"
 #include "log.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -53,7 +54,7 @@ bool gSyncSeen = false;
 std::atomic<bool> gPlaying{false};
 std::atomic<bool> gQuit{false};
 HANDLE gWake = nullptr;
-std::thread gThread;
+ExitSafe::Thread gThread;
 
 double Now()
 {

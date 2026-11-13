@@ -15,6 +15,7 @@
 #include "dev/recorder.h"
 #include "dev/screen_capture.h"
 
+#include "exit_safe_thread.h"
 #include "game/game_ui.h"
 #include "input_arbiter.h"
 #include "log.h"
@@ -67,7 +68,7 @@ std::atomic<bool> gStopping{false};
 bool gWsaInitialized = false;
 SOCKET gListener = INVALID_SOCKET;
 std::atomic<SOCKET> gClient{INVALID_SOCKET};
-std::thread gThread;
+ExitSafe::Thread gThread;
 uint16_t gPort = kDefaultPort;
 std::string gAsiDir;
 std::string gAsiStamp = "unknown";

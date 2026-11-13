@@ -13,6 +13,7 @@
 
 #include "dev/recorder.h"
 #include "core_calls.h"
+#include "exit_safe_thread.h"
 #include "log.h"
 #include "speech.h"
 
@@ -86,7 +87,7 @@ struct Session {
     std::atomic<bool> videoFailed{false}, audioFailed{false};
     std::string videoError, audioError;  // set before the matching *Failed flag
 
-    std::thread writer, audio;
+    ExitSafe::Thread writer, audio;  // a recording can still be running when the game exits
     HANDLE audioStop = nullptr;
 
     std::mutex markMutex;
