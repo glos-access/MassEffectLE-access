@@ -520,6 +520,7 @@ const char* kUsage =
     "  GET  /remote?name=<event>    fire every live SeqEvent_RemoteEvent with that name\n"
     "  GET  /stream[?state=S&on=1|0]  set a world streaming state; bare: list states\n"
     "  GET  /objects?class=X&path=Y&limit=N          live objects (class / full-path substring)\n"
+    "  GET  /reflect?out=DIR                        natives.tsv + types.tsv for Ghidra (tools/ghidra)\n"
     "  GET  /flash?handler=H&path=a,b                Flash variables on handler H's panel (strings)\n"
     "  GET  /trace?watch=a,b        ProcessEvent trace of functions whose name contains a or b\n"
     "  GET  /trace?since=N          read the trace ring; /trace?watch= (empty) turns it off\n"
@@ -649,6 +650,12 @@ std::string Route(const Request& req, int& status)
         const std::string state = QueryParam(req.query, "state");
         const bool on = QueryInt(req.query, "on", 1) != 0;
         return OnGameThread([state, on] { return DevHost::Stream(state, on); });
+    }
+    if (req.path == "/reflect") {
+        const std::string out = QueryParam(req.query, "out");
+        if (out.empty())
+            return "usage: /reflect?out=<directory> (writes natives.tsv and types.tsv there)\n";
+        return OnGameThread([out] { return DevHost::DumpReflection(out); });
     }
     if (req.path == "/objects") {
         const std::string cls = QueryParam(req.query, "class"), path = QueryParam(req.query, "path");

@@ -19,4 +19,7 @@ bool IsAttached();
 /// The attached recipe's log name, or null.
 const char* AttachedRecipeName();
 
+/// The attached screen keeps the world in view and lets the object scanner run (Recipe::allowScanner).
+bool AttachedAllowsScanner();
+
 } // namespace Navigator

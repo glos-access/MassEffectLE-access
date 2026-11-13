@@ -150,4 +150,13 @@ inline std::string HudCount(const std::string& what, int delta, int total)
 inline constexpr const char* TargetUnnamed = "Enemy";
 inline constexpr const char* NoTargets = "No targets";
 
+// Squad command mode (Shift).
+inline constexpr const char* ScreenSquadCommand = "Squad command";
+inline constexpr const char* Queued = "queued";
+inline constexpr const char* NotQueued = "not queued";
+inline constexpr const char* MemberDown = "down";
+inline constexpr const char* CommandNoTarget = "No target. Pick an enemy with Page Up and Page Down";
+inline std::string CommandTarget(const std::string& name) { return "Target: " + name; }
+inline std::string QueuedAt(const std::string& name) { return "queued on " + name; }
+
 } // namespace Vocab

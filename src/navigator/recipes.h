@@ -39,7 +39,10 @@ extern const Recipe kLootRecipe;      // GUI_SF_Loot.PC_Loot (BioSFHandler_Loot)
 extern const Recipe kSkillGameRecipe;       // GUI_SF_SkillGame.PCMiniGame pre-game box (BioSkillGame_PCHandler)
 extern const Recipe kSkillGameResultRecipe; // its "Bypass Succeeded / Failed" banner
 
-constexpr std::size_t kRecipeCount = 12;
+// ---- squad command (recipes/squad_command.cpp) — docs/surfaces/squad-command.md ----
+extern const Recipe kSquadCommandRecipe; // the PC HUD in GameMode_Command (Shift: powers, weapons, target)
+
+constexpr std::size_t kRecipeCount = 13;
 
 } // namespace Recipes
 } // namespace Navigator

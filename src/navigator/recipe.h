@@ -39,6 +39,11 @@ struct Recipe {
     // old one). False for a screen that appears over speech worth finishing — the reply wheel
     // comes up while the NPC's subtitle is still being read.
     bool interruptOnAttach = true;
+
+    // The world stays in view behind this screen (the squad command mode over the paused fight):
+    // the object scanner keeps its keys, PageUp/PageDown and Alt+PageUp/PageDown, which the
+    // graph does not use. Home/End stay the graph's.
+    bool allowScanner = false;
 };
 
 // The screen the attached recipe was probed onto — what every Build() reads.

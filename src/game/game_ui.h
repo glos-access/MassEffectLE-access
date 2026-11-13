@@ -58,6 +58,8 @@ std::string FlashString(void* panel, const std::string& path);
 int FlashInt(void* panel, const std::string& path);
 bool FlashBool(void* panel, const std::string& path);
 void FlashInvoke(void* panel, const std::string& method);
+/// The same with integer arguments (BioSFPanel.InvokeMethodArgs), e.g. the HUD's activatePower(i).
+void FlashInvokeInts(void* panel, const std::string& method, std::initializer_list<int> args);
 
 // ---- subtitles ----
 

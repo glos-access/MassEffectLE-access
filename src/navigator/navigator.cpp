@@ -90,6 +90,8 @@ const Recipe* const kRecipes[] = {
     &kOptionsRecipe,
     &kNewCharacterRecipe,
     &kConversationRecipe,
+    // The HUD in command mode (Shift): the world paused behind it.
+    &kSquadCommandRecipe,
 };
 static_assert(sizeof(kRecipes) / sizeof(kRecipes[0]) == Recipes::kRecipeCount,
     "a recipe was declared in recipes.h and not listed here — it would never be probed");
@@ -469,6 +471,11 @@ bool IsAttached()
 const char* AttachedRecipeName()
 {
     return (gAttached && gActive) ? gActive->logName : nullptr;
+}
+
+bool AttachedAllowsScanner()
+{
+    return gAttached && gActive && gActive->allowScanner;
 }
 
 } // namespace Navigator

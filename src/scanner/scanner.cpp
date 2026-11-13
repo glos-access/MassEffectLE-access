@@ -454,9 +454,24 @@ void Select(void* actor, int index)
             gCursor = i;
 }
 
+bool Selected(void*& actor, int& index, std::string& label, bool& enemy)
+{
+    if (gCursor >= gList.size())
+        return false;
+    const Item& it = gList[gCursor];
+    actor = it.actor;
+    index = it.index;
+    label = it.label;
+    enemy = it.kind == Kind::Enemy;
+    return true;
+}
+
 void OnTick()
 {
-    bool active = World::PlayerHasControl() && !Navigator::IsAttached() && FocusAllowsScanner();
+    // A screen that keeps the world in view (the squad command mode) lets the scanner stay: there
+    // the scanner picks the power target.
+    bool active = World::PlayerHasControl() && (!Navigator::IsAttached() || Navigator::AttachedAllowsScanner()) &&
+                  FocusAllowsScanner();
     if (active != gActive.load()) {
         gActive = active;
         LOG_INFO("Scanner: %s", active ? "active" : "inactive");

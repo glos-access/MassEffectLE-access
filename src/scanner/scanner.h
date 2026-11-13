@@ -11,6 +11,8 @@
 //   End                        announce the object again with fresh distance
 //   Alt+End                    jump to the current objective's map marker (journal task) and announce it
 
+#include <string>
+
 namespace Scanner {
 
 /// Register key claims and the auto-walk hook. Call during init.
@@ -22,5 +24,8 @@ void OnTick();
 /// Put the cursor on this object (in the Interactive category), as if the player had paged to it,
 /// so Home faces it or walks there. Auto-walk uses it to point at a door's control panel.
 void Select(void* actor, int index);
+
+/// The object under the cursor (whatever category is showing). False when the list is empty.
+bool Selected(void*& actor, int& index, std::string& label, bool& enemy);
 
 } // namespace Scanner

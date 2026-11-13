@@ -38,6 +38,7 @@
 
 namespace AudioDescription { void OnTick(); }  // audio_description_impl.inl, included below
 namespace Combat { void ResolveFunctions(); void Tick(); }  // combat_impl.inl, included below
+namespace SquadCommand { void Init(); void Tick(); }      // command_impl.inl, included below
 
 // This is LE1Access.core.dll: LEBinkProxy loads the stub (LE1Access.asi, src/stub/stub.cpp), which
 // loads this module and calls le1a_core_start / le1a_core_stop at the bottom of this file, and
@@ -100,6 +101,7 @@ void GameTick()
         AudioDescription::OnTick();
         Combat::ResolveFunctions();
         Combat::Tick();
+        SquadCommand::Tick();
     } catch (const std::exception& e) {
         LOG_ERROR("Game tick exception: %s", e.what());
     } catch (...) {
@@ -128,9 +130,11 @@ void ProcessInternal_hook(UObject* Context, FFrame* Stack, void* Result);
 #include "game_ui_impl.inl"
 #include "world_impl.inl"
 #include "dev_host_impl.inl"
+#include "reflection_dump_impl.inl"
 #include "cinematic_text_impl.inl"
 #include "audio_description_impl.inl"
 #include "combat_impl.inl"
+#include "command_impl.inl"
 
 namespace {
 
@@ -162,11 +166,13 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
     CinematicText::ObserveEvent(Context, Function);
     AudioDescription::ObserveEvent(Context, Function);
     Combat::ObserveEvent(Function, Parms);
+    SquadCommand::BeforeEvent(Context, Function, Parms);
     // Before the original: PlayerTick reads the movement axes auto-walk writes.
     World::ObserveEventPre(Context, Function);
     ResolveTickFunction();
     ProcessEvent_orig(Context, Function, Parms, Result);
     AudioDescription::AfterEvent(Context, Function);
+    SquadCommand::AfterEvent(Context, Function, Parms);
 #ifdef LE1ACCESS_DEVSERVER
     DevHost::AfterEvent(Context, Function);
 #endif
@@ -217,6 +223,7 @@ extern "C" __declspec(dllexport) bool le1a_core_start(const Stub::Api* api)
     // locked against the window procedure).
     Navigator::Init();
     Scanner::Init();
+    SquadCommand::Init();
 
     // The stub owns the hook (it outlives this module) and routes every call to ProcessEvent_hook.
     INIT_FIND_PATTERN_POSTHOOK(ProcessEvent, LE_PATTERN_POSTHOOK_PROCESSEVENT);

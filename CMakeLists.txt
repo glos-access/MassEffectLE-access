@@ -123,6 +123,7 @@ add_library(LE1Access SHARED
     src/navigator/recipes/conversation.cpp
     src/navigator/recipes/ingame_menu.cpp
     src/navigator/recipes/skill_game.cpp
+    src/navigator/recipes/squad_command.cpp
     src/scanner/scanner.cpp
     src/scanner/autowalk.cpp
     src/scanner/navgrid.cpp

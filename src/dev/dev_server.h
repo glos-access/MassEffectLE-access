@@ -60,6 +60,10 @@ std::string Stream(const std::string& state, bool on);
 /// `pathFilter` (both case-insensitive), at most `limit`.
 std::string Objects(const std::string& classFilter, const std::string& pathFilter, int limit);
 
+/// Write natives.tsv and types.tsv (every native function's code address, every class and struct
+/// with its reflected fields) into `dir`, for the Ghidra import (tools/ghidra/README.md).
+std::string DumpReflection(const std::string& dir);
+
 /// Read Flash variables (GetVariable, as strings) on the panel whose handler class contains
 /// `handler`: one "path = value" line per comma-separated path, "(unavailable)" when absent.
 std::string Flash(const std::string& handler, const std::string& paths);

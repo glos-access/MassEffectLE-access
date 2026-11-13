@@ -233,6 +233,27 @@ void FlashInvoke(void* panel, const std::string& method)
     Call(panel, "Function Engine.BioSFPanel.InvokeMethod", &p);
 }
 
+void FlashInvokeInts(void* panel, const std::string& method, std::initializer_list<int> args)
+{
+    // The native only reads the array (const out): it may live on our stack. sVar stays empty.
+    std::vector<FASParams> params(args.size());
+    size_t i = 0;
+    for (int v : args) {
+        params[i].nVar = v;
+        params[i].Type = 0;  // ASParam_Integer
+        i++;
+    }
+    BorrowedFString name(method);
+    UBioSFPanel_execInvokeMethodArgs_Parms p{};
+    p.sMethodName = name.value;
+    p.lstArguments.Data = params.data();
+    p.lstArguments.Count = static_cast<int>(params.size());
+    p.lstArguments.Max = p.lstArguments.Count;
+    Call(panel, "Function Engine.BioSFPanel.InvokeMethodArgs", &p);
+    p.lstArguments.Data = nullptr;  // ours, not the game's: never freed through GMalloc
+    p.lstArguments.Count = p.lstArguments.Max = 0;
+}
+
 // ---- subtitles ----
 
 SubtitleInfo CurrentSubtitle()
