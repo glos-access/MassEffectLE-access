@@ -7,6 +7,21 @@
 
 namespace CinematicText {
 
+namespace {
+ULONGLONG gIntroSpokenAt = 0;  // GetTickCount64 when the intro card was read, 0 = not pending
+constexpr ULONGLONG kIntroCardMs = 25000;  // the card stays ~20 s
+} // namespace
+
+/// A skipped cinematic closes the card (BioSeqAct_ShowIntroText.UpdateOp): stop reading it too.
+void OnSkipped()
+{
+    if (gIntroSpokenAt && GetTickCount64() - gIntroSpokenAt < kIntroCardMs) {
+        LOG_INFO("CinematicText: skipped, intro text silenced");
+        Speech::Silence();
+    }
+    gIntroSpokenAt = 0;
+}
+
 void ObserveEvent(UObject* object, UFunction* function)
 {
     static UFunction* sIntroActivated = nullptr;
@@ -18,8 +33,10 @@ void ObserveEvent(UObject* object, UFunction* function)
     auto* action = static_cast<UBioSeqAct_ShowIntroText*>(object);
     std::string text = GameUI::StringRef(action->srText);
     LOG_INFO("CinematicText: intro text $%d (%zu bytes)", action->srText, text.size());
-    if (!text.empty())
+    if (!text.empty()) {
         Speech::Speak(text);
+        gIntroSpokenAt = GetTickCount64();
+    }
 }
 
 } // namespace CinematicText

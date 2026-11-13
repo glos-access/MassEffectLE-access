@@ -125,6 +125,7 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
     AudioDescription::ObserveEvent(Context, Function);
     ResolveTickFunction();
     ProcessEvent_orig(Context, Function, Parms, Result);
+    AudioDescription::AfterEvent(Context, Function);
 #ifdef LE1ACCESS_DEVSERVER
     DevHost::AfterEvent(Context, Function);
 #endif

@@ -175,5 +175,9 @@ game's sound engine (LE1 renders through ISACT, not Wwise).
   language (`src/game/cinematic_text_impl.inl`: `BioSeqAct_ShowIntroText` → strref 153106), and
   the narration for that span is silenced (Normandy clip: script lines 00:00-00:15, 0-17.4 s; the
   logo line starts at 18.0 s).
-- **Open:** a skipped cutscene (the Matinee jumps, the game clock does not) is not detected yet;
-  variants (background clips by plot int 1/2) are not wired until their narration exists.
+- **Skip:** skipping jumps the scene ahead while the game clock runs on, so the narration stops
+  (and the intro text stops being read). Seen two ways: after the skip key's exec
+  `SFXGameModeCinematic.SkipCinematic`, and by `BioWorldInfo.m_bCinematicSkip` rising (it stays
+  set until `BioSeqAct_BioToggleCinematicMode` clears it). A refused skip (too early, disabled)
+  does not set it. Movie skip (`SkipMovie`) is not handled: the flyby's Matinee runs on its own.
+- **Open:** variants (background clips by plot int 1/2) are not wired until their narration exists.

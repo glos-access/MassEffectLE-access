@@ -36,6 +36,24 @@ Resolved gResolved[sizeof(kAnchors) / sizeof(kAnchors[0])];
 AWorldInfo* gWorld = nullptr;
 int gWorldIndex = -1;
 float gStartTime = 0;
+bool gSkipSeen = false;  // the world's skip flag as last seen (it stays set until cinematic mode toggles)
+
+bool SkipFlag(AWorldInfo* world)
+{
+    return world && world->IsA(ABioWorldInfo::StaticClass()) && static_cast<ABioWorldInfo*>(world)->m_bCinematicSkip;
+}
+
+// The player skipped the cinematic: the scene jumps ahead while the game clock does not, so the
+// narration would run on over whatever comes next. It stops, as the cinematic did.
+void OnSkipped(const char* how)
+{
+    LOG_INFO("AD: cinematic skipped (%s)", how);
+    CinematicText::OnSkipped();
+    if (gWorld) {
+        AdPlayer::Stop();
+        gWorld = nullptr;
+    }
+}
 
 bool Alive(UObject* o, int index)
 {
@@ -83,10 +101,24 @@ void ObserveEvent(UObject* object, UFunction* function)
             gWorld = world;
             gWorldIndex = world->ObjectInternalInteger;
             gStartTime = world->TimeSeconds;
+            gSkipSeen = SkipFlag(world);
             AdPlayer::Sync(0);
         }
         return;
     }
+}
+
+// SFXGameModeCinematic.SkipCinematic (the skip key's exec) sets BioWorldInfo.m_bCinematicSkip
+// when a skip is allowed; checked after the call. Covers a flag already set by an earlier skip.
+void AfterEvent(UObject* object, UFunction* function)
+{
+    static UFunction* sSkip = nullptr;
+    if (!sSkip)
+        sSkip = UObject::FindObject<UFunction>(const_cast<char*>("Function SFXGame.SFXGameModeCinematic.SkipCinematic"));
+    if (!function || function != sSkip || !object || !object->Outer || !object->Outer->IsA(AActor::StaticClass()))
+        return;
+    if (SkipFlag(static_cast<AActor*>(object->Outer)->WorldInfo))
+        OnSkipped("skip key");
 }
 
 void OnTick()
@@ -98,6 +130,14 @@ void OnTick()
         gWorld = nullptr;
         return;
     }
+    // The flag rising also catches a skip that did not come through the exec above.
+    bool skip = SkipFlag(gWorld);
+    if (skip && !gSkipSeen) {
+        gSkipSeen = true;
+        OnSkipped("flag");
+        return;
+    }
+    gSkipSeen = skip;
     // A paused game's clock does not move; the player holds on a clock that stops changing.
     AdPlayer::Sync(double(gWorld->TimeSeconds - gStartTime));
 }
