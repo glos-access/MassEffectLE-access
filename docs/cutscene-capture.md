@@ -156,4 +156,15 @@ The service returns, per uploaded clip, a txt script and a narration audio track
   this is its first setting.
 - **Text script:** optionally spoken through the screen reader instead of the recorded audio, and
   the timing reference for checks.
-- Files: `Z:\LE1Capture\ad\<clip name>.{txt,wav|…}` until the format is known.
+- **On-screen text is not narrated; the mod reads it.** The service describes in English and only
+  paraphrases text it sees ("Russian text on black: in 2148 ..."). Text the game puts on screen
+  comes from its string table, so the mod speaks it through the screen reader in the game's
+  language (`src/game/cinematic_text_impl.inl`: `BioSeqAct_ShowIntroText` → strref 153106), and
+  the narration for that span is cut out (Normandy clip: script lines 00:00–00:15, the card ends
+  at 00:20 where the logo line starts).
+- **What the service returns** (first clip, 2026-11-13): `<clip> description script.txt` (lines
+  `MM:SS  text`, English) and `<clip> combined audio.m4a` (AAC 48 kHz stereo, same length as the
+  clip). The combined track has the game audio ducked and re-levelled (gain 0.25–1.8 against the
+  original, varying per section), so narration cannot be recovered by subtracting the game audio:
+  the player needs the narration-only track (`... narration.m4a`, as for XCOM2).
+- Files: `Z:\LE1Capture\ad\<clip name>.{txt,m4a}`.

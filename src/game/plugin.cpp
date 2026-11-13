@@ -102,6 +102,7 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 // ProcessEvent_orig, so it is compiled as part of this translation unit.
 #include "game_ui_impl.inl"
 #include "dev_host_impl.inl"
+#include "cinematic_text_impl.inl"
 
 namespace {
 
@@ -115,6 +116,7 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
         DevServer::Pump();
 #endif
     GameUI::ObserveEvent(Context, Function);
+    CinematicText::ObserveEvent(Context, Function);
     ResolveTickFunction();
     ProcessEvent_orig(Context, Function, Parms, Result);
 #ifdef LE1ACCESS_DEVSERVER
