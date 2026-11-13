@@ -125,6 +125,7 @@ add_library(LE1Access SHARED
     src/navigator/recipes/skill_game.cpp
     src/navigator/recipes/squad_command.cpp
     src/navigator/recipes/party_select.cpp
+    src/navigator/recipes/character_record.cpp
     src/scanner/scanner.cpp
     src/scanner/autowalk.cpp
     src/scanner/navgrid.cpp

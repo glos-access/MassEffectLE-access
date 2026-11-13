@@ -181,4 +181,17 @@ inline constexpr const char* CommandNoTarget = "No target. Pick an enemy with Pa
 inline std::string CommandTarget(const std::string& name) { return "Target: " + name; }
 inline std::string QueuedAt(const std::string& name) { return "queued on " + name; }
 
+// Character record / level up (recipes/character_record.cpp): what the movie shows as rank boxes.
+inline constexpr const char* ScreenSquadRecord = "Squad";
+inline constexpr const char* ScreenSpecialization = "Specialization";
+inline constexpr const char* TalentLocked = "locked";
+inline constexpr const char* RankBought = "bought";
+inline constexpr const char* RankAvailable = "available";
+inline constexpr const char* RankLocked = "locked";
+inline constexpr const char* NoTalentPoints = "No talent points";
+inline constexpr const char* TalentMaxed = "highest rank";
+inline constexpr const char* TalentNotAvailable = "next rank not available yet";
+inline std::string TalentRank(int bought, int total) { return std::to_string(bought) + " of " + std::to_string(total); }
+inline std::string RankNumber(int rank) { return "rank " + std::to_string(rank); }
+
 } // namespace Vocab

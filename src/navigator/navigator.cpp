@@ -87,6 +87,10 @@ const Recipe* const kRecipes[] = {
     &kSkillGameResultRecipe,
     // Squad selection opens over the world; its Confirm Yes/No is a message box above.
     &kPartySelectRecipe,
+    // The specialization picker is a one-time modal over the world; the character record (the
+    // pause wheel's Squad page, level up) holds input focus over the wheel.
+    &kSpecializationRecipe,
+    &kCharacterRecordRecipe,
     &kPauseMenuRecipe,
     &kMainMenuRecipe,
     &kOptionsRecipe,

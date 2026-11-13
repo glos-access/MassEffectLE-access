@@ -45,7 +45,11 @@ extern const Recipe kSquadCommandRecipe; // the PC HUD in GameMode_Command (Shif
 // ---- squad selection (recipes/party_select.cpp) — docs/surfaces/party-select.md ----
 extern const Recipe kPartySelectRecipe; // GUI_SF_PartySelect.PartySelect (BioSFHandler_PCPartySelection)
 
-constexpr std::size_t kRecipeCount = 14;
+// ---- character record / level up (recipes/character_record.cpp) — docs/surfaces/character-record.md ----
+extern const Recipe kCharacterRecordRecipe; // GUI_SF_CharacterRecord.PC_CharacterRecord (BioSFHandler_PCCharacterRecord)
+extern const Recipe kSpecializationRecipe;  // GUI_SF_CharacterRecord.Specialization (BioSFHandler_Specialization)
+
+constexpr std::size_t kRecipeCount = 16;
 
 } // namespace Recipes
 } // namespace Navigator
