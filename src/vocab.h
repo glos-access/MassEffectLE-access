@@ -130,4 +130,8 @@ inline std::string WalkRouteEnded(const std::string& name, int m, const char* di
     return "End of route. " + name + " still " + Meters(m) + ", " + dir;
 }
 
+// Combat: auto-aim.
+inline constexpr const char* TargetUnnamed = "Enemy";
+inline constexpr const char* NoTargets = "No targets";
+
 } // namespace Vocab

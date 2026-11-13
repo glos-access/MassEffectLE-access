@@ -16,7 +16,7 @@
 namespace Stub {
 
 // Bump when Api or Persist changes shape; the core refuses a stub that speaks another one.
-inline constexpr uint32_t kApiVersion = 2;
+inline constexpr uint32_t kApiVersion = 3;
 
 // Values a reload hands from one core to the next. Owned by the stub; the core reads them in
 // start and writes them back in stop.
@@ -39,6 +39,9 @@ struct Api {
     // *original BEFORE the handler goes live. False when the hook could not be installed.
     bool (*routeProcessEvent)(void* target, void* handler, void** original);
     Persist* persist;
+    // The same for UObject::ProcessInternal (Context, FFrame* Stack, Result), which runs every
+    // UnrealScript function body, including the script-to-script calls ProcessEvent never sees.
+    bool (*routeProcessInternal)(void* target, void* handler, void** original);
 };
 
 }  // namespace Stub

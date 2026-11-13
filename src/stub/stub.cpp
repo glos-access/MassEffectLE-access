@@ -91,6 +91,44 @@ bool RouteProcessEvent(void* target, void* handler, void** original)
     return true;
 }
 
+// ---- ProcessInternal routing (every UnrealScript function body) --------------------------------
+//
+// Same scheme as ProcessEvent, on the same in-core counter. Far hotter: every script call of the
+// game passes here, so the path without a handler is one atomic load.
+
+using tProcessInternal = void (*)(void* Context, void* Stack, void* Result);
+tProcessInternal gProcessInternalOrig = nullptr;
+std::atomic<tProcessInternal> gInternalHandler{nullptr};
+
+void ProcessInternal_stub(void* Context, void* Stack, void* Result)
+{
+    gInCore.fetch_add(1);
+    if (tProcessInternal handler = gInternalHandler.load()) {
+        handler(Context, Stack, Result);
+        gInCore.fetch_sub(1);
+        return;
+    }
+    gInCore.fetch_sub(1);
+    gProcessInternalOrig(Context, Stack, Result);
+}
+
+bool RouteProcessInternal(void* target, void* handler, void** original)
+{
+    if (!gProcessInternalOrig) {
+        if (auto rc = gSpi->InstallHook("LE1Access_ProcessInternal", target,
+                                        reinterpret_cast<void*>(&ProcessInternal_stub),
+                                        reinterpret_cast<void**>(&gProcessInternalOrig));
+            rc != SPIReturn::Success) {
+            Logf("ProcessInternal hook FAILED: %ls", SPIReturnToString(rc));
+            return false;
+        }
+        Logf("ProcessInternal hooked at %p", target);
+    }
+    *original = reinterpret_cast<void*>(gProcessInternalOrig);
+    gInternalHandler.store(reinterpret_cast<tProcessInternal>(handler));
+    return true;
+}
+
 // ---- core lifetime ----------------------------------------------------------------------------
 
 struct Core {
@@ -119,7 +157,8 @@ bool Load(const std::wstring& path)
         FreeLibrary(c.module);
         return false;
     }
-    Stub::Api api{Stub::kApiVersion, gDir.c_str(), gGeneration, gSpi, &RouteProcessEvent, &gPersist};
+    Stub::Api api{Stub::kApiVersion, gDir.c_str(), gGeneration, gSpi, &RouteProcessEvent, &gPersist,
+                  &RouteProcessInternal};
     const bool ok = c.start(&api);
     Logf("core generation %u %s (%ls)", gGeneration, ok ? "started" : "STOOD DOWN", path.c_str());
     gCore = c;  // kept even when it stood down: stop still runs before an unload
@@ -136,6 +175,7 @@ bool Unload(bool exiting)
     // A harness job such as `/exec AT <area>` can keep the game thread inside one call for a
     // while, hence the generous wait.
     const tProcessEvent handler = gHandler.exchange(nullptr);
+    const tProcessInternal internalHandler = gInternalHandler.exchange(nullptr);
     if (exiting) {
         // Process exit: every other thread is already gone.
         gCore.stop(true);
@@ -148,6 +188,7 @@ bool Unload(bool exiting)
             Logf("reload ABORTED: %d ProcessEvent call(s) still inside the core after 30 s; it keeps running",
                  gInCore.load());
             gHandler.store(handler);
+            gInternalHandler.store(internalHandler);
             return false;
         }
         Sleep(1);

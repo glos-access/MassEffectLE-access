@@ -24,6 +24,7 @@
 #include "log.h"
 #include "navigator/navigator.h"
 #include "scanner/scanner.h"
+#include "sfx.h"
 #include "speech.h"
 #include "stub/stub_api.h"
 #include "subtitles.h"
@@ -35,6 +36,7 @@
 #define MYHOOK "LE1Access_"
 
 namespace AudioDescription { void OnTick(); }  // audio_description_impl.inl, included below
+namespace Combat { void ResolveFunctions(); void Tick(); }  // combat_impl.inl, included below
 
 // This is LE1Access.core.dll: LEBinkProxy loads the stub (LE1Access.asi, src/stub/stub.cpp), which
 // loads this module and calls le1a_core_start / le1a_core_stop at the bottom of this file, and
@@ -94,6 +96,8 @@ void GameTick()
         Scanner::OnTick();
         Subtitles::OnTick();
         AudioDescription::OnTick();
+        Combat::ResolveFunctions();
+        Combat::Tick();
     } catch (const std::exception& e) {
         LOG_ERROR("Game tick exception: %s", e.what());
     } catch (...) {
@@ -102,6 +106,18 @@ void GameTick()
 }
 
 void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void* Result);
+
+// ---- ProcessInternal ----------------------------------------------------------------------------
+//
+// Runs every UnrealScript function body, including the script-to-script calls ProcessEvent never
+// sees (the damage chain). Thousands of calls a frame: the path for a function nobody watches is
+// a pointer compare and a flag load.
+
+using tProcessInternal = void (*)(UObject* Context, FFrame* Stack, void* Result);
+tProcessInternal ProcessInternal = nullptr;
+tProcessInternal ProcessInternal_orig = nullptr;
+
+void ProcessInternal_hook(UObject* Context, FFrame* Stack, void* Result);
 
 } // namespace
 
@@ -112,8 +128,24 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 #include "dev_host_impl.inl"
 #include "cinematic_text_impl.inl"
 #include "audio_description_impl.inl"
+#include "combat_impl.inl"
 
 namespace {
+
+void ProcessInternal_hook(UObject* Context, FFrame* Stack, void* Result)
+{
+    UStruct* node = Stack ? Stack->Node : nullptr;
+#ifdef LE1ACCESS_DEVSERVER
+    DevHost::ObserveScript(Context, node);
+#endif
+    if (Combat::Watches(node)) {
+        const Combat::Before before = Combat::Pre(Context, Stack);
+        ProcessInternal_orig(Context, Stack, Result);
+        Combat::Post(Context, Stack, before);
+        return;
+    }
+    ProcessInternal_orig(Context, Stack, Result);
+}
 
 void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void* Result) {
 #ifdef LE1ACCESS_TRACE_EVENTS
@@ -127,6 +159,7 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
     GameUI::ObserveEvent(Context, Function);
     CinematicText::ObserveEvent(Context, Function);
     AudioDescription::ObserveEvent(Context, Function);
+    Combat::ObserveEvent(Function, Parms);
     // Before the original: PlayerTick reads the movement axes auto-walk writes.
     World::ObserveEventPre(Context, Function);
     ResolveTickFunction();
@@ -192,9 +225,25 @@ extern "C" __declspec(dllexport) bool le1a_core_start(const Stub::Api* api)
     }
     LOG_INFO("ProcessEvent routed (target %p)", ProcessEvent);
 
+    // Without it the mod still runs; only the combat cues (and /trace of script calls) are lost.
+    // (Not INIT_FIND_PATTERN_POSTHOOK: that returns false, which would stand the whole mod down.)
+    // The pattern starts 5 bytes into the function, as the LEASIMods posthook patterns do.
+    if (InterfacePtr->FindPattern(reinterpret_cast<void**>(&ProcessInternal), LE_PATTERN_POSTHOOK_PROCESSINTERNAL) ==
+        SPIReturn::Success)
+        ProcessInternal = reinterpret_cast<tProcessInternal>(reinterpret_cast<char*>(ProcessInternal) - 5);
+    else
+        ProcessInternal = nullptr;
+    if (ProcessInternal && api->routeProcessInternal(reinterpret_cast<void*>(ProcessInternal),
+                                                     reinterpret_cast<void*>(&ProcessInternal_hook),
+                                                     reinterpret_cast<void**>(&ProcessInternal_orig)))
+        LOG_INFO("ProcessInternal routed (target %p)", ProcessInternal);
+    else
+        LOG_ERROR("ProcessInternal not hooked: no combat sounds (see LE1Access.stub.log)");
+
     if (Speech::Init())
         Speech::Speak(Vocab::Loaded);
     AdPlayer::Init();
+    Sfx::Init();
 
 #ifdef LE1ACCESS_DEVSERVER
     {
@@ -236,6 +285,7 @@ extern "C" __declspec(dllexport) bool le1a_core_stop(bool exiting)
         }
     }
     AdPlayer::Shutdown();
+    Sfx::Shutdown();
     if (gPersist)
         gPersist->muted = Speech::Muted();
     Speech::Shutdown();

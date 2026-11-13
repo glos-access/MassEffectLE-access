@@ -87,11 +87,19 @@ std::string GameName(UBioActorBehavior* behavior)
     return name;
 }
 
+// The game's own test, from the player squad's side (BioBaseSquad.IsBioPawnHostile: alive, in a
+// squad, not in stasis, faction relationship hostile), as the squad AI picks targets. The native
+// BioEpicPawnBehavior.IsHostile(PlayerController) listed no enemies in a fight (2026-11-13).
 bool IsHostile(UBioEpicPawnBehavior* behavior, ABioPlayerController* pc)
 {
-    UBioEpicPawnBehavior_execIsHostile_Parms p{};
-    p.InstigatedBy = pc;
-    return GameUI::Call(behavior, "Function SFXGame.BioEpicPawnBehavior.IsHostile", &p) && p.ReturnValue;
+    ABioPawn* player = PlayerPawn();
+    ABioBaseSquad* ours = player && player->m_oBehavior ? player->m_oBehavior->Squad : nullptr;
+    if (!ours || !behavior->Owner)
+        return false;
+    ABioBaseSquad_execIsBioPawnHostile_Parms p{};
+    p.oTestActor = behavior->Owner;
+    p.bRequiresTargetFlag = 0;  // the scanner lists every enemy, targetable or not
+    return GameUI::Call(ours, "Function SFXGame.BioBaseSquad.IsBioPawnHostile", &p) && p.ReturnValue != 0;
 }
 
 bool PlaceableInteractive(UBioArtPlaceableBehavior* behavior)

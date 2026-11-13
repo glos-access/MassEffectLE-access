@@ -15,6 +15,7 @@
 #include <cctype>
 #include <cstdio>
 #include <mutex>
+#include <unordered_map>
 
 namespace DevHost {
 
@@ -72,6 +73,12 @@ UBioGlobalVariableTable* Plots(ABioWorldInfo* world)
 std::mutex gWatchLock;
 std::vector<std::string> gWatch; // lowercased substrings
 std::atomic<bool> gWatching{false};
+std::atomic<unsigned> gWatchGeneration{0};  // bumped per watch change: the script-call cache drops
+
+// Script calls (ProcessInternal) run thousands of times a frame: the substring match is made once
+// per function and remembered until the watch list changes. Game thread only.
+std::unordered_map<void*, bool> gScriptMatch;
+unsigned gScriptMatchGeneration = 0;
 
 } // namespace
 
@@ -327,22 +334,6 @@ std::string Objects(const std::string& classFilter, const std::string& pathFilte
     return out;
 }
 
-void SetTraceWatch(const std::vector<std::string>& substrings)
-{
-    std::lock_guard lock(gWatchLock);
-    gWatch.clear();
-    for (const std::string& s : substrings)
-        if (!s.empty())
-            gWatch.push_back(Lower(s));
-    gWatching.store(!gWatch.empty());
-}
-
-std::string TraceWatchList()
-{
-    std::lock_guard lock(gWatchLock);
-    std::string out = "watch:";
-    for (const std::string& s : gWatch)
-        out += " " + s;
 std::string Flash(const std::string& handler, const std::string& paths)
 {
     GameUI::PanelInfo info = GameUI::FindPanelByHandler(handler.c_str());
@@ -363,22 +354,69 @@ std::string Flash(const std::string& handler, const std::string& paths)
     return out;
 }
 
+void SetTraceWatch(const std::vector<std::string>& substrings)
+{
+    std::lock_guard lock(gWatchLock);
+    gWatch.clear();
+    for (const std::string& s : substrings)
+        if (!s.empty())
+            gWatch.push_back(Lower(s));
+    gWatching.store(!gWatch.empty());
+    gWatchGeneration.fetch_add(1);
+}
+
+std::string TraceWatchList()
+{
+    std::lock_guard lock(gWatchLock);
+    std::string out = "watch:";
+    for (const std::string& s : gWatch)
+        out += " " + s;
     return out + "\n";
 }
+
+namespace {
+
+bool WatchMatches(UStruct* fn)
+{
+    const std::string name = Lower(fn->Name.GetName());
+    std::lock_guard lock(gWatchLock);
+    return std::any_of(gWatch.begin(), gWatch.end(), [&](const std::string& w) { return name.find(w) != std::string::npos; });
+}
+
+void RecordCall(void* object, UStruct* fn, const char* via);
+
+} // namespace
 
 void ObserveEvent(void* object, void* function)
 {
     if (!gWatching.load(std::memory_order_relaxed) || !function)
         return;
-    auto* fn = static_cast<UFunction*>(function);
-    const std::string name = Lower(fn->Name.GetName());
-    {
-        std::lock_guard lock(gWatchLock);
-        if (std::none_of(gWatch.begin(), gWatch.end(), [&](const std::string& w) { return name.find(w) != std::string::npos; }))
-            return;
+    if (WatchMatches(static_cast<UFunction*>(function)))
+        RecordCall(object, static_cast<UFunction*>(function), "");
+}
+
+// Script-to-script calls (ProcessInternal), tagged [script] in the trace.
+void ObserveScript(void* object, void* node)
+{
+    if (!gWatching.load(std::memory_order_relaxed) || !node)
+        return;
+    if (const unsigned gen = gWatchGeneration.load(); gen != gScriptMatchGeneration) {
+        gScriptMatch.clear();
+        gScriptMatchGeneration = gen;
     }
+    auto [it, fresh] = gScriptMatch.try_emplace(node, false);
+    if (fresh)
+        it->second = WatchMatches(static_cast<UStruct*>(node));
+    if (it->second)
+        RecordCall(object, static_cast<UStruct*>(node), "[script] ");
+}
+
+namespace {
+
+void RecordCall(void* object, UStruct* fn, const char* via)
+{
     // GetFullName returns a shared static buffer: copy each before the next call.
-    std::string fnName = fn->GetFullName(false);
+    std::string fnName = via + std::string(fn->GetFullName(false));
     std::string ctx = object ? static_cast<UObject*>(object)->GetFullName(true) : "<null>";
     char stamp[32];
     snprintf(stamp, sizeof(stamp), "%llu ", static_cast<unsigned long long>(GetTickCount64()));
@@ -387,6 +425,8 @@ void ObserveEvent(void* object, void* function)
     if (Recorder::Active())
         Recorder::Mark(fnName + "  on  " + ctx);
 }
+
+} // namespace
 
 } // namespace DevHost
 

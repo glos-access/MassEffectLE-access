@@ -242,6 +242,7 @@ add_custom_target(deploy
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:LE1AccessStub>" "${LE1_ASI_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:LE1Access>" "${LE1_ASI_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:LE1Access>" "${LE1_ASI_DIR}/"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets/sounds" "${LE1_ASI_DIR}/LE1Access/Sounds"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LAUNCHER_ASI_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:LELAccess>" "${LAUNCHER_ASI_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:LELAccess>" "${LAUNCHER_ASI_DIR}/"
