@@ -565,8 +565,155 @@ void JournalEdge(GraphDir dir)
     GameList::OnEdge(dir);
 }
 
+// ---- loot (BioSFHandler_Loot on GUI_SF_Loot.PC_Loot) ----
+//
+// docs/surfaces/loot.md. A container's or body's items: a PCItemSlider (itemSlider) whose blocks
+// PopulateLootItem fills with the name / manufacturer / type and the omni-gel value
+// (nSalvageValue). The movie's key listener moves the slider with Up/Down (replayed through
+// GameList); there is no keyboard key for its two buttons, so they call the movie's own presses:
+// Take All (takeAllOnPress: CloseLootGui, LootTakeAll sound — hidden while the inventory is too
+// full, setItemsLeftToSalvage) and Reduce to omni-gel (salvageOnPress: acts on the ACTIVE item,
+// asks Yes/No in a message box, then the handler rebuilds the list). Salvaging from a row waits
+// until the game's cursor is on the item that was spoken.
+
+constexpr int kSrRecoveredItems = 160951; // the box's baked title
+constexpr int kSrOmniGel = 139614;
+constexpr int kSrSalvage = 158740;        // "Reduce to omni-gel" (the salvage button's baked label)
+constexpr int kSrValue = 161207;          // "Value:" (srValue)
+constexpr int kSrTakeAll = 139615;        // srTakeAll
+
+PendingPress gSalvagePress;
+
+std::string LootBlock(void* panel, int i)
+{
+    return FlashElement(panel, "itemSlider.blocks", i);
+}
+
+std::string TextOr(const std::string& text, int stringRef)
+{
+    return text.empty() ? GameUI::StringRef(stringRef) : text;
+}
+
+std::unique_ptr<GraphRender> BuildLoot()
+{
+    void* panel = gScreen;
+    const int total = GameUI::FlashInt(panel, "itemSlider.totalBlocks");
+    if (total <= 0)
+        return nullptr; // createList not run yet (an empty container closes without a list)
+    const int active = GameUI::FlashInt(panel, "itemSlider.activeIndex");
+
+    static std::string sLastView;
+    const std::string view = std::to_string(total);
+    if (view != sLastView) {
+        sLastView = view;
+        gSalvagePress = {};
+        LOG_INFO("Loot: %d items, active %d, block 0 %s", total, active,
+            GameUI::FlashAvailable(panel, LootBlock(panel, 0)) ? "readable" : "NOT readable");
+    }
+
+    // A deferred salvage: press once the game's cursor is on the item that was spoken.
+    if (!gSalvagePress.key.empty()) {
+        if (GetTickCount64() > gSalvagePress.until) {
+            LOG_WARN("Loot: cursor never reached item %d (at %d) - salvage dropped", gSalvagePress.index, active);
+            gSalvagePress = {};
+        } else if (active == gSalvagePress.index && GameList::St().expectKey.empty()) {
+            gSalvagePress = {};
+            GameUI::FlashInvoke(panel, "salvageOnPress");
+        }
+    }
+
+    const std::string valueTitle = GameUI::StringRef(kSrValue);
+    const bool takeAllShown = FlashVisible(panel, "takeAllBtn");
+    const bool salvageShown = FlashVisible(panel, "salvageBtn");
+
+    GraphBuilder b(&gState.Expanded);
+    GameList::Begin();
+    b.PushContext(GameUI::StringRef(kSrRecoveredItems));
+    b.BeginStop("items");
+    for (int i = 0; i < total && i < 1000; i++) {
+        const std::string block = LootBlock(panel, i);
+        std::string label = FlashText(panel, block + ".ItemName.ItemText.text");
+        if (label.empty())
+            label = Vocab::UnnamedItem(i);
+        const std::string key = "loot/item" + std::to_string(i);
+
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        for (const char* field : {".ItemName.ItemType.text", ".ItemName.Manufacturer.text"}) {
+            std::string text = FlashText(panel, block + field);
+            if (!text.empty())
+                vt.Announcements.emplace_back(NodeAnnouncement::Static(text));
+        }
+        // The movie shows the selected item's omni-gel value under the list.
+        const int value = GameUI::FlashInt(panel, block + ".nSalvageValue");
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(valueTitle + " " + std::to_string(value)));
+        if (salvageShown) // Backspace: reduce this item to omni-gel (the game confirms first)
+            vt.OnSecondary = [key, i]() { gSalvagePress = {key, i, GetTickCount64() + 2000}; };
+        GameList::AddRow(b, key, std::move(vt), i == active, 0);
+    }
+    b.PopContext();
+
+    b.BeginStop("buttons");
+    if (takeAllShown) {
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(TextOr(ButtonText(panel, "takeAllBtn"), kSrTakeAll)));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        vt.OnActivate = [panel]() { GameUI::FlashInvoke(panel, "takeAllOnPress"); };
+        b.AddItem(ControlId::Structural("loot/btn/takeall"), std::move(vt));
+    }
+    if (salvageShown) {
+        // Acts on the game's selected item — the row focused last — so name it.
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(TextOr(ButtonText(panel, "salvageBtn"), kSrSalvage)));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        if (active >= 0 && active < total) {
+            std::string item = FlashText(panel, LootBlock(panel, active) + ".ItemName.ItemText.text");
+            if (!item.empty())
+                vt.Announcements.emplace_back(NodeAnnouncement::Static(item));
+        }
+        vt.OnActivate = [panel]() { GameUI::FlashInvoke(panel, "salvageOnPress"); };
+        b.AddItem(ControlId::Structural("loot/btn/salvage"), std::move(vt));
+    }
+    {
+        const std::string gel = FlashText(panel, "LootBox.qtySalvage.text");
+        if (!gel.empty()) {
+            const std::string text = GameUI::StringRef(kSrOmniGel) + ": " + gel;
+            b.AddLabel(ControlId::Structural("loot/omnigel"), [text]() -> std::string { return text; });
+        }
+    }
+    return b.Build();
+}
+
+void* ProbeLoot()
+{
+    GameUI::PanelInfo info = GameUI::FindPanelByHandler("BioSFHandler_Loot");
+    if (!info.panel || !info.focus || !info.visible || info.inputDisabled)
+        return nullptr;
+    return info.panel;
+}
+
+// The box's title is the list's context, spoken on landing.
+std::string LootName()
+{
+    return {};
+}
+
+// Up/Down past the list's ends go to the movie (as on vanilla); never from the buttons.
+void LootEdge(GraphDir dir)
+{
+    if (gState.CurKey.StructuralKey.rfind("loot/item", 0) != 0)
+        return;
+    if (dir == GraphDir::Up || dir == GraphDir::Down)
+        GameList::OnEdge(dir);
+}
+
 } // namespace
 
+const Recipe kLootRecipe{"loot", ProbeLoot, BuildLoot, LootName, LootEdge};
 const Recipe kPauseMenuRecipe{"pause menu", ProbePauseMenu, BuildPauseMenu, PauseMenuName};
 const Recipe kJournalRecipe{"journal", ProbeJournal, BuildJournal, JournalName, JournalEdge};
 const Recipe kSaveLoadRecipe{"save/load", ProbeSaveLoad, BuildSaveLoad, SaveLoadName};

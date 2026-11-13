@@ -80,6 +80,8 @@ const Recipe* const kRecipes[] = {
     &kSaveLoadRecipe,
     // The journal opens from the pause wheel and takes input focus over it.
     &kJournalRecipe,
+    // Loot opens over the world (or the inventory); its salvage Yes/No is a message box above.
+    &kLootRecipe,
     &kPauseMenuRecipe,
     &kMainMenuRecipe,
     &kOptionsRecipe,

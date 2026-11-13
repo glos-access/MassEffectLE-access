@@ -33,7 +33,9 @@ extern const Recipe kPauseMenuRecipe; // the Esc browser wheel (BioSFHandler_Bro
 extern const Recipe kSaveLoadRecipe;  // GUI_SF_SaveLoad.PCLoadSave (BioSFHandler_SaveGame / _LoadGame)
 extern const Recipe kJournalRecipe;   // GUI_SF_Journal.PC_Journal (BioSFHandler_Journal) — docs/surfaces/journal.md
 
-constexpr std::size_t kRecipeCount = 9;
+extern const Recipe kLootRecipe;      // GUI_SF_Loot.PC_Loot (BioSFHandler_Loot) — docs/surfaces/loot.md
+
+constexpr std::size_t kRecipeCount = 10;
 
 } // namespace Recipes
 } // namespace Navigator
