@@ -343,6 +343,26 @@ std::string TraceWatchList()
     std::string out = "watch:";
     for (const std::string& s : gWatch)
         out += " " + s;
+std::string Flash(const std::string& handler, const std::string& paths)
+{
+    GameUI::PanelInfo info = GameUI::FindPanelByHandler(handler.c_str());
+    if (!info.panel)
+        return "[flash] no live panel with handler " + handler + "\n";
+    std::string out;
+    size_t start = 0;
+    while (start <= paths.size()) {
+        size_t comma = paths.find(',', start);
+        std::string path = paths.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        if (!path.empty())
+            out += path + " = " + (GameUI::FlashAvailable(info.panel, path) ? GameUI::FlashString(info.panel, path)
+                                                                               : std::string("(unavailable)")) + "\n";
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    return out;
+}
+
     return out + "\n";
 }
 

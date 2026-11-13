@@ -35,6 +35,7 @@ testing in it. Ask first.
 | `/remote?name=E` | game | `CheckActivate` every live `SeqEvent_RemoteEvent` named E (what `SeqAct_ActivateRemoteEvent` does). Says per listener fired/refused; none found = its level is not streamed in |
 | `/stream[?state=S&on=1\|0]` | game | set a world streaming state exactly as `BioSeqAct_SetStreamingState` does (borrows a live op, runs its own `Activated`). Bare: every state the world's `BioTriggerStream`s declare, and the enabled ones |
 | `/objects?class=X&path=Y&limit=N` | game | live objects by class-name / full-path substring, with addresses |
+| `/flash?handler=H&path=a,b` | game | Flash `GetVariable` (as string) on the panel of handler class H (`BioSFHandler_Journal`), one line per comma-separated path; `(unavailable)` when absent |
 | `/trace?watch=a,b` / `/trace?since=N` | off | record every ProcessEvent whose function name contains a or b (with the object it ran on, timestamped); `watch=` empty turns it off |
 | `/input?keys=Down,Enter[&mode=graph\|game][&hold=&gap=]` | off / game | default: SendInput scancodes to the raised game window (drives everything; UE3 reads Raw Input). `mode=graph`: straight into our claims (drives only the graph UI, says claimed / not claimed). `mode=game`: the game's original window procedure, below our claims, works backgrounded (bare keys only) |
 | `/mute?on=1\|0` | off | mute the mod's own speech (capture must not record it) |

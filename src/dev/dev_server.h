@@ -60,6 +60,10 @@ std::string Stream(const std::string& state, bool on);
 /// `pathFilter` (both case-insensitive), at most `limit`.
 std::string Objects(const std::string& classFilter, const std::string& pathFilter, int limit);
 
+/// Read Flash variables (GetVariable, as strings) on the panel whose handler class contains
+/// `handler`: one "path = value" line per comma-separated path, "(unavailable)" when absent.
+std::string Flash(const std::string& handler, const std::string& paths);
+
 /// ProcessEvent trace: record every call whose function name contains one of the watched
 /// substrings (case-insensitive). Empty list = off. Read back with TraceSince.
 void SetTraceWatch(const std::vector<std::string>& substrings);

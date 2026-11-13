@@ -31,8 +31,9 @@ void ConversationTick();                 // every frame, from Navigator::OnTick:
 // ---- in-game menus (recipes/ingame_menu.cpp) — docs/surfaces/pause-menu.md ----
 extern const Recipe kPauseMenuRecipe; // the Esc browser wheel (BioSFHandler_BrowserWheel)
 extern const Recipe kSaveLoadRecipe;  // GUI_SF_SaveLoad.PCLoadSave (BioSFHandler_SaveGame / _LoadGame)
+extern const Recipe kJournalRecipe;   // GUI_SF_Journal.PC_Journal (BioSFHandler_Journal) — docs/surfaces/journal.md
 
-constexpr std::size_t kRecipeCount = 8;
+constexpr std::size_t kRecipeCount = 9;
 
 } // namespace Recipes
 } // namespace Navigator

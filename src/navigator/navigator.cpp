@@ -78,6 +78,8 @@ const Recipe* const kRecipes[] = {
     &kSplashRecipe,
     // Save/load opens over the main menu or the pause wheel's world; it holds input focus.
     &kSaveLoadRecipe,
+    // The journal opens from the pause wheel and takes input focus over it.
+    &kJournalRecipe,
     &kPauseMenuRecipe,
     &kMainMenuRecipe,
     &kOptionsRecipe,

@@ -251,6 +251,13 @@ void ObserveEventPre(void* object, void* function)
     if (gMoveHook(real, injected)) {
         in->aBaseY = injected.forward;
         in->aStrafe = injected.strafe;
+        // A journal-linked note keeps itself linked to its quest while the quest's newest task
+        // names it (BioQuestMap task WaypointRef = this note's Tag): m_nLinkedQuest is the quest id
+        // then, -1 otherwise (0 = not journal-linked); m_sJournalTask goes stale, so test the quest.
+        // Verified live on Eden Prime 2026-11-13, area map never opened: linked under "Head to the
+        // Dig Site", -1 once "Continue to Dig Site" (no marker) was added.
+        if (n->m_nLinkedQuest > 0 && n->m_sJournalTask)
+            e.objective = GameUI::StringRef(n->m_sJournalTask);
     }
 }
 

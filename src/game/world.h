@@ -37,6 +37,7 @@ struct Entity {
     std::string name;   // the game's own display name (TLK resolved); may be empty
     std::string state;  // placeable FSM state name ("Locked", "Open", ...), empty if none
     bool usable = false; // a person the player can select (the use reticle): talks or acts when used
+    std::string objective; // MapNote only: the active journal task this marker points to, else empty
     Vec pos;
 };
 

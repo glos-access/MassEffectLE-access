@@ -55,6 +55,12 @@ inline constexpr const char* ScreenSave = "Save";
 inline constexpr const char* ScreenLoad = "Load";
 inline constexpr const char* Unavailable = "unavailable";
 inline constexpr const char* NewContent = "new";
+// Journal (recipes/ingame_menu.cpp): fallbacks and state words the movie shows as icons.
+inline constexpr const char* ScreenJournal = "Journal";
+inline constexpr const char* Completed = "completed";
+inline constexpr const char* Selected = "selected";
+inline constexpr const char* PlotItemObtained = "obtained";
+inline constexpr const char* PlotItemMissing = "not obtained";
 // Fallback labels for wheel buttons whose text is baked into the movie.
 inline constexpr const char* ExitGame = "Exit game";
 inline constexpr const char* MainMenu = "Main menu";
@@ -80,6 +86,8 @@ inline constexpr const char* ScanDirection[8] = {
 };
 inline std::string Meters(int m)
 {
+inline constexpr const char* ScanNoObjective = "The current objective has no map marker";
+inline std::string ObjectiveNote(const std::string& task) { return "objective: " + task; }
     if (m < 1)
         return "under 1 meter";
     return std::to_string(m) + (m == 1 ? " meter" : " meters");

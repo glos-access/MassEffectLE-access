@@ -331,9 +331,244 @@ std::string SaveLoadName()
     return {};
 }
 
+// ---- journal (BioSFHandler_Journal on GUI_SF_Journal.PC_Journal) ----
+//
+// docs/surfaces/journal.md. Two tabs (Missions / Assignments, bInMissions), each a PCItemSlider of
+// quests (itemSlider; StartQuestList/AddQuest fill blocks with questID, questComplete,
+// questUpdated). The movie's key listener: Up/Down = itemSlider.moveActive (or subSlider's while a
+// quest is expanded), Left/Right = SwitchToMissions / SwitchToAss, Esc/B = collapse or back to the
+// wheel. Up/Down/Left/Right are replayed through GameList; selecting a row runs QuestRollOver /
+// TaskRollOver, which asks the native side for the details pane (detailMC). Enter calls the list's
+// own press (journalOnPress: expand/collapse the ACTIVE quest, QuestExpand / QuestContract sound),
+// deferred until the game's cursor is on the row that was spoken. Expanded, the quest's tasks
+// (subSlider) are the list: row 0 is the current task, a check mark (SubIcon) marks done ones.
+
+std::string QuestBlock(void* panel, int i)
+{
+    return FlashElement(panel, "itemSlider.blocks", i);
+}
+
+std::string TaskBlock(void* panel, int i)
+{
+    return FlashElement(panel, "subSlider.blocks", i);
+}
+
+// Space: the details pane — the quest or task text, then the plot items listed under it.
+std::string JournalDetails(void* panel)
+{
+    std::string out = FlashText(panel, "detailMC.Subject.detailText.text");
+    for (int n = 1; n <= 4; n++) {
+        const std::string item = "detailMC.PlotItem" + std::to_string(n);
+        if (!FlashVisible(panel, item))
+            continue;
+        const std::string name = FlashText(panel, item + ".Item.nameText.text");
+        if (name.empty())
+            continue;
+        const bool obtained = GameUI::FlashInt(panel, item + "._currentframe") == 1;
+        out += (out.empty() ? "" : ". ") + name + ", " + (obtained ? Vocab::PlotItemObtained : Vocab::PlotItemMissing);
+    }
+    return out;
+}
+
+std::function<void()> JournalTooltip(void* panel)
+{
+    return [panel]() {
+        if (!GameList::St().expectKey.empty())
+            return; // the pane still describes the previous row
+        std::string text = JournalDetails(panel);
+        if (!text.empty())
+            Speech::Speak(text, /*interrupt*/ true);
+    };
+}
+
+// An expand/collapse waiting for the game's quest cursor to reach its row.
+PendingPress gJournalPress;
+
+struct SortRadio {
+    const char* mc;
+    const char* press;
+    int sortType; // the movie's SortType for it (SORT_NEWEST 0, SORT_NAME 1, SORT_OLDEST 2)
+    int label;    // TLK (BioSFHandler_Journal.lstSortLabels)
+};
+
+constexpr SortRadio kSortRadios[] = {
+    {"radioGroup.radio1", "sortByNameOnPress", 1, 134551},
+    {"radioGroup.radio2", "sortByNewestOnPress", 0, 134552},
+    {"radioGroup.radio3", "sortByOldestOnPress", 2, 134553},
+};
+
+std::string ButtonText(void* panel, const std::string& mc)
+{
+    for (const char* field : {".textMC.textBox.text", ".textBox.text", ".text"}) {
+        std::string label = FlashText(panel, mc + field);
+        if (!label.empty())
+            return label;
+    }
+    return {};
+}
+
+std::unique_ptr<GraphRender> BuildJournal()
+{
+    void* panel = gScreen;
+    const int total = GameUI::FlashInt(panel, "itemSlider.totalBlocks");
+    if (total <= 0)
+        return nullptr; // StartQuestList not run yet (it always makes at least one block)
+
+    const bool missions = GameUI::FlashBool(panel, "bInMissions");
+    const bool zoomed = GameUI::FlashBool(panel, "itemSlider.bZoomed");
+    const bool noEntries = GameUI::FlashBool(panel, "bNoRealEntries");
+    const int active = GameUI::FlashInt(panel, "itemSlider.activeIndex");
+    std::string category = GameUI::StringRef(GameUI::FlashInt(panel, missions ? "srMissions" : "srAssignments"));
+    if (category.empty())
+        category = Vocab::ScreenJournal;
+    const std::string prefix = std::string("journal/") + (missions ? "missions/" : "assignments/");
+
+    static std::string sLastView;
+    const std::string view = prefix + std::to_string(total) + (zoomed ? "/zoomed" : "");
+    if (view != sLastView) {
+        sLastView = view;
+        gJournalPress = {};
+        LOG_INFO("Journal: %s, %d quests, active %d, zoomed %d, block 0 %s", prefix.c_str(), total, active, zoomed,
+            GameUI::FlashAvailable(panel, QuestBlock(panel, 0)) ? "readable" : "NOT readable");
+    }
+
+    // A deferred Enter: expand/collapse once the game's cursor is on the quest that was spoken.
+    if (!gJournalPress.key.empty()) {
+        if (GetTickCount64() > gJournalPress.until) {
+            LOG_WARN("Journal: cursor never reached quest %d (at %d) - Enter dropped", gJournalPress.index, active);
+            gJournalPress = {};
+        } else if (active == gJournalPress.index && GameList::St().expectKey.empty()) {
+            gJournalPress = {};
+            GameUI::FlashInvoke(panel, "journalOnPress");
+        }
+    }
+
+    GraphBuilder b(&gState.Expanded);
+    GameList::Begin();
+    if (!zoomed) {
+        b.PushContext(category);
+        b.BeginStop("quests");
+        for (int i = 0; i < total && i < 1000; i++) {
+            const std::string block = QuestBlock(panel, i);
+            std::string label = FlashText(panel, block + ".ItemName.ItemText.text");
+            if (label.empty())
+                label = Vocab::UnnamedItem(i);
+            const int questId = GameUI::FlashInt(panel, block + ".questID");
+            const std::string key = prefix + (noEntries ? std::string("none") : "q" + std::to_string(questId));
+
+            NodeVtable vt;
+            vt.Type = &ButtonType();
+            vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+            vt.Announcements.back().Kind = AnnouncementKinds::Label;
+            if (!noEntries) {
+                if (GameUI::FlashBool(panel, block + ".questComplete"))
+                    vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Completed));
+                if (GameUI::FlashBool(panel, block + ".questUpdated"))
+                    vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::NewContent));
+                vt.OnActivate = [key, i]() { gJournalPress = {key, i, GetTickCount64() + 2000}; };
+                vt.OnTooltip = JournalTooltip(panel);
+            }
+            GameList::AddRow(b, key, std::move(vt), i == active, 0);
+        }
+        b.PopContext();
+    } else {
+        // The expanded quest's tasks; Backspace (or the game's Esc) folds it back.
+        const int zoomIndex = GameUI::FlashInt(panel, "itemSlider.zoomIndex");
+        const std::string quest = QuestBlock(panel, zoomIndex);
+        std::string questName = FlashText(panel, quest + ".ItemName.ItemText.text");
+        const std::string questKey = prefix + "q" + std::to_string(GameUI::FlashInt(panel, quest + ".questID"));
+        const int tasks = GameUI::FlashInt(panel, "subSlider.totalBlocks");
+        const int taskActive = GameUI::FlashInt(panel, "subSlider.activeIndex");
+        b.PushContext(questName.empty() ? category : questName);
+        b.BeginStop("tasks");
+        for (int j = 0; j < tasks && j < 1000; j++) {
+            const std::string block = TaskBlock(panel, j);
+            std::string label = FlashText(panel, block + ".ItemName.ItemText.text");
+            if (label.empty())
+                label = Vocab::UnnamedItem(j);
+            NodeVtable vt;
+            vt.Type = &ButtonType();
+            vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+            vt.Announcements.back().Kind = AnnouncementKinds::Label;
+            if (FlashVisible(panel, block + ".SubIcon"))
+                vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Completed));
+            vt.OnTooltip = JournalTooltip(panel);
+            vt.OnSecondary = [panel]() { GameUI::FlashInvoke(panel, "journalOnPress"); };
+            GameList::AddRow(b, questKey + "/task" + std::to_string(j), std::move(vt), j == taskActive, 0);
+        }
+        b.PopContext();
+    }
+
+    b.BeginStop("buttons");
+    if (FlashVisible(panel, "markReadMC")) {
+        const bool enabled = GameUI::FlashInt(panel, "m_nUpdatedMissions") + GameUI::FlashInt(panel, "m_nUpdatedAssignments") > 0;
+        std::string label = ButtonText(panel, "markReadMC");
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(label.empty() ? std::string("markReadMC") : label));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        if (!enabled)
+            vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Unavailable));
+        else
+            vt.OnActivate = [panel]() { GameUI::FlashInvoke(panel, "MarkAllViewed"); };
+        b.AddItem(ControlId::Structural("journal/btn/markread"), std::move(vt));
+    }
+    if (!zoomed && !noEntries) {
+        const int sortType = GameUI::FlashInt(panel, "SortType");
+        for (const SortRadio& r : kSortRadios) {
+            std::string label = ButtonText(panel, r.mc);
+            if (label.empty())
+                label = GameUI::StringRef(r.label);
+            NodeVtable vt;
+            vt.Type = &ButtonType();
+            vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+            vt.Announcements.back().Kind = AnnouncementKinds::Label;
+            if (r.sortType == sortType)
+                vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Selected));
+            vt.OnActivate = [panel, press = r.press]() { GameUI::FlashInvoke(panel, press); };
+            b.AddItem(ControlId::Structural(std::string("journal/btn/") + r.mc), std::move(vt));
+        }
+    }
+    {
+        std::string label = ButtonText(panel, "ExitBtn");
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(label.empty() ? std::string(Vocab::Back) : label));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        vt.OnActivate = [panel]() { GameUI::FlashInvoke(panel, "exitOnPress"); };
+        b.AddItem(ControlId::Structural("journal/btn/exit"), std::move(vt));
+    }
+    return b.Build();
+}
+
+void* ProbeJournal()
+{
+    GameUI::PanelInfo info = GameUI::FindPanelByHandler("BioSFHandler_Journal");
+    if (!info.panel || !info.focus || !info.visible || info.inputDisabled)
+        return nullptr;
+    return info.panel;
+}
+
+std::string JournalName()
+{
+    std::string name = GameUI::StringRef(126261); // the pause wheel's "Journal" (lstPages[4].srLabel)
+    return name.empty() ? Vocab::ScreenJournal : name;
+}
+
+// Arrows past the list's edge go to the movie, as on vanilla: Up/Down at an end (it stays put),
+// Left/Right switch Missions / Assignments. Never from the buttons — those keys would move the
+// quest cursor behind them.
+void JournalEdge(GraphDir dir)
+{
+    if (gState.CurKey.StructuralKey.rfind("journal/btn/", 0) == 0)
+        return;
+    GameList::OnEdge(dir);
+}
+
 } // namespace
 
 const Recipe kPauseMenuRecipe{"pause menu", ProbePauseMenu, BuildPauseMenu, PauseMenuName};
+const Recipe kJournalRecipe{"journal", ProbeJournal, BuildJournal, JournalName, JournalEdge};
 const Recipe kSaveLoadRecipe{"save/load", ProbeSaveLoad, BuildSaveLoad, SaveLoadName};
 
 } // namespace Recipes

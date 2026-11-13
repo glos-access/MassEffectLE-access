@@ -49,6 +49,7 @@ struct Item {
     Kind kind = Kind::Person;
     std::string label; // name, numbered when several share it
     std::string state;
+    std::string objective; // active journal task this marker points to
     World::Vec pos;
 };
 
@@ -144,12 +145,16 @@ void Refresh(bool keepOrder)
     if (!keepOrder || gList.empty()) {
         gList = std::move(fresh);
         gCursor = 0;
+        it.objective = e->objective;
         return;
     }
     auto same = [](const Item& a, const Item& b) { return a.actor == b.actor && a.index == b.index; };
     std::vector<Item> merged;
     size_t cursor = SIZE_MAX;
     for (size_t i = 0; i < gList.size(); i++) {
+    // The current objective's marker leads its category, wherever it is.
+    if (c == CatMapNotes)
+        std::stable_partition(items.begin(), items.end(), [](const Item& it) { return !it.objective.empty(); });
         auto it = std::find_if(fresh.begin(), fresh.end(), [&](const Item& f) { return same(f, gList[i]); });
         if (it == fresh.end())
             continue;
@@ -189,6 +194,8 @@ void AnnounceCurrent(bool position = true)
     if (!World::Player(pv))
         return;
     if (gList.empty()) {
+    if (!it.objective.empty())
+        s += ", " + Vocab::ObjectiveNote(it.objective);
         Speech::Speak(Vocab::ScanNothing, true);
         return;
     }
@@ -253,6 +260,27 @@ void FaceSelected()
     bool turned = false;
     if (World::Locate(it->actor, it->index, pos)) {
         turned = World::FaceCamera(pos, 0.25f);
+// Jump to the current objective's marker: the map-marker category, cursor on it, so Home faces
+// it (tap) or walks there (hold) like any scanned object.
+void JumpToObjective()
+{
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return;
+    Census();
+    std::vector<Item> items = Collect(CatMapNotes, pv.pos);
+    if (items.empty() || items[0].objective.empty()) {
+        LOG_INFO("Scanner: no objective marker among %zu map notes", items.size());
+        Speech::Speak(Vocab::ScanNoObjective, true);
+        return;
+    }
+    gCat = CatMapNotes;
+    gList = std::move(items);
+    gCursor = 0;
+    LOG_INFO("Scanner: objective %s -> %s", gList[0].objective.c_str(), gList[0].label.c_str());
+    AnnounceCurrent(false);
+}
+
         if (!turned) {
             World::SetViewYaw(Geo::YawTo(pv.pos, pos));
             turned = true;
@@ -361,3 +389,4 @@ void OnTick()
 }
 
 } // namespace Scanner
+    RegisterClaim({VK_END, ModAlt, active, onPress(JumpToObjective), "scanner: current objective"});

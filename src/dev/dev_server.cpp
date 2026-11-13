@@ -520,6 +520,7 @@ const char* kUsage =
     "  GET  /remote?name=<event>    fire every live SeqEvent_RemoteEvent with that name\n"
     "  GET  /stream[?state=S&on=1|0]  set a world streaming state; bare: list states\n"
     "  GET  /objects?class=X&path=Y&limit=N          live objects (class / full-path substring)\n"
+    "  GET  /flash?handler=H&path=a,b                Flash variables on handler H's panel (strings)\n"
     "  GET  /trace?watch=a,b        ProcessEvent trace of functions whose name contains a or b\n"
     "  GET  /trace?since=N          read the trace ring; /trace?watch= (empty) turns it off\n"
     "  GET  /input?keys=Down,Enter  keys: SendInput scancodes to the raised game window (default),\n"
@@ -653,6 +654,14 @@ std::string Route(const Request& req, int& status)
         const std::string cls = QueryParam(req.query, "class"), path = QueryParam(req.query, "path");
         const int limit = static_cast<int>(QueryInt(req.query, "limit", 200));
         return OnGameThread([cls, path, limit] { return DevHost::Objects(cls, path, limit); });
+    }
+    if (req.path == "/flash") {
+        const std::string handler = QueryParam(req.query, "handler"), paths = QueryParam(req.query, "path");
+        if (handler.empty() || paths.empty()) {
+            status = 400;
+            return "usage: /flash?handler=<BioSFHandler_X>&path=<var>[,<var>...]\n";
+        }
+        return OnGameThread([handler, paths] { return DevHost::Flash(handler, paths); });
     }
 
     status = 404;

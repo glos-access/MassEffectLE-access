@@ -9,6 +9,7 @@
 //   Home (tap)                 turn the view to the object and announce it
 //   Home (hold half a second)  auto-walk to the object; hold again, or any movement key, cancels
 //   End                        announce the object again with fresh distance
+//   Alt+End                    jump to the current objective's map marker (journal task) and announce it
 
 namespace Scanner {
 
