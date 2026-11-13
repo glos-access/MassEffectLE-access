@@ -2,11 +2,17 @@
 
 Goal: one video per authored cutscene and per cinematic dialogue, per variant, with every sound and
 voice line the game plays, in the format the AD service accepts (as for XCOM2: H.264 lossless
-`yuv420p` + 24-bit ALAC in `.mov`, short clips joined into reels). No manual playing.
+`yuv420p` + 24-bit ALAC in `.mov`, 30 fps, file names `me1le_*`). No manual playing.
 
 Decisions (2026-11-12): authored cutscenes + cinematic dialogues; interactive dialogues case by
 case. Male Shepard first. Every ending gets its own scene. Squad and Virmire-survivor variants are
 recorded too, so the description can follow the player's actual squad.
+
+Delivery rules (2026-11-13): what is identical across variants is cut out and delivered once
+(the opening = 9 background-dialogue clips + one shared Normandy clip). Clips that are not
+contiguous in the game are never joined into reels. No loading screen, menu or UI (reply wheel)
+in any video: clips start at the first shot (end of the black gap after the loading screen) and
+end before UI appears.
 
 ## What the data says
 
@@ -71,8 +77,7 @@ The mod already hooks `ProcessEvent`, so it can call all of these from the game 
    live, re-encoded to the service format afterwards); audio from the game process only (Windows
    process-loopback capture), so the screen reader and the mod's own speech are not recorded. Mod
    speech is muted while recording. Markers (scene name, variant, start/end times) go to a sidecar
-   file; a script cuts, checks and reels the clips (ports of XCOM2 `export_movies.py` /
-   `build_movie_reels.py`).
+   file; a script cuts and checks the clips (no reels: see the delivery rules above).
 
 ## Recorder (built: `src/dev/recorder.h`, `/record`, `tools/capture_export.py`)
 
