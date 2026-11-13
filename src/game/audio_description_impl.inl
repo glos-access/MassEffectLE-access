@@ -24,17 +24,6 @@ UBioGlobalVariableTable* Plots(AWorldInfo* world)
     return p.ReturnValue;
 }
 
-int PlotInt(AWorldInfo* world, int index)
-{
-    UBioGlobalVariableTable* table = Plots(world);
-    if (!table)
-        return 0;
-    UBioGlobalVariableTable_execGetInt_Parms g{};
-    g.nIndex = index;
-    GameUI::Call(table, "Function SFXGame.BioGlobalVariableTable.GetInt", &g);
-    return g.ReturnValue;
-}
-
 bool PlotBool(AWorldInfo* world, int index)
 {
     UBioGlobalVariableTable* table = Plots(world);
@@ -46,18 +35,13 @@ bool PlotBool(AWorldInfo* world, int index)
     return g.ReturnValue != 0;
 }
 
-// nor10_backgrounds_dlg branches on origin (global int 1) x reputation (int 2) x gender (bool
-// 4639): one clip per branch, named as tools/export_opening.py names them.
+// nor10_backgrounds_dlg branches on origin (global int 1) x reputation (int 2), but only its voices
+// do: the 9 male captures have the same picture, music and ambience (frame and sample compared),
+// so one description serves them all. Its narration speaks only where none of the 9 dialogues
+// does (0-3.9 s, 35.6 s on). Shepard is on screen, so gender (bool 4639) picks the clip.
 std::string OpeningBackground(AWorldInfo* world)
 {
-    static const char* kOrigins[] = {"", "spacer", "colonist", "earthborn"};
-    static const char* kReputations[] = {"", "survivor", "warhero", "ruthless"};
-    int origin = PlotInt(world, 1), reputation = PlotInt(world, 2);
-    bool female = PlotBool(world, 4639);
-    if (origin < 1 || origin > 3 || reputation < 1 || reputation > 3)
-        return {};
-    return std::string("me1le_opening_background_") + (female ? "f_" : "m_") + kOrigins[origin] + "_" +
-           kReputations[reputation];
+    return PlotBool(world, 4639) ? "me1le_opening_background_f" : "me1le_opening_background_m";
 }
 
 struct Anchor {
