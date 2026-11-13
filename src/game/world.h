@@ -1,0 +1,121 @@
+#pragma once
+
+// The game world as the scanner and auto-walk see it, from outside the SDK.
+//
+// Implemented in world_impl.inl, which plugin.cpp includes after the SDK (the one-TU rule for the
+// SDK headers). Everything here takes and returns opaque pointers and STL types.
+//
+// GAME THREAD ONLY. Actor handles are valid for the tick that produced them; revalidate with
+// Locate() before using one on a later tick (it re-checks the actor is still in a live level).
+
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace World {
+
+struct Vec {
+    float x = 0, y = 0, z = 0;
+};
+
+enum class Kind {
+    Squad,       // a member of Shepard's squad
+    Person,      // a living, non-hostile character
+    Enemy,       // a living character hostile to the player
+    Body,        // a dead character
+    Door,        // BioDoor
+    Container,   // a placeable that holds treasure (lockers, crates)
+    Interactive, // any other placeable the game currently allows the player to use
+    MapNote,     // a named area-map marker (BioMapNote)
+    Vehicle,     // the Mako and other vehicles
+};
+
+struct Entity {
+    void* actor = nullptr;
+    int index = -1;     // GObjects slot: the handle's liveness check (Locate, FindRoute)
+    Kind kind = Kind::Person;
+    std::string name;   // the game's own display name (TLK resolved); may be empty
+    std::string state;  // placeable FSM state name ("Locked", "Open", ...), empty if none
+    Vec pos;
+};
+
+/// Player pawn location and the view yaw (controller rotation, Unreal units: 65536 = full turn).
+/// False when there is no player pawn (menus, loading).
+struct PlayerView {
+    Vec pos;
+    int yaw = 0;        // controller (view) yaw
+    int cameraYaw = 0;  // the rendered camera's yaw: what "ahead" means; the move axes are relative to it
+    void* pawn = nullptr;
+};
+bool Player(PlayerView& out);
+
+/// True when the player is in normal walking control: a pawn, walking state, not cinematic.
+bool PlayerHasControl();
+
+/// Every scannable actor in the visible levels (persistent + streamed-in and visible).
+std::vector<Entity> Census();
+
+/// Re-read a previously listed actor's position. False when it is gone, hidden or deleted.
+bool Locate(void* actor, int index, Vec& out);
+
+/// Turn the view to this yaw at once: the camera and the controller together.
+void SetViewYaw(int yaw);
+
+/// The game's own eased camera turn toward a point (SFXPlayerCamera.RotateToFace).
+bool FaceCamera(const Vec& point, float seconds);
+
+/// One log line on the pawn's path-finding state (anchor, physics, search type, route cache).
+std::string RouteDiagnostics();
+
+// ---- path finding over the level's path-node network ----
+
+/// A route from the player to `actor` (or to `point` when actor is null): the path-node
+/// locations to pass, in order, ending with the goal itself. Returns false when no route exists;
+/// `partial` is set when the engine only found a route that gets closer.
+bool FindRoute(void* actor, int index, const Vec& point, std::vector<Vec>& out, bool& partial);
+
+/// The engine's own straight-line reachability test from the player's pawn.
+bool DirectlyReachable(void* actor, int index, const Vec& point);
+
+// ---- raycasts (the walk planner's own map: LE1 levels have no navigation mesh) ----
+
+struct TraceHit {
+    bool blocked = false;
+    bool soft = false;   // the first blocker moves out of the way: a door (auto-opens) or a character
+    Vec loc;
+    Vec normal;
+};
+
+/// Sweep a box (half-size `extent`; all zero = a line) from start to end, ignoring the player's
+/// pawn. `actors` = also hit non-geometry actors (characters, doors, placeables).
+TraceHit Trace(const Vec& start, const Vec& end, const Vec& extent, bool actors);
+
+/// Diagnostics: log the next n traces in full (raw return, location, normal).
+void LogNextTraces(int n);
+
+/// The player pawn's collision cylinder and walking limits. False without a pawn.
+struct PawnShape {
+    float radius = 34;
+    float halfHeight = 90;
+    float maxStep = 35;     // tallest ledge the pawn walks up
+    float walkableZ = 0.7f; // steepest walkable floor, as the normal's Z
+};
+bool Shape(PawnShape& out);
+
+// ---- movement injection ----
+
+/// What the player's keys put on the movement axes this frame (aBaseY forward, aStrafe right).
+struct MoveAxes {
+    float forward = 0;
+    float strafe = 0;
+};
+
+/// Called right before PlayerController.PlayerTick, which reads the movement axes. The hook gets
+/// the real axes and may overwrite them (return true) to move the pawn exactly as held keys do.
+using MoveHook = std::function<bool(const MoveAxes& real, MoveAxes& injected)>;
+void SetMoveHook(MoveHook hook);
+
+/// Called from the ProcessEvent hook BEFORE the original runs.
+void ObserveEventPre(void* object, void* function);
+
+} // namespace World

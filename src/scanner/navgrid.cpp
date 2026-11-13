@@ -1,0 +1,267 @@
+#include "navgrid.h"
+
+#include "geometry.h"
+#include "../log.h"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <queue>
+#include <unordered_map>
+
+namespace NavGrid {
+
+namespace {
+
+constexpr float kCell = 50.f;          // grid spacing, Unreal units (0.5 m)
+constexpr float kZBucket = 60.f;       // floors closer than this in height are the same cell
+constexpr int kMaxExpansions = 6000;   // ~1500 m^2 of floor: a room or a few connected ones
+constexpr float kGoalHeight = 250.f;   // goal counts as reached within this height of the pawn centre
+constexpr int kSmoothSpan = 16;        // furthest raw point a straightened leg may skip to
+
+struct Node {
+    World::Vec p; // floor point
+    float g = 0;
+    int parent = -1;
+    bool closed = false;
+};
+
+Status gStatus = Status::Idle;
+World::Vec gGoal;
+float gReach = 0;
+World::PawnShape gShape;
+std::vector<Node> gNodes;
+std::unordered_map<long long, int> gIndex;
+std::unordered_map<long long, float> gProbe; // floor probe results (NAN = no floor)
+using QE = std::pair<float, int>;
+std::priority_queue<QE, std::vector<QE>, std::greater<QE>> gOpen;
+int gExpansions = 0;
+int gBest = 0;
+float gBestH = 0;
+int gTraces = 0;
+std::vector<World::Vec> gPath;
+
+long long Key(int x, int y, int zb)
+{
+    return (static_cast<long long>(x & 0xFFFFF) << 40) | (static_cast<long long>(y & 0xFFFFF) << 20) |
+           static_cast<long long>(zb & 0xFFFFF);
+}
+
+int Bucket(float z) { return static_cast<int>(std::floor(z / kZBucket)); }
+
+float Heuristic(const World::Vec& floor)
+{
+    return Geo::Dist2D(floor, gGoal) + 0.5f * std::fabs(floor.z + gShape.halfHeight - gGoal.z);
+}
+
+// The floor under (x, y) within a step up or a short step down of `fromFloor`. False for a hole,
+// a drop, or a slope too steep to walk.
+bool ProbeFloor(float x, float y, float fromFloor, float& outZ)
+{
+    gTraces++;
+    World::Vec s{x, y, fromFloor + gShape.maxStep + 20.f};
+    World::Vec e{x, y, fromFloor - gShape.maxStep - 40.f};
+    World::TraceHit h = World::Trace(s, e, {0, 0, 0}, false);
+    if (!h.blocked || h.normal.z < gShape.walkableZ)
+        return false;
+    outZ = h.loc.z;
+    return true;
+}
+
+bool ProbeCached(int cx, int cy, float wx, float wy, float fromFloor, float& outZ)
+{
+    long long key = Key(cx, cy, Bucket(fromFloor));
+    auto it = gProbe.find(key);
+    if (it != gProbe.end()) {
+        if (std::isnan(it->second))
+            return false;
+        outZ = it->second;
+        return true;
+    }
+    bool ok = ProbeFloor(wx, wy, fromFloor, outZ);
+    gProbe.emplace(key, ok ? outZ : NAN);
+    return ok;
+}
+
+// A pawn-sized box (its bottom lifted by one step, so stairs pass) slides from floor a to floor b
+// without hitting anything solid. Doors and characters count as passable: they move.
+bool Clear(const World::Vec& a, const World::Vec& b)
+{
+    gTraces++;
+    float lift = gShape.maxStep + 2.f;
+    float ez = std::max(10.f, gShape.halfHeight - lift * 0.5f - 2.f);
+    World::Vec ext{gShape.radius * 0.85f, gShape.radius * 0.85f, ez};
+    World::Vec s{a.x, a.y, a.z + lift + ez};
+    World::Vec e{b.x, b.y, b.z + lift + ez};
+    World::TraceHit h = World::Trace(s, e, ext, true);
+    return !h.blocked || h.soft;
+}
+
+// Clear AND floor all the way: no hole between the two points.
+bool Walkable(const World::Vec& a, const World::Vec& b)
+{
+    if (!Clear(a, b))
+        return false;
+    int steps = static_cast<int>(Geo::Dist2D(a, b) / kCell);
+    float z = a.z;
+    for (int k = 1; k < steps; k++) {
+        float t = static_cast<float>(k) / steps;
+        float fz;
+        if (!ProbeFloor(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, z, fz))
+            return false;
+        z = fz;
+    }
+    return std::fabs(z - b.z) <= gShape.maxStep + 40.f;
+}
+
+void Finish(bool reached)
+{
+    std::vector<World::Vec> raw;
+    for (int i = gBest; i >= 0; i = gNodes[i].parent)
+        raw.push_back(gNodes[i].p);
+    std::reverse(raw.begin(), raw.end());
+
+    gPath.clear();
+    if (raw.size() > 1) {
+        // Straighten: from each point, jump to the furthest of a few candidates still walkable.
+        std::vector<World::Vec> out{raw[0]};
+        size_t i = 0;
+        while (i + 1 < raw.size()) {
+            size_t next = i + 1;
+            for (size_t span = kSmoothSpan; span > 1; span /= 2) {
+                size_t j = std::min(raw.size() - 1, i + span);
+                if (j > i + 1 && Walkable(raw[i], raw[j])) {
+                    next = j;
+                    break;
+                }
+            }
+            out.push_back(raw[next]);
+            i = next;
+        }
+        for (size_t k = 1; k < out.size(); k++) // the first point is where the pawn stands
+            gPath.push_back({out[k].x, out[k].y, out[k].z + gShape.halfHeight});
+    }
+
+    if (reached)
+        gStatus = Status::Found;
+    else
+        gStatus = gPath.empty() ? Status::Failed : Status::Partial;
+    LOG_INFO("NavGrid: %s after %d expansions, %zu raw cells, %zu legs",
+             reached ? "found" : (gPath.empty() ? "failed" : "partial"), gExpansions, raw.size(), gPath.size());
+    gOpen = {};
+    gIndex.clear();
+    gProbe.clear();
+}
+
+} // namespace
+
+void Begin(const World::Vec& from, const World::Vec& goal, float reach)
+{
+    Cancel();
+    World::Shape(gShape);
+    gGoal = goal;
+    gReach = reach;
+    Node start;
+    start.p = {from.x, from.y, from.z - gShape.halfHeight};
+    // The real floor under the pawn: its centre minus the cylinder's half height is only a guess.
+    World::LogNextTraces(4);
+    World::TraceHit floor = World::Trace(from, {from.x, from.y, from.z - gShape.halfHeight * 2.f - 100.f}, {0, 0, 0}, false);
+    LOG_INFO("NavGrid: begin at (%.0f, %.0f, %.0f) r=%.0f hh=%.0f step=%.0f walkZ=%.2f; floor %s at z=%.0f normalZ=%.2f",
+             from.x, from.y, from.z, gShape.radius, gShape.halfHeight, gShape.maxStep, gShape.walkableZ,
+             floor.blocked ? "hit" : "MISSED", floor.loc.z, floor.normal.z);
+    if (floor.blocked)
+        start.p.z = floor.loc.z;
+    gNodes.push_back(start);
+    gIndex[Key(static_cast<int>(std::floor(from.x / kCell)), static_cast<int>(std::floor(from.y / kCell)),
+               Bucket(start.p.z))] = 0;
+    gBest = 0;
+    gBestH = Heuristic(start.p);
+    gOpen.push({gBestH, 0});
+    gStatus = Status::Running;
+}
+
+Status Step(int traceBudget)
+{
+    if (gStatus != Status::Running)
+        return gStatus;
+    static const int kDirs[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+    gTraces = 0;
+    while (gTraces < traceBudget) {
+        if (gOpen.empty() || gExpansions >= kMaxExpansions) {
+            Finish(false);
+            return gStatus;
+        }
+        int i = gOpen.top().second;
+        gOpen.pop();
+        if (gNodes[i].closed)
+            continue;
+        gNodes[i].closed = true;
+        gExpansions++;
+        World::Vec p = gNodes[i].p;
+        float h = Heuristic(p);
+        if (h < gBestH) {
+            gBestH = h;
+            gBest = i;
+        }
+        if (Geo::Dist2D(p, gGoal) <= gReach && std::fabs(p.z + gShape.halfHeight - gGoal.z) < kGoalHeight) {
+            gBest = i;
+            Finish(true);
+            return gStatus;
+        }
+        int cx = static_cast<int>(std::floor(p.x / kCell));
+        int cy = static_cast<int>(std::floor(p.y / kCell));
+        for (auto& d : kDirs) {
+            int nx = cx + d[0], ny = cy + d[1];
+            float wx = (nx + 0.5f) * kCell, wy = (ny + 0.5f) * kCell;
+            float fz;
+            bool first = gExpansions == 1; // log the start cell's neighbours: why a search dies at once
+            if (!ProbeCached(nx, ny, wx, wy, p.z, fz)) {
+                if (first)
+                    LOG_INFO("NavGrid:  (%d,%d) no floor near z=%.0f", d[0], d[1], p.z);
+                continue;
+            }
+            long long key = Key(nx, ny, Bucket(fz));
+            auto it = gIndex.find(key);
+            if (it != gIndex.end() && gNodes[it->second].closed)
+                continue;
+            World::Vec np{wx, wy, fz};
+            float g = gNodes[i].g + Geo::Dist2D(p, np) + std::fabs(fz - p.z);
+            if (it != gIndex.end() && g >= gNodes[it->second].g)
+                continue;
+            if (!Clear(p, np)) {
+                if (first)
+                    LOG_INFO("NavGrid:  (%d,%d) floor z=%.0f but blocked", d[0], d[1], fz);
+                continue;
+            }
+            if (first)
+                LOG_INFO("NavGrid:  (%d,%d) open, floor z=%.0f", d[0], d[1], fz);
+            int idx;
+            if (it == gIndex.end()) {
+                idx = static_cast<int>(gNodes.size());
+                gNodes.push_back({np, g, i, false});
+                gIndex.emplace(key, idx);
+            } else {
+                idx = it->second;
+                gNodes[idx].g = g;
+                gNodes[idx].parent = i;
+            }
+            gOpen.push({g + Heuristic(np), idx});
+        }
+    }
+    return gStatus;
+}
+
+const std::vector<World::Vec>& Path() { return gPath; }
+
+void Cancel()
+{
+    gStatus = Status::Idle;
+    gNodes.clear();
+    gIndex.clear();
+    gProbe.clear();
+    gOpen = {};
+    gExpansions = 0;
+    gPath.clear();
+}
+
+} // namespace NavGrid

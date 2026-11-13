@@ -1,0 +1,32 @@
+#pragma once
+
+// The walk planner's own map. LE1 levels carry no navigation mesh, only sparse hand-placed path
+// nodes, so short and medium routes are found here: an A* search over 0.5 m cells, discovered on
+// demand with engine raycasts (World::Trace). Each step down probes the floor (height, slope); each
+// step across sweeps a pawn-sized box (walls, ledges taller than a step). Holes and drops are
+// impassable: the walker never takes Shepard anywhere a sighted player would not walk.
+//
+// The search runs in slices (Step) so a long plan spreads over frames instead of stalling one.
+// GAME THREAD ONLY.
+
+#include "../game/world.h"
+
+#include <vector>
+
+namespace NavGrid {
+
+enum class Status { Idle, Running, Found, Partial, Failed };
+
+/// Begin a search from the pawn (its centre, as World::Player reports) to within `reach` (2D) of goal.
+void Begin(const World::Vec& from, const World::Vec& goal, float reach);
+
+/// Spend up to `traceBudget` raycasts on the search. Found/Partial/Failed are final.
+Status Step(int traceBudget);
+
+/// The smoothed route (pawn-centre heights), valid after Found or Partial. Partial = it ends at
+/// the reachable cell nearest the goal.
+const std::vector<World::Vec>& Path();
+
+void Cancel();
+
+} // namespace NavGrid

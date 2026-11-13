@@ -85,7 +85,13 @@ bool Call(void* object, const char* function, void* parms)
     UFunction* fn = Fn(function);
     if (!object || !fn || !ProcessEvent_orig)
         return false;
+    // A native with a fixed opcode (native(N): Trace, FindPathToward, ...) is a no-op through
+    // ProcessEvent unless its iNative is cleared for the call; the SDK's generated wrappers do
+    // the same. Natives without an opcode already have iNative 0.
+    short native = fn->iNative;
+    fn->iNative = 0;
     ProcessEvent_orig(static_cast<UObject*>(object), fn, parms, nullptr);
+    fn->iNative = native;
     return true;
 }
 
@@ -346,11 +352,19 @@ bool CallHandleEvent(void* handler, const char* function, int command)
     return ok;
 }
 
-std::string StringRef(int /*id*/)
+std::string StringRef(int id)
 {
-    // TODO: decode from the live BioTlkFile (m_HashTable / m_HuffmanTree / m_sStringEntries) once
-    // a screen is found whose Flash text reads back untranslated.
-    return {};
+    // BioSPGame.GetSimpleString is a static native: the class default object serves as context.
+    static ABioSPGame* sCDO = nullptr;
+    if (!sCDO)
+        sCDO = UObject::FindObject<ABioSPGame>(const_cast<char*>("BioSPGame SFXGame.Default__BioSPGame"));
+    if (!sCDO || id <= 0)
+        return {};
+    ABioSPGame_execGetSimpleString_Parms p{};
+    p.StrRef = id;
+    if (!Call(sCDO, "Function SFXGame.BioSPGame.GetSimpleString", &p))
+        return {};
+    return TakeFString(p.ReturnValue);
 }
 
 std::string ResolveLabel(const std::string& text)

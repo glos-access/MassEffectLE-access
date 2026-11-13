@@ -1,0 +1,321 @@
+#include "autowalk.h"
+
+#include "geometry.h"
+#include "navgrid.h"
+#include "../log.h"
+#include "../speech.h"
+#include "../vocab.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+// Route sources, in order:
+//   1. straight line, when the engine's own reachability test (a simulated walk) passes;
+//   2. the game's AI route over its path nodes (FindPathTo/FindPathToward — what squadmates use);
+//   3. our raycast grid (navgrid.h), when the AI route fails or ends short, and to recover when
+//      a walk stalls between sparse nodes.
+
+namespace AutoWalk {
+
+namespace {
+
+constexpr float kWaypointReach = 110.f;    // 2D distance at which a route point counts as passed
+constexpr float kArriveReach = 160.f;      // 2D distance to the goal that counts as arrived
+constexpr float kArriveHeight = 220.f;     // ...if also within this height
+constexpr float kRetargetMove = 300.f;     // a moving target this far from the planned goal: re-plan
+constexpr float kStallProgress = 40.f;     // must move this far...
+constexpr ULONGLONG kStallWindowMs = 1500; // ...within this long, or the walk is stalled
+constexpr ULONGLONG kReplanGapMs = 1000;
+constexpr int kMaxReplans = 3;
+constexpr int kTurnPerFrame = 1100;        // view turn cap, Unreal yaw units (~6 degrees)
+constexpr float kInputDeadzone = 0.1f;
+constexpr int kGridTracesPerTick = 300;
+
+enum class Phase { Idle, Planning, Walking };
+
+Phase gPhase = Phase::Idle;
+Target gTarget;
+std::vector<World::Vec> gRoute;
+size_t gNext = 0;
+bool gPartial = false;
+bool gAnnounce = false; // say "Walking to" once the current plan lands (first plan only)
+bool gTriedNodes = false;
+int gReplans = 0;
+ULONGLONG gProgressAt = 0;
+ULONGLONG gPlannedAt = 0;
+World::Vec gProgressPos;
+
+const char* DirectionWord(const World::PlayerView& pv, const World::Vec& to)
+{
+    return Vocab::ScanDirection[Geo::Sector(Geo::YawDelta(pv.cameraYaw, Geo::YawTo(pv.pos, to)))];
+}
+
+// The goal's current position. False when the target actor is gone.
+bool Goal(World::Vec& out)
+{
+    if (!gTarget.actor) {
+        out = gTarget.pos;
+        return true;
+    }
+    if (!World::Locate(gTarget.actor, gTarget.index, out))
+        return false;
+    gTarget.pos = out;
+    return true;
+}
+
+void ResetProgress(const World::Vec& pos)
+{
+    gProgressPos = pos;
+    gProgressAt = GetTickCount64();
+}
+
+void BeginWalking(const World::PlayerView& pv, const World::Vec& goal)
+{
+    gNext = 0;
+    gPhase = Phase::Walking;
+    gPlannedAt = GetTickCount64();
+    ResetProgress(pv.pos);
+    if (gAnnounce) {
+        int m = Geo::Meters(Geo::Dist3D(pv.pos, goal));
+        Speech::Speak(gPartial ? Vocab::WalkingPartWay(gTarget.name, m) : Vocab::WalkingTo(gTarget.name, m), true);
+        gAnnounce = false;
+    }
+}
+
+void GiveUp(const World::PlayerView& pv, const World::Vec& goal, bool routeEnded)
+{
+    int m = Geo::Meters(Geo::Dist3D(pv.pos, goal));
+    std::string say = routeEnded ? Vocab::WalkRouteEnded(gTarget.name, m, DirectionWord(pv, goal))
+                                 : (gAnnounce ? Vocab::WalkNoRoute(gTarget.name, m, DirectionWord(pv, goal))
+                                              : Vocab::WalkStuck(gTarget.name, m, DirectionWord(pv, goal)));
+    LOG_INFO("AutoWalk: giving up: %s", say.c_str());
+    Stop(nullptr);
+    World::SetViewYaw(Geo::YawTo(pv.pos, goal));
+    Speech::Speak(say, true);
+}
+
+// The game's AI route. True when it gives a complete route (partial ones go to the grid).
+bool TryNodes(const World::Vec& goal)
+{
+    gTriedNodes = true;
+    std::vector<World::Vec> route;
+    bool partial = false;
+    if (!World::FindRoute(gTarget.actor, gTarget.index, goal, route, partial)) {
+        LOG_INFO("AutoWalk: no AI route to %s [%s]", gTarget.name.c_str(), World::RouteDiagnostics().c_str());
+        return false;
+    }
+    LOG_INFO("AutoWalk: AI route to %s, %zu points%s [%s]", gTarget.name.c_str(), route.size(),
+             partial ? " (partial)" : "", World::RouteDiagnostics().c_str());
+    if (partial)
+        return false;
+    gRoute = std::move(route);
+    gPartial = false;
+    return true;
+}
+
+void BeginGrid(const World::PlayerView& pv, const World::Vec& goal)
+{
+    NavGrid::Begin(pv.pos, goal, kArriveReach - 40.f);
+    gPhase = Phase::Planning;
+    LOG_INFO("AutoWalk: grid planning to %s", gTarget.name.c_str());
+}
+
+// Plan from scratch. `useNodes` = try the AI route before the grid (first plans); re-plans after a
+// stall go straight to the grid, since the AI route is what just failed.
+void Plan(const World::PlayerView& pv, const World::Vec& goal, bool useNodes)
+{
+    gRoute.clear();
+    gNext = 0;
+    gPartial = false;
+    gPlannedAt = GetTickCount64();
+    if (World::DirectlyReachable(gTarget.actor, gTarget.index, goal)) {
+        LOG_INFO("AutoWalk: direct path to %s", gTarget.name.c_str());
+        gRoute.push_back(goal);
+        BeginWalking(pv, goal);
+        return;
+    }
+    if (useNodes && TryNodes(goal)) {
+        BeginWalking(pv, goal);
+        return;
+    }
+    BeginGrid(pv, goal);
+}
+
+void Arrive(const World::PlayerView& pv, const World::Vec& goal)
+{
+    gPhase = Phase::Idle;
+    NavGrid::Cancel();
+    World::SetViewYaw(Geo::YawTo(pv.pos, goal));
+    LOG_INFO("AutoWalk: arrived at %s", gTarget.name.c_str());
+    Speech::Speak(Vocab::WalkArrived(gTarget.name), true);
+}
+
+// Movement hook, right before PlayerTick reads the axes.
+bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
+{
+    if (gPhase == Phase::Idle)
+        return false;
+    if (std::fabs(real.forward) > kInputDeadzone || std::fabs(real.strafe) > kInputDeadzone) {
+        Stop(Vocab::WalkCancelled);
+        return false;
+    }
+    if (gPhase != Phase::Walking)
+        return false; // planning: stand still
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return false;
+    World::Vec goal;
+    if (!Goal(goal)) {
+        Stop(Vocab::WalkTargetGone);
+        return false;
+    }
+
+    if (Geo::Dist2D(pv.pos, goal) < kArriveReach && std::fabs(goal.z - pv.pos.z) < kArriveHeight) {
+        Arrive(pv, goal);
+        return false;
+    }
+
+    ULONGLONG now = GetTickCount64();
+    if (!gPartial && Geo::Dist2D(gRoute.back(), goal) > kRetargetMove && now - gPlannedAt > kReplanGapMs) {
+        LOG_INFO("AutoWalk: target moved, re-planning");
+        Plan(pv, goal, true);
+        return false;
+    }
+    if (!gPartial)
+        gRoute.back() = goal;
+
+    while (gNext + 1 < gRoute.size() && Geo::Dist2D(pv.pos, gRoute[gNext]) < kWaypointReach)
+        gNext++;
+    const World::Vec& aim = gRoute[gNext];
+    bool finalLeg = gNext + 1 == gRoute.size();
+
+    // A partial route ends at the reachable point nearest the goal: stop there and say so.
+    if (gPartial && finalLeg && Geo::Dist2D(pv.pos, aim) < kWaypointReach) {
+        GiveUp(pv, goal, true);
+        return false;
+    }
+
+    // Stall: no real movement for a while. Re-plan on the grid a few times, then say where.
+    if (Geo::Dist2D(pv.pos, gProgressPos) > kStallProgress) {
+        ResetProgress(pv.pos);
+    } else if (now - gProgressAt > kStallWindowMs) {
+        if (gReplans < kMaxReplans) {
+            gReplans++;
+            LOG_INFO("AutoWalk: stalled at point %zu of %zu, grid re-plan %d", gNext, gRoute.size(), gReplans);
+            ResetProgress(pv.pos);
+            Plan(pv, goal, false);
+            return false;
+        }
+        GiveUp(pv, goal, false);
+        return false;
+    }
+
+    int want = Geo::YawTo(pv.pos, aim);
+    int turn = std::clamp(Geo::YawDelta(pv.yaw, want), -kTurnPerFrame, kTurnPerFrame);
+    if (turn)
+        World::SetViewYaw(pv.yaw + turn);
+
+    float rel = Geo::YawToRadians(Geo::YawDelta(pv.cameraYaw, want));
+    inj.forward = std::cos(rel);
+    inj.strafe = std::sin(rel);
+    return true;
+}
+
+void PumpPlanner()
+{
+    NavGrid::Status st = NavGrid::Step(kGridTracesPerTick);
+    if (st == NavGrid::Status::Running)
+        return;
+    World::PlayerView pv;
+    World::Vec goal;
+    if (!World::Player(pv))
+        return;
+    if (!Goal(goal)) {
+        Stop(Vocab::WalkTargetGone);
+        return;
+    }
+    if (st == NavGrid::Status::Found || st == NavGrid::Status::Partial) {
+        gRoute = NavGrid::Path();
+        gPartial = st == NavGrid::Status::Partial;
+        if (!gPartial)
+            gRoute.push_back(goal);
+        // A partial grid route that barely moves us is no route; try the AI route instead.
+        if (gPartial && !gTriedNodes && TryNodes(goal)) {
+            BeginWalking(pv, goal);
+            return;
+        }
+        if (!gRoute.empty()) {
+            BeginWalking(pv, goal);
+            return;
+        }
+    }
+    if (!gTriedNodes && TryNodes(goal)) {
+        BeginWalking(pv, goal);
+        return;
+    }
+    GiveUp(pv, goal, false);
+}
+
+} // namespace
+
+void Init()
+{
+    World::SetMoveHook(Steer);
+}
+
+void Start(const Target& target)
+{
+    Stop(nullptr);
+    if (!World::PlayerHasControl()) {
+        Speech::Speak(Vocab::WalkCannotNow, true);
+        return;
+    }
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return;
+    gTarget = target;
+    World::Vec goal;
+    if (!Goal(goal)) {
+        Speech::Speak(Vocab::WalkTargetGone, true);
+        return;
+    }
+    if (Geo::Dist2D(pv.pos, goal) < kArriveReach && std::fabs(goal.z - pv.pos.z) < kArriveHeight) {
+        Arrive(pv, goal);
+        return;
+    }
+    gReplans = 0;
+    gTriedNodes = false;
+    gAnnounce = true;
+    Plan(pv, goal, true);
+}
+
+void Stop(const char* say)
+{
+    bool was = gPhase != Phase::Idle;
+    gPhase = Phase::Idle;
+    gRoute.clear();
+    NavGrid::Cancel();
+    if (was)
+        LOG_INFO("AutoWalk: stopped%s%s", say ? ": " : "", say ? say : "");
+    if (was && say)
+        Speech::Speak(say, true);
+}
+
+bool Walking() { return gPhase != Phase::Idle; }
+
+void OnTick(bool scannerActive)
+{
+    if (gPhase == Phase::Idle)
+        return;
+    if (!scannerActive || !World::PlayerHasControl()) {
+        Stop(Vocab::WalkStoppedNoControl);
+        return;
+    }
+    if (gPhase == Phase::Planning)
+        PumpPlanner();
+}
+
+} // namespace AutoWalk

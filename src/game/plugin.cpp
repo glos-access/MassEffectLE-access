@@ -23,6 +23,7 @@
 #include "log.h"
 #include "navigator/navigator.h"
 #include "speech.h"
+#include "scanner/scanner.h"
 #include "subtitles.h"
 #include "vocab.h"
 
@@ -90,6 +91,7 @@ void GameTick()
         InputArbiter::OnTick();
         Navigator::OnTick();
         Subtitles::OnTick();
+        Scanner::OnTick();
         AudioDescription::OnTick();
     } catch (const std::exception& e) {
         LOG_ERROR("Game tick exception: %s", e.what());
@@ -106,6 +108,7 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 // ProcessEvent_orig, so it is compiled as part of this translation unit.
 #include "game_ui_impl.inl"
 #include "dev_host_impl.inl"
+#include "world_impl.inl"
 #include "cinematic_text_impl.inl"
 #include "audio_description_impl.inl"
 
@@ -124,6 +127,8 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
     CinematicText::ObserveEvent(Context, Function);
     AudioDescription::ObserveEvent(Context, Function);
     ResolveTickFunction();
+    // Before the original: PlayerTick reads the movement axes auto-walk writes.
+    World::ObserveEventPre(Context, Function);
     ProcessEvent_orig(Context, Function, Parms, Result);
     AudioDescription::AfterEvent(Context, Function);
 #ifdef LE1ACCESS_DEVSERVER
@@ -161,6 +166,7 @@ SPI_IMPLEMENT_ATTACH
         Speech::Speak(Vocab::Loaded);
     AdPlayer::Init();
 
+    Scanner::Init();
 #ifdef LE1ACCESS_DEVSERVER
     {
         // The marker file sits beside the .asi; resolve our own module, not the working directory.

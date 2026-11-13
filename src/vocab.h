@@ -60,4 +60,59 @@ inline constexpr const char* ExitGame = "Exit game";
 inline constexpr const char* MainMenu = "Main menu";
 inline constexpr const char* EmptyList = "No saved games";
 
+// ---- object scanner ----
+
+// Category names, in cycle order (scanner.cpp's Category enum).
+inline constexpr const char* ScanCategory[] = {
+    "All", "Interactive", "People", "Squad", "Enemies", "Doors", "Loot", "Map markers", "Vehicles",
+};
+// Fallback names when the game gives an object none, by World::Kind.
+inline constexpr const char* ScanKindName[] = {
+    "Squad member", "Person", "Enemy", "Body", "Door", "Container", "Object", "Marker", "Vehicle",
+};
+inline constexpr const char* ScanDead = "dead";
+inline constexpr const char* ScanNothing = "Nothing nearby";
+inline constexpr const char* ScanNoSelection = "Nothing selected";
+inline constexpr const char* ScanGone = "gone";
+// Eight sectors clockwise from straight ahead, relative to the camera.
+inline constexpr const char* ScanDirection[8] = {
+    "ahead", "ahead right", "right", "behind right", "behind", "behind left", "left", "ahead left",
+};
+inline std::string Meters(int m)
+{
+    if (m < 1)
+        return "under 1 meter";
+    return std::to_string(m) + (m == 1 ? " meter" : " meters");
+}
+inline std::string Above(int m) { return Meters(m) + " above"; }
+inline std::string Below(int m) { return Meters(m) + " below"; }
+inline std::string CategoryCount(const char* category, size_t n)
+{
+    return std::string(category) + ", " + std::to_string(n);
+}
+
+// ---- auto-walk ----
+inline constexpr const char* WalkCancelled = "Auto walk cancelled";
+inline constexpr const char* WalkStoppedNoControl = "Auto walk stopped";
+inline constexpr const char* WalkCannotNow = "Cannot walk now";
+inline constexpr const char* WalkTargetGone = "Target no longer there, auto walk stopped";
+inline std::string WalkingTo(const std::string& name, int m) { return "Walking to " + name + ", " + Meters(m); }
+inline std::string WalkingPartWay(const std::string& name, int m)
+{
+    return "No full route, walking part way to " + name + ", " + Meters(m);
+}
+inline std::string WalkNoRoute(const std::string& name, int m, const char* dir)
+{
+    return "No route to " + name + ", " + Meters(m) + ", " + dir;
+}
+inline std::string WalkArrived(const std::string& name) { return "Arrived at " + name; }
+inline std::string WalkStuck(const std::string& name, int m, const char* dir)
+{
+    return "Stuck, auto walk stopped. " + name + " " + Meters(m) + ", " + dir;
+}
+inline std::string WalkRouteEnded(const std::string& name, int m, const char* dir)
+{
+    return "End of route. " + name + " still " + Meters(m) + ", " + dir;
+}
+
 } // namespace Vocab

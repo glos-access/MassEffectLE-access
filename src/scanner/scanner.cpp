@@ -1,0 +1,363 @@
+#include "scanner.h"
+
+#include "autowalk.h"
+#include "geometry.h"
+#include "../game/game_ui.h"
+#include "../game/world.h"
+#include "../input_arbiter.h"
+#include "../log.h"
+#include "../navigator/navigator.h"
+#include "../speech.h"
+#include "../vocab.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace Scanner {
+
+namespace {
+
+using World::Kind;
+
+enum Category { CatAll, CatInteractive, CatPeople, CatSquad, CatEnemies, CatDoors, CatLoot, CatMapNotes, CatVehicles, CatCount };
+
+bool InCategory(Category c, Kind k)
+{
+    switch (c) {
+    case CatAll: return true;
+    case CatInteractive: return k == Kind::Interactive;
+    case CatPeople: return k == Kind::Person;
+    case CatSquad: return k == Kind::Squad;
+    case CatEnemies: return k == Kind::Enemy;
+    case CatDoors: return k == Kind::Door;
+    case CatLoot: return k == Kind::Container || k == Kind::Body;
+    case CatMapNotes: return k == Kind::MapNote;
+    case CatVehicles: return k == Kind::Vehicle;
+    default: return false;
+    }
+}
+
+struct Item {
+    void* actor = nullptr;
+    int index = -1;
+    Kind kind = Kind::Person;
+    std::string label; // name, numbered when several share it
+    std::string state;
+    World::Vec pos;
+};
+
+constexpr ULONGLONG kCensusMaxAgeMs = 1000;
+constexpr ULONGLONG kHoldMs = 500;
+constexpr float kDirectionMinUnits = 200.f; // closer than 2 m: no direction word
+constexpr float kElevationMinUnits = 250.f; // height difference worth saying
+
+std::atomic<bool> gActive{false};
+std::vector<World::Entity> gCensus;
+ULONGLONG gCensusAt = 0;
+
+Category gCat = CatAll;
+std::vector<Item> gList;
+size_t gCursor = 0;
+
+bool gHomeHeld = false;
+bool gHomeFired = false;
+ULONGLONG gHomeDownAt = 0;
+
+ULONGLONG gFocusCheckAt = 0;
+bool gFocusOk = true;
+std::string gFocusClass;
+
+std::string Lower(std::string s)
+{
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
+    return s;
+}
+
+void Census()
+{
+    ULONGLONG now = GetTickCount64();
+    if (now - gCensusAt < kCensusMaxAgeMs && !gCensus.empty())
+        return;
+    gCensus = World::Census();
+    gCensusAt = now;
+}
+
+std::string StateWord(const World::Entity& e)
+{
+    if (e.kind == Kind::Body)
+        return Vocab::ScanDead;
+    return Lower(e.state);
+}
+
+// The category's items: labels numbered per scan where names repeat ("Door 1", "Door 2", in
+// actor order so the numbers do not shuffle as the player moves), nearest first.
+std::vector<Item> Collect(Category c, const World::Vec& from)
+{
+    std::vector<const World::Entity*> picked;
+    for (const World::Entity& e : gCensus)
+        if (InCategory(c, e.kind))
+            picked.push_back(&e);
+    std::sort(picked.begin(), picked.end(), [](auto* a, auto* b) { return a->index < b->index; });
+
+    std::map<std::string, int> total, seen;
+    auto baseName = [](const World::Entity& e) {
+        return e.name.empty() ? std::string(Vocab::ScanKindName[static_cast<int>(e.kind)]) : e.name;
+    };
+    for (auto* e : picked)
+        total[baseName(*e)]++;
+
+    std::vector<Item> items;
+    for (auto* e : picked) {
+        Item it;
+        it.actor = e->actor;
+        it.index = e->index;
+        it.kind = e->kind;
+        it.label = baseName(*e);
+        if (total[it.label] > 1)
+            it.label += " " + std::to_string(++seen[it.label]);
+        it.state = StateWord(*e);
+        it.pos = e->pos;
+        items.push_back(std::move(it));
+    }
+    std::stable_sort(items.begin(), items.end(), [&](const Item& a, const Item& b) {
+        return Geo::Dist3D(from, a.pos) < Geo::Dist3D(from, b.pos);
+    });
+    return items;
+}
+
+// Rebuild the current list. While the player sits on an entry, the order stays put: surviving
+// entries keep their places, newcomers go to the end, and a vanished selection resumes at the
+// entry that followed it.
+void Refresh(bool keepOrder)
+{
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return;
+    Census();
+    std::vector<Item> fresh = Collect(gCat, pv.pos);
+    if (!keepOrder || gList.empty()) {
+        gList = std::move(fresh);
+        gCursor = 0;
+        return;
+    }
+    auto same = [](const Item& a, const Item& b) { return a.actor == b.actor && a.index == b.index; };
+    std::vector<Item> merged;
+    size_t cursor = SIZE_MAX;
+    for (size_t i = 0; i < gList.size(); i++) {
+        auto it = std::find_if(fresh.begin(), fresh.end(), [&](const Item& f) { return same(f, gList[i]); });
+        if (it == fresh.end())
+            continue;
+        if (i >= gCursor && cursor == SIZE_MAX)
+            cursor = merged.size();
+        merged.push_back(*it);
+    }
+    for (const Item& f : fresh)
+        if (std::none_of(merged.begin(), merged.end(), [&](const Item& m) { return same(m, f); }))
+            merged.push_back(f);
+    gList = std::move(merged);
+    gCursor = cursor == SIZE_MAX ? (gList.empty() ? 0 : gList.size() - 1) : cursor;
+}
+
+std::string Describe(const Item& it, const World::PlayerView& pv, bool position)
+{
+    std::string s = it.label;
+    if (!it.state.empty())
+        s += ", " + it.state;
+    World::Vec pos = it.pos;
+    if (!World::Locate(it.actor, it.index, pos))
+        return s + ", " + Vocab::ScanGone;
+    s += ", " + Vocab::Meters(Geo::Meters(Geo::Dist3D(pv.pos, pos)));
+    if (Geo::Dist2D(pv.pos, pos) >= kDirectionMinUnits)
+        s += std::string(", ") + Vocab::ScanDirection[Geo::Sector(Geo::YawDelta(pv.cameraYaw, Geo::YawTo(pv.pos, pos)))];
+    float dz = pos.z - pv.pos.z;
+    if (std::fabs(dz) >= kElevationMinUnits)
+        s += ", " + (dz > 0 ? Vocab::Above(Geo::Meters(dz)) : Vocab::Below(Geo::Meters(-dz)));
+    if (position)
+        s += ", " + Vocab::Position(static_cast<int>(gCursor) + 1, static_cast<int>(gList.size()));
+    return s;
+}
+
+void AnnounceCurrent(bool position = true)
+{
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return;
+    if (gList.empty()) {
+        Speech::Speak(Vocab::ScanNothing, true);
+        return;
+    }
+    Speech::Speak(Describe(gList[gCursor], pv, position), true);
+}
+
+void StepItem(int dir)
+{
+    Refresh(true);
+    if (gList.empty()) {
+        Speech::Speak(Vocab::ScanNothing, true);
+        return;
+    }
+    if (dir > 0 && gCursor + 1 < gList.size())
+        gCursor++;
+    else if (dir < 0 && gCursor > 0)
+        gCursor--;
+    AnnounceCurrent();
+}
+
+void StepCategory(int dir)
+{
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return;
+    Census();
+    for (int n = 1; n <= CatCount; n++) {
+        auto c = static_cast<Category>(((gCat + dir * n) % CatCount + CatCount) % CatCount);
+        std::vector<Item> items = Collect(c, pv.pos);
+        if (items.empty())
+            continue;
+        gCat = c;
+        gList = std::move(items);
+        gCursor = 0;
+        Speech::Speak(Vocab::CategoryCount(Vocab::ScanCategory[c], gList.size()) + ". " + Describe(gList[0], pv, false),
+                      true);
+        return;
+    }
+    gList.clear();
+    Speech::Speak(Vocab::ScanNothing, true);
+}
+
+const Item* Selected()
+{
+    if (gList.empty()) {
+        Refresh(false);
+        if (gList.empty())
+            return nullptr;
+    }
+    return &gList[gCursor];
+}
+
+void FaceSelected()
+{
+    const Item* it = Selected();
+    World::PlayerView pv;
+    if (!it || !World::Player(pv)) {
+        Speech::Speak(Vocab::ScanNoSelection, true);
+        return;
+    }
+    World::Vec pos = it->pos;
+    bool turned = false;
+    if (World::Locate(it->actor, it->index, pos)) {
+        turned = World::FaceCamera(pos, 0.25f);
+        if (!turned) {
+            World::SetViewYaw(Geo::YawTo(pv.pos, pos));
+            turned = true;
+        }
+    }
+    LOG_INFO("Scanner: face %s, camera yaw %d -> target yaw %d (%s)", it->label.c_str(), pv.cameraYaw,
+             Geo::YawTo(pv.pos, pos), turned ? "turning" : "not turned");
+    // Describe against the facing the turn ends on.
+    if (turned)
+        pv.cameraYaw = Geo::YawTo(pv.pos, pos);
+    Speech::Speak(Describe(*it, pv, false), true);
+}
+
+void ToggleWalk()
+{
+    if (AutoWalk::Walking()) {
+        AutoWalk::Stop(Vocab::WalkCancelled);
+        return;
+    }
+    const Item* it = Selected();
+    if (!it) {
+        Speech::Speak(Vocab::ScanNoSelection, true);
+        return;
+    }
+    AutoWalk::Target t;
+    t.actor = it->actor;
+    t.index = it->index;
+    t.pos = it->pos;
+    t.name = it->label;
+    AutoWalk::Start(t);
+}
+
+// The scanner keys belong to the game world, never to a menu: only while the player controls a
+// pawn, no navigator screen is attached, and no full-screen panel holds input focus.
+bool FocusAllowsScanner()
+{
+    ULONGLONG now = GetTickCount64();
+    if (now - gFocusCheckAt < 100)
+        return gFocusOk;
+    gFocusCheckAt = now;
+    GameUI::PanelInfo focus = GameUI::FocusPanel();
+    if (focus.handlerClass != gFocusClass) {
+        gFocusClass = focus.handlerClass;
+        LOG_INFO("Scanner: focus panel now '%s'", gFocusClass.c_str());
+    }
+    gFocusOk = !focus.panel || gFocusClass.find("HUD") != std::string::npos ||
+               gFocusClass.find("Reticule") != std::string::npos;
+    return gFocusOk;
+}
+
+} // namespace
+
+void Init()
+{
+    using namespace InputArbiter;
+    auto active = []() { return gActive.load(); };
+    auto onPress = [](void (*fn)()) {
+        return [fn](const KeyEvent& e) {
+            if (e.down && !e.repeat)
+                fn();
+        };
+    };
+    RegisterClaim({VK_NEXT, ModNone, active, onPress([] { StepItem(1); }), "scanner: next object"});
+    RegisterClaim({VK_PRIOR, ModNone, active, onPress([] { StepItem(-1); }), "scanner: previous object"});
+    RegisterClaim({VK_NEXT, ModAlt, active, onPress([] { StepCategory(1); }), "scanner: next category"});
+    RegisterClaim({VK_PRIOR, ModAlt, active, onPress([] { StepCategory(-1); }), "scanner: previous category"});
+    RegisterClaim({VK_END, ModNone, active, onPress([] {
+                       Refresh(true);
+                       AnnounceCurrent();
+                   }),
+                   "scanner: announce again"});
+    RegisterClaim({VK_HOME, ModNone, active,
+                   [](const KeyEvent& e) {
+                       if (e.repeat)
+                           return;
+                       if (e.down) {
+                           gHomeHeld = true;
+                           gHomeFired = false;
+                           gHomeDownAt = GetTickCount64();
+                           return;
+                       }
+                       // Release: a tap unless the hold already fired.
+                       if (gHomeHeld && !gHomeFired)
+                           FaceSelected();
+                       gHomeHeld = false;
+                   },
+                   "scanner: face object (tap) / auto-walk (hold)"});
+    AutoWalk::Init();
+    LOG_INFO("Scanner: initialized");
+}
+
+void OnTick()
+{
+    bool active = World::PlayerHasControl() && !Navigator::IsAttached() && FocusAllowsScanner();
+    if (active != gActive.load()) {
+        gActive = active;
+        LOG_INFO("Scanner: %s", active ? "active" : "inactive");
+        if (!active)
+            gHomeHeld = false;
+    }
+    AutoWalk::OnTick(active);
+    if (gHomeHeld && !gHomeFired && GetTickCount64() - gHomeDownAt >= kHoldMs) {
+        gHomeFired = true;
+        ToggleWalk();
+    }
+}
+
+} // namespace Scanner

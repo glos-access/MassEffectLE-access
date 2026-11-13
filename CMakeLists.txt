@@ -120,6 +120,9 @@ if(LE1ACCESS_TRACE_EVENTS)
 endif()
 
 # Dev harness: off in release trees, so a shipped .asi holds no socket code at all.
+    src/scanner/scanner.cpp
+    src/scanner/autowalk.cpp
+    src/scanner/navgrid.cpp
 if(LE1ACCESS_DEVSERVER)
     target_sources(LE1Access PRIVATE src/dev/dev_server.cpp src/dev/screen_capture.cpp src/dev/recorder.cpp)
     target_compile_definitions(LE1Access PRIVATE LE1ACCESS_DEVSERVER)
