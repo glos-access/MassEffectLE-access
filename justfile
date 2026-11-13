@@ -128,6 +128,10 @@ rec-status:
 rec-export name from="" to="":
     python tools/capture_export.py "{{ capture_dir }}/{{ name }}" {{ if from != "" { "--from " + from } else { "" } }} {{ if to != "" { "--to " + to } else { "" } }}
 
-# Install the AD service's narration (Z:/LE1Capture/ad) into the game's ASI folder for the mod.
+# Copy the AD service's downloads (script + description audio) into audio-description/.
+ad-import from=(env_var("USERPROFILE") / "Downloads"):
+    python tools/build_ad.py --import "{{ from }}"
+
+# Install the narration in audio-description/ into the game's ASI folder for the mod.
 ad-install:
     python tools/build_ad.py --dest "{{ win64 }}/ASI"
