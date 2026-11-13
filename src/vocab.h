@@ -124,7 +124,7 @@ inline std::string WalkArrived(const std::string& name) { return "Arrived at " +
 inline std::string WalkBlockedByDoor(const std::string& door) { return "Stopped at a closed door, " + door; }
 inline std::string WalkDoorControl(const std::string& control, int m, const char* dir)
 {
-    return "Nearest control: " + control + ", " + Meters(m) + ", " + dir + ", selected in the scanner";
+    return "Nearest control: " + control + ", " + Meters(m) + ", " + dir;
 }
 inline std::string WalkStuck(const std::string& name, int m, const char* dir)
 {

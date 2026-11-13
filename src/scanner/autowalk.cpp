@@ -2,7 +2,6 @@
 
 #include "geometry.h"
 #include "navgrid.h"
-#include "scanner.h"
 #include "../log.h"
 #include "../speech.h"
 #include "../vocab.h"
@@ -121,8 +120,8 @@ void GiveUp(const World::PlayerView& pv, const World::Vec& goal, bool routeEnded
 
 // A door the player cannot walk through: closed, and right where the walk stalled. Doors that
 // open on approach never stall the walk; one that stays shut is locked or works from a control
-// panel. Say so, name the nearest usable object to the door (its panel, as a rule) and select it in
-// the scanner, so holding Home walks there. True when that was the case and the walk stopped.
+// panel. Say so and name the nearest usable object to the door (its panel, as a rule); the
+// scanner's selection stays on the target. True when that was the case and the walk stopped.
 bool BlockedByDoor(const World::PlayerView& pv)
 {
     std::vector<World::Entity> all = World::Census();
@@ -158,7 +157,6 @@ bool BlockedByDoor(const World::PlayerView& pv)
     if (control) {
         say += ". " + Vocab::WalkDoorControl(label(*control), Geo::Meters(Geo::Dist3D(pv.pos, control->pos)),
                                              DirectionWord(pv, control->pos));
-        Scanner::Select(control->actor, control->index);
     }
     LOG_INFO("AutoWalk: blocked by %s (state '%s', %.0f units)%s%s", label(*door).c_str(), door->state.c_str(), best,
              control ? ", control " : "", control ? label(*control).c_str() : "");
