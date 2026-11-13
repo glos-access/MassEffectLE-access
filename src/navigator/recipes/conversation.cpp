@@ -131,12 +131,14 @@ std::unique_ptr<GraphRender> BuildConversation()
     GraphBuilder b(&gState.Expanded);
 
     // The NPC's line still on screen above the wheel. Keyed on its text, so a new line is a new
-    // node; focus never lands here on its own (SetStart is the game's arrow), Up reaches it.
+    // node; focus never lands here on its own (the start is the game's arrow, else the first
+    // reply), Up reaches it.
     GameUI::SubtitleInfo sub = GameUI::CurrentSubtitle();
     if (!sub.text.empty())
         b.AddLabel(ControlId::Structural("line/" + sub.text), [text = sub.text]() { return text; });
 
     std::string logLine;
+    ControlId startId, firstReply;
     for (int slot : kSlotOrder) {
         const std::string path = SlotPath(slot);
         if (!GameUI::FlashBool(panel, path + "._visible"))
@@ -166,12 +168,17 @@ std::unique_ptr<GraphRender> BuildConversation()
         vt.OnActivate = [panel, handler, slot]() { Pick(panel, handler, slot, PickKind::Queue); };
         vt.OnSecondary = [panel, handler, slot]() { Pick(panel, handler, slot, PickKind::Skip); };
         if (slot == selected)
-            b.SetStart(id);
+            startId = id;
+        else if (!firstReply.IsValid())
+            firstReply = id;
         b.AddItem(std::move(id), std::move(vt));
         logLine += " [" + std::to_string(slot) + ":" + text + " m" + std::to_string(mode) + "]";
     }
     if (logLine.empty())
         return nullptr;
+    // When the wheel opens the arrow is often on no slot yet; the builder's fallback (the first
+    // node) would then be the NPC's line, which the subtitle reader has already spoken.
+    b.SetStart(startId.IsValid() ? startId : firstReply);
 
     static std::string sLogged;
     if (logLine != sLogged) {
