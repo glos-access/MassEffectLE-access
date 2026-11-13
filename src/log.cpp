@@ -34,11 +34,11 @@ std::filesystem::path ModuleDir() {
 
 } // namespace
 
-void Init(const wchar_t* fileName) {
+void Init(const wchar_t* fileName, bool append) {
     std::lock_guard lock(sMutex);
     if (sFile) return;
     const auto path = ModuleDir() / fileName;
-    sFile = _wfsopen(path.c_str(), L"w", _SH_DENYWR);
+    sFile = _wfsopen(path.c_str(), append ? L"a" : L"w", _SH_DENYWR);
 }
 
 void Shutdown() {

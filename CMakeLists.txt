@@ -80,7 +80,31 @@ add_subdirectory(third_party/prism EXCLUDE_FROM_ALL)
 set(LEASIMODS_DIR "${CMAKE_SOURCE_DIR}/third_party/LEASIMods")
 set(LE1_SDK_DIR "${LEASIMODS_DIR}/LE1-ASI-Plugins/LE1-SDK")
 
-# ---- the plugin ---------------------------------------------------------------------------------
+# ---- the plugin: stub + core --------------------------------------------------------------------
+#
+# Two modules, shipped to everyone (docs/hot-reload.md). LE1Access.asi (target LE1AccessStub) is
+# what LEBinkProxy loads: it holds no mod logic, owns the ProcessEvent hook and loads
+# LE1Access.core.dll (target LE1Access, everything else), which it can swap for a rebuilt one while
+# the game runs. The core is a .dll, never .asi, so the proxy does not load it on its own.
+
+add_library(LE1AccessStub SHARED src/stub/stub.cpp)
+target_include_directories(LE1AccessStub PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_compile_definitions(LE1AccessStub PRIVATE
+    UNICODE _UNICODE
+    WIN32_LEAN_AND_MEAN NOMINMAX
+    _CRT_SECURE_NO_WARNINGS
+    LE1ACCESS_VERSION="${PROJECT_VERSION}")
+if(MSVC)
+    # SPI_PLUGINSIDE_SUPPORT assigns string literals to wchar_t*.
+    target_compile_options(LE1AccessStub PRIVATE /W3 /utf-8 /Zc:preprocessor /Zi /Zc:strictStrings-)
+    target_link_options(LE1AccessStub PRIVATE /DEBUG
+        $<$<NOT:$<CONFIG:Debug>>:/OPT:REF>
+        $<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>)
+endif()
+set_target_properties(LE1AccessStub PROPERTIES
+    OUTPUT_NAME "LE1Access"
+    SUFFIX ".asi"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 add_library(LE1Access SHARED
     src/game/plugin.cpp
@@ -96,6 +120,9 @@ add_library(LE1Access SHARED
     src/navigator/recipes/new_character.cpp
     src/navigator/recipes/conversation.cpp
     src/navigator/recipes/ingame_menu.cpp
+    src/scanner/scanner.cpp
+    src/scanner/autowalk.cpp
+    src/scanner/navgrid.cpp
     # Graph A11y Kernel — engine-neutral, STL-only (copied from X2Access; spec in
     # E:/Games/modding/WH40KRTAccess/docs/graph-a11y-spec.md). tests/ compiles it standalone.
     src/Graph/GraphBuilder.cpp
@@ -120,9 +147,6 @@ if(LE1ACCESS_TRACE_EVENTS)
 endif()
 
 # Dev harness: off in release trees, so a shipped .asi holds no socket code at all.
-    src/scanner/scanner.cpp
-    src/scanner/autowalk.cpp
-    src/scanner/navgrid.cpp
 if(LE1ACCESS_DEVSERVER)
     target_sources(LE1Access PRIVATE src/dev/dev_server.cpp src/dev/screen_capture.cpp src/dev/recorder.cpp)
     target_compile_definitions(LE1Access PRIVATE LE1ACCESS_DEVSERVER)
@@ -156,9 +180,11 @@ if(MSVC)
 endif()
 
 set_target_properties(LE1Access PROPERTIES
-    OUTPUT_NAME "LE1Access"
-    SUFFIX ".asi"
+    OUTPUT_NAME "LE1Access.core"
+    SUFFIX ".dll"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# Building the core also builds the stub that loads it.
+add_dependencies(LE1Access LE1AccessStub)
 
 # ---- the launcher plugin ------------------------------------------------------------------------
 #
@@ -206,11 +232,13 @@ set(LAUNCHER_ASI_DIR "${MELE_GAME_DIR}/Game/Launcher/ASI")
 
 add_custom_target(deploy
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LE1_ASI_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:LE1AccessStub>" "${LE1_ASI_DIR}/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:LE1AccessStub>" "${LE1_ASI_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:LE1Access>" "${LE1_ASI_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:LE1Access>" "${LE1_ASI_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LAUNCHER_ASI_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:LELAccess>" "${LAUNCHER_ASI_DIR}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:LELAccess>" "${LAUNCHER_ASI_DIR}/"
-    DEPENDS LE1Access LELAccess
-    COMMENT "Deploying LE1Access.asi to ${LE1_ASI_DIR} and LELAccess.asi to ${LAUNCHER_ASI_DIR}"
+    DEPENDS LE1AccessStub LE1Access LELAccess
+    COMMENT "Deploying LE1Access.asi + LE1Access.core.dll to ${LE1_ASI_DIR} and LELAccess.asi to ${LAUNCHER_ASI_DIR}"
     VERBATIM)

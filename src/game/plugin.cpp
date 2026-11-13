@@ -18,12 +18,14 @@
 #pragma pack()
 
 #include "ad_player.h"
+#include "core_calls.h"
 #include "input_arbiter.h"
 #include "crash_log.h"
 #include "log.h"
 #include "navigator/navigator.h"
-#include "speech.h"
 #include "scanner/scanner.h"
+#include "speech.h"
+#include "stub/stub_api.h"
 #include "subtitles.h"
 #include "vocab.h"
 
@@ -34,11 +36,10 @@
 
 namespace AudioDescription { void OnTick(); }  // audio_description_impl.inl, included below
 
-// SPI v3 minimum: every LEBinkProxy that M3 has shipped since 2022 accepts it; v4 only appends.
-SPI_PLUGINSIDE_SUPPORT(L"LE1Access", L"alex19EP", L"" LE1ACCESS_VERSION, SPI_GAME_LE1, SPI_VERSION_ANY);
-// After DRM decryption (the SDK's pattern scans need the real code), on the proxy's own thread.
-SPI_PLUGINSIDE_POSTLOAD;
-SPI_PLUGINSIDE_ASYNCATTACH;
+// This is LE1Access.core.dll: LEBinkProxy loads the stub (LE1Access.asi, src/stub/stub.cpp), which
+// loads this module and calls le1a_core_start / le1a_core_stop at the bottom of this file, and
+// can swap in a rebuilt one while the game runs (docs/hot-reload.md). The stub owns the
+// ProcessEvent hook and routes it to ProcessEvent_hook here.
 
 namespace {
 
@@ -90,8 +91,8 @@ void GameTick()
     try {
         InputArbiter::OnTick();
         Navigator::OnTick();
-        Subtitles::OnTick();
         Scanner::OnTick();
+        Subtitles::OnTick();
         AudioDescription::OnTick();
     } catch (const std::exception& e) {
         LOG_ERROR("Game tick exception: %s", e.what());
@@ -107,8 +108,8 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 // The SDK-facing half of the GameUI interface (src/game/game_ui.h) — it needs the SDK and
 // ProcessEvent_orig, so it is compiled as part of this translation unit.
 #include "game_ui_impl.inl"
-#include "dev_host_impl.inl"
 #include "world_impl.inl"
+#include "dev_host_impl.inl"
 #include "cinematic_text_impl.inl"
 #include "audio_description_impl.inl"
 
@@ -126,9 +127,9 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
     GameUI::ObserveEvent(Context, Function);
     CinematicText::ObserveEvent(Context, Function);
     AudioDescription::ObserveEvent(Context, Function);
-    ResolveTickFunction();
     // Before the original: PlayerTick reads the movement axes auto-walk writes.
     World::ObserveEventPre(Context, Function);
+    ResolveTickFunction();
     ProcessEvent_orig(Context, Function, Parms, Result);
     AudioDescription::AfterEvent(Context, Function);
 #ifdef LE1ACCESS_DEVSERVER
@@ -140,11 +141,39 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 
 } // namespace
 
-SPI_IMPLEMENT_ATTACH
+namespace {
+ISharedProxyInterface* gSpi = nullptr;  // a capture-less lambda converts to a fn pointer
+Stub::Persist* gPersist = nullptr;
+} // namespace
+
+extern "C" __declspec(dllexport) bool le1a_core_start(const Stub::Api* api)
 {
-    Log::Init();
+    if (!api || api->version != Stub::kApiVersion)
+        return false;
+    const bool reloaded = api->generation > 0;
+    Log::Init(L"LE1Access.log", /*append*/ reloaded);
     CrashLog::Install();
-    LOG_INFO("LE1Access %s attaching", LE1ACCESS_VERSION);
+    LOG_INFO("LE1Access %s %s (core generation %u)", LE1ACCESS_VERSION, reloaded ? "reloaded" : "attaching",
+             api->generation);
+    auto* InterfacePtr = static_cast<ISharedProxyInterface*>(api->spi);  // the SDK macros use this name
+    gSpi = InterfacePtr;
+    gPersist = api->persist;
+    Speech::SetMuted(gPersist->muted);
+
+    // SDKInitializer finds MassEffect1.exe through a Toolhelp module snapshot, which fails
+    // (ERROR_BAD_LENGTH) while the loader's module list is changing. It then keeps ModuleBase null
+    // for the whole run and every name or object read faults at the bare RVA (2026-11-13: read of
+    // 0x16a2090 = the name pools' RVA, in TraceEvent's GetFullName). INIT_CHECK_SDK cannot see it:
+    // it null-checks base + RVA. ModuleBase is the class's only member; take it from the loader.
+    {
+        static_assert(sizeof(SDKInitializer) == sizeof(BYTE*), "SDKInitializer layout changed");
+        auto* exeBase = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+        auto** sdkBase = reinterpret_cast<BYTE**>(SDKInitializer::Instance());
+        if (*sdkBase != exeBase) {
+            LOG_WARN("SDK: module snapshot gave base %p, the exe is at %p; using the exe's", *sdkBase, exeBase);
+            *sdkBase = exeBase;
+        }
+    }
 
     INIT_CHECK_SDK()
     LOG_INFO("SDK initialised (name pools and GObjects found)");
@@ -152,21 +181,21 @@ SPI_IMPLEMENT_ATTACH
     // Claims go in before the hook can deliver a single tick (the arbiter's registry is not
     // locked against the window procedure).
     Navigator::Init();
+    Scanner::Init();
 
+    // The stub owns the hook (it outlives this module) and routes every call to ProcessEvent_hook.
     INIT_FIND_PATTERN_POSTHOOK(ProcessEvent, LE_PATTERN_POSTHOOK_PROCESSEVENT);
-    if (auto rc = InterfacePtr->InstallHook(MYHOOK "ProcessEvent", ProcessEvent, ProcessEvent_hook,
-                                            reinterpret_cast<void**>(&ProcessEvent_orig));
-        rc != SPIReturn::Success) {
-        LOG_ERROR("Failed to hook ProcessEvent: %ls", SPIReturnToString(rc));
+    if (!api->routeProcessEvent(reinterpret_cast<void*>(ProcessEvent), reinterpret_cast<void*>(&ProcessEvent_hook),
+                                reinterpret_cast<void**>(&ProcessEvent_orig))) {
+        LOG_ERROR("Failed to hook ProcessEvent (see LE1Access.stub.log)");
         return false;
     }
-    LOG_INFO("ProcessEvent hooked at %p", ProcessEvent);
+    LOG_INFO("ProcessEvent routed (target %p)", ProcessEvent);
 
     if (Speech::Init())
         Speech::Speak(Vocab::Loaded);
     AdPlayer::Init();
 
-    Scanner::Init();
 #ifdef LE1ACCESS_DEVSERVER
     {
         // The marker file sits beside the .asi; resolve our own module, not the working directory.
@@ -178,25 +207,39 @@ SPI_IMPLEMENT_ATTACH
         std::string dir(path);
         DevServer::Start(dir.substr(0, dir.find_last_of("\\/")));
     }
-    static ISharedProxyInterface* sSpi = InterfacePtr;  // a capture-less lambda converts to a fn pointer
     Recorder::Init([](const char* name, void* target, void* detour, void** original) {
-        return sSpi->InstallHook(name, target, detour, original) == SPIReturn::Success;
+        return gSpi->InstallHook(name, target, detour, original) == SPIReturn::Success;
     });
 #endif
 
     return true;
 }
 
-SPI_IMPLEMENT_DETACH
+// The stub has already stopped routing ProcessEvent here and waited out the calls in progress.
+// What is left: take away every other way in (window procedure, Present hooks), wait out the
+// calls already inside them, then join every thread this module started.
+extern "C" __declspec(dllexport) bool le1a_core_stop(bool exiting)
 {
-    LOG_INFO("LE1Access detaching");
+    LOG_INFO("LE1Access %s", exiting ? "detaching" : "unloading for a reload");
 #ifdef LE1ACCESS_DEVSERVER
-    DevServer::Stop();
+    DevServer::Stop(exiting);
+    Recorder::Shutdown([](const char* name) { return gSpi->UninstallHook(name) == SPIReturn::Success; });
 #endif
-    InputArbiter::Shutdown();
+    bool unloadable = InputArbiter::Shutdown();
+    if (!exiting) {
+        const ULONGLONG deadline = GetTickCount64() + 5000;
+        while (CoreCalls::gInFlight.load() != 0 && GetTickCount64() < deadline)
+            Sleep(1);
+        if (CoreCalls::gInFlight.load() != 0) {
+            LOG_WARN("%d call(s) still inside the core after 5 s: it stays mapped", CoreCalls::gInFlight.load());
+            unloadable = false;
+        }
+    }
     AdPlayer::Shutdown();
+    if (gPersist)
+        gPersist->muted = Speech::Muted();
     Speech::Shutdown();
     CrashLog::Uninstall();
     Log::Shutdown();
-    return true;
+    return unloadable;
 }

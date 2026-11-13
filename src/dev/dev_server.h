@@ -21,7 +21,8 @@
 namespace DevServer {
 
 void Start(const std::string& asiDir);
-void Stop();
+/// `exiting`: process exit (loader lock, bounded wait); otherwise the accept thread is joined.
+void Stop(bool exiting);
 
 /// Game thread, once per frame: runs queued jobs and stamps the liveness clock.
 void Pump();

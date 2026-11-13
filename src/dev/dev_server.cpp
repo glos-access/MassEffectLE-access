@@ -112,12 +112,13 @@ void FinishJob(const std::shared_ptr<Job>& job, std::string result)
 // Accept thread: run one unit of work on the game thread, blocking up to the timeout.
 std::string OnGameThread(std::function<std::string()> work, uint32_t timeoutMs = kJobTimeoutMs)
 {
-    if (gStopping.load())
-        return "[shutdown]\n";
     auto job = std::make_shared<Job>();
     job->work = std::move(work);
     {
+        // Checked under the lock Stop takes: no job can be queued after Stop failed the queue.
         std::lock_guard<std::mutex> lock(gJobsLock);
+        if (gStopping.load())
+            return "[shutdown]\n";
         gJobs.push_back(job);
     }
     std::unique_lock<std::mutex> lock(job->lock);
@@ -762,14 +763,14 @@ void Start(const std::string& asiDir)
     LOG_INFO("Dev server listening on 127.0.0.1:%u", static_cast<unsigned>(gPort));
 }
 
-void Stop()
+void Stop(bool exiting)
 {
     if (!gThread.joinable())
         return;
-    gStopping.store(true);
     Speech::SetObserver(nullptr);
     {
         std::lock_guard<std::mutex> lock(gJobsLock);
+        gStopping.store(true);
         for (auto& job : gJobs)
             FinishJob(job, "[shutdown]\n");
         gJobs.clear();
@@ -780,8 +781,9 @@ void Stop()
     }
     if (const SOCKET client = gClient.exchange(INVALID_SOCKET); client != INVALID_SOCKET)
         closesocket(client);
-    // BOUNDED wait: Stop runs under the loader lock, and an exiting thread needs that lock.
-    if (WaitForSingleObject(gThread.native_handle(), 1000) == WAIT_OBJECT_0)
+    // At process exit Stop runs under the loader lock, and an exiting thread needs that lock:
+    // BOUNDED wait. A hot reload unloads this code next, so there the thread must be gone.
+    if (!exiting || WaitForSingleObject(gThread.native_handle(), 1000) == WAIT_OBJECT_0)
         gThread.join();
     else
         gThread.detach();

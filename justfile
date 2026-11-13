@@ -31,9 +31,9 @@ configure:
 configured:
     @if (-not (Test-Path "{{ build_dir }}/CMakeCache.txt")) { {{ just_executable() }} configure }
 
-# Build LE1Access.asi and LELAccess.asi (the launcher plugin).
+# Build LE1Access.asi (the stub) + LE1Access.core.dll, and LELAccess.asi (the launcher plugin).
 build: configured
-    {{ devshell }} cmake --build {{ build_dir }} --target LE1Access LELAccess
+    {{ devshell }} cmake --build {{ build_dir }} --target LE1AccessStub LE1Access LELAccess
 
 # Graph kernel conformance tests + the kernel include-boundary check. No game needed.
 test: configured
@@ -52,6 +52,35 @@ steam_appid := "1328670"
 # game's Steam launch options instead (Properties → General); that skips the LE launcher into LE1.
 run:
     Start-Process "steam://rungameid/{{ steam_appid }}"
+
+# Hot reload (docs/hot-reload.md): build, then swap the new LE1Access.core.dll into the running
+# game. Needs a game started with the dev marker (`just arm`). The stub (LE1Access.asi) loads only
+# at game start: a change to it needs `just go`.
+reload: build
+    @$ErrorActionPreference = 'Stop'; \
+    if (-not (Get-Process -Name MassEffect1 -ErrorAction SilentlyContinue)) { Write-Error '[reload] LE1 is not running; `just go` starts it'; exit 1 }; \
+    $asi = "{{ win64 }}/ASI"; \
+    if (-not (Test-Path "$asi/LE1Access.devserver")) { Write-Error '[reload] no dev marker: `just arm`, then restart the game (`just go`)'; exit 1 }; \
+    $same = { param($f) (Get-FileHash "{{ build_dir }}/bin/$f").Hash -eq (Get-FileHash "$asi/$f").Hash }; \
+    if (-not (& $same 'LE1Access.asi')) { Write-Warning '[reload] LE1Access.asi (the stub) changed too; the game loads it only at start (`just go`)' }; \
+    if (& $same 'LE1Access.core.dll') { Write-Host '[reload] LE1Access.core.dll unchanged'; exit 0 }; \
+    $log = "$asi/LE1Access.stub.log"; \
+    $count = { @(Select-String -Path $log -Pattern 'reload took|reload FAILED|reload ABORTED' -ErrorAction SilentlyContinue).Count }; \
+    $before = & $count; \
+    Copy-Item "{{ build_dir }}/bin/LE1Access.core.pdb" "$asi/" -Force; \
+    Copy-Item "{{ build_dir }}/bin/LE1Access.core.dll" "$asi/" -Force; \
+    $deadline = (Get-Date).AddSeconds(45); \
+    while ((& $count) -eq $before) { \
+        if ((Get-Date) -gt $deadline) { Write-Error "[reload] the game did not load the new core; see $log"; exit 1 }; \
+        Start-Sleep -Milliseconds 250 \
+    }; \
+    $tail = Get-Content $log -Tail 4; \
+    $tail | ForEach-Object { Write-Host "[reload] $_" }; \
+    if ($tail -match 'FAILED|ABORTED|STOOD DOWN') { exit 1 }
+
+# Print the stub's log (core loads and reloads).
+stublog:
+    Get-Content "{{ win64 }}/ASI/LE1Access.stub.log"
 
 # Kill a running LE1 so the ASI can be overwritten.
 kill:

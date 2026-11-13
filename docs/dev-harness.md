@@ -9,7 +9,8 @@ translation unit).
 the local tree; a release tree leaves it OFF and the `.asi` holds no socket code). Runtime: the
 marker file `Game/ME1/Binaries/Win64/ASI/LE1Access.devserver` (optional first line = port), written
 by `just arm`, removed by `just disarm`. A file rather than an env var: neither Steam nor `just run`
-passes our environment to the game.
+passes our environment to the game. The marker also switches on hot reload (`just reload`,
+docs/hot-reload.md).
 
 **Threading.** The accept thread owns the socket and never touches engine memory. Engine-facing
 endpoints queue a job that `DevServer::Pump()` runs on the game thread, at the
@@ -25,7 +26,7 @@ testing in it. Ask first.
 
 | Endpoint | Thread | What |
 |---|---|---|
-| `/health` | off | `.asi` mtime (is the new build the one running?), port, `pump-age-ms`, speech mute |
+| `/health` | off | core mtime (is the new build the one running? a hot-reloaded live copy keeps the build's mtime), port, `pump-age-ms`, speech mute |
 | `/log?since=N&tail=N` | off | the ASI log ring (2000 lines), cursor-paged |
 | `/speech?since=N` | off | everything `Speech::Speak` was handed, muted or not |
 | `/status` | game | map, world, player controller (cinematic flag, cheat manager), pawn location, plot table, navigator recipe, current subtitle, conversation panel, every GUI panel with focus/modal/visible |

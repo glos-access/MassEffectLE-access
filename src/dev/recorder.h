@@ -31,6 +31,12 @@ using HookInstaller = bool (*)(const char* name, void* target, void* detour, voi
 /// Hook Present/Present1 (vtable taken from a throwaway swap chain). Call once at attach.
 bool Init(HookInstaller install);
 
+using HookRemover = bool (*)(const char* name);
+
+/// Unload (hot reload): stop a running recording (finishing its files), then remove the Present
+/// hooks. Calls already inside them are counted by CoreCalls; the caller waits those out.
+void Shutdown(HookRemover remove);
+
 struct Options {
     std::string base;    // output path without extension: <base>.mkv, .wav, .marks.tsv, .txt;
                          // the file name always gets the kFilePrefix

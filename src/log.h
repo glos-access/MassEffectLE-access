@@ -8,7 +8,8 @@
 
 namespace Log {
 
-void Init(const wchar_t* fileName = L"LE1Access.log");
+/// `append`: keep what an earlier run wrote (a hot-reloaded core continues the game's log).
+void Init(const wchar_t* fileName = L"LE1Access.log", bool append = false);
 void Shutdown();
 
 void Write(const char* level, const char* fmt, ...);

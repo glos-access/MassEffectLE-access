@@ -115,8 +115,9 @@ bool InjectKey(uint8_t vk);
 /// claim matches — that chord would have reached the game. Any thread (the queue is locked).
 bool InjectSynthetic(const KeyEvent& e);
 
-/// Restore the original window procedure (only if ours is still the current one).
-void Shutdown();
+/// Restore the original window procedure (only if ours is still the current one). False when
+/// someone subclassed on top of us, so the window can still call into this module.
+bool Shutdown();
 
 bool IsInstalled();
 

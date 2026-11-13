@@ -1,4 +1,5 @@
 #include "input_arbiter.h"
+#include "core_calls.h"
 #include "log.h"
 
 #include <windows.h>
@@ -165,6 +166,7 @@ uint64_t sProcMessages = 0;
 
 LRESULT CALLBACK ArbiterProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+    CoreCalls::Scope inCore;  // le1a_core_stop waits for this before unloading (hot reload)
     sProcMessages++;
     switch (msg) {
     case WM_KEYDOWN:
@@ -452,8 +454,9 @@ void OnTick()
     }
 }
 
-void Shutdown()
+bool Shutdown()
 {
+    bool released = true;
     if (sHwnd && IsWindow(sHwnd) && sOriginalProc) {
         // Restore only if we are still the current procedure — someone may have subclassed after
         // us, and yanking ourselves from under them would orphan their chain.
@@ -463,10 +466,13 @@ void Shutdown()
             LOG_INFO("InputArbiter: original window procedure restored");
         } else {
             LOG_WARN("InputArbiter: not the current window procedure at shutdown — leaving in place");
+            released = false;
         }
     }
+    // sOriginalProc stays: this may run off the game thread (hot reload), and a message already
+    // inside ArbiterProc still forwards through it.
     sHwnd = nullptr;
-    sOriginalProc = nullptr;
+    return released;
 }
 
 namespace {

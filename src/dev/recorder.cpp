@@ -12,6 +12,7 @@
 #include <wrl/implements.h>
 
 #include "dev/recorder.h"
+#include "core_calls.h"
 #include "log.h"
 #include "speech.h"
 
@@ -263,6 +264,7 @@ void CaptureFrame(IDXGISwapChain* sc)
 
 HRESULT STDMETHODCALLTYPE PresentHook(IDXGISwapChain* sc, UINT sync, UINT flags)
 {
+    CoreCalls::Scope inCore;  // le1a_core_stop waits for this (hot reload)
     if (tInPresent) return gPresentOrig(sc, sync, flags);
     tInPresent = true;
     if (gRecording.load(std::memory_order_acquire) && !(flags & DXGI_PRESENT_TEST)) CaptureFrame(sc);
@@ -273,6 +275,7 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDXGISwapChain* sc, UINT sync, UINT flags)
 
 HRESULT STDMETHODCALLTYPE Present1Hook(IDXGISwapChain1* sc, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* p)
 {
+    CoreCalls::Scope inCore;  // le1a_core_stop waits for this (hot reload)
     if (tInPresent) return gPresent1Orig(sc, sync, flags, p);
     tInPresent = true;
     if (gRecording.load(std::memory_order_acquire) && !(flags & DXGI_PRESENT_TEST)) CaptureFrame(sc);
@@ -641,6 +644,13 @@ bool Init(HookInstaller install)
                      reinterpret_cast<void**>(&gPresent1Orig)) && ok;
     LOG_INFO("Recorder: Present hooks %s (Present %p, Present1 %p)", ok ? "installed" : "FAILED", present, present1);
     return ok;
+}
+
+void Shutdown(HookRemover remove)
+{
+    if (gRecording.load()) LOG_INFO("Recorder: stopping the recording for the unload\n%s", Stop().c_str());
+    if (gPresentOrig) remove("LE1Access_Present");
+    if (gPresent1Orig) remove("LE1Access_Present1");
 }
 
 bool Active() { return gRecording.load(); }
