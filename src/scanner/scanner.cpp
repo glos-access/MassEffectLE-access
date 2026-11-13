@@ -74,12 +74,6 @@ ULONGLONG gFocusCheckAt = 0;
 bool gFocusOk = true;
 std::string gFocusClass;
 
-std::string Lower(std::string s)
-{
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
-    return s;
-}
-
 void Census()
 {
     ULONGLONG now = GetTickCount64();
@@ -89,11 +83,39 @@ void Census()
     gCensusAt = now;
 }
 
+// "LockedOpen" / "locked_open" -> "locked open".
+std::string SplitWords(const std::string& s)
+{
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        char c = s[i];
+        if (c == '_' || c == ' ') {
+            if (!out.empty() && out.back() != ' ')
+                out += ' ';
+            continue;
+        }
+        bool upper = isupper(static_cast<unsigned char>(c));
+        bool afterLower = i > 0 && (islower(static_cast<unsigned char>(s[i - 1])) || isdigit(static_cast<unsigned char>(s[i - 1])));
+        if (upper && afterLower && !out.empty() && out.back() != ' ')
+            out += ' ';
+        out += static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    }
+    while (!out.empty() && out.back() == ' ')
+        out.pop_back();
+    return out;
+}
+
 std::string StateWord(const World::Entity& e)
 {
     if (e.kind == Kind::Body)
         return Vocab::ScanDead;
-    return Lower(e.state);
+    std::string word;
+    for (const auto& pair : Vocab::ScanStateWords)
+        if (_stricmp(pair[0], e.state.c_str()) == 0)
+            word = pair[1];
+    if (word.empty())
+        word = SplitWords(e.state);
+    return word;
 }
 
 // The category's items: labels numbered per scan where names repeat ("Door 1", "Door 2", in
@@ -123,12 +145,16 @@ std::vector<Item> Collect(Category c, const World::Vec& from)
         if (total[it.label] > 1)
             it.label += " " + std::to_string(++seen[it.label]);
         it.state = StateWord(*e);
+        it.objective = e->objective;
         it.pos = e->pos;
         items.push_back(std::move(it));
     }
     std::stable_sort(items.begin(), items.end(), [&](const Item& a, const Item& b) {
         return Geo::Dist3D(from, a.pos) < Geo::Dist3D(from, b.pos);
     });
+    // The current objective's marker leads its category, wherever it is.
+    if (c == CatMapNotes)
+        std::stable_partition(items.begin(), items.end(), [](const Item& it) { return !it.objective.empty(); });
     return items;
 }
 
@@ -145,16 +171,12 @@ void Refresh(bool keepOrder)
     if (!keepOrder || gList.empty()) {
         gList = std::move(fresh);
         gCursor = 0;
-        it.objective = e->objective;
         return;
     }
     auto same = [](const Item& a, const Item& b) { return a.actor == b.actor && a.index == b.index; };
     std::vector<Item> merged;
     size_t cursor = SIZE_MAX;
     for (size_t i = 0; i < gList.size(); i++) {
-    // The current objective's marker leads its category, wherever it is.
-    if (c == CatMapNotes)
-        std::stable_partition(items.begin(), items.end(), [](const Item& it) { return !it.objective.empty(); });
         auto it = std::find_if(fresh.begin(), fresh.end(), [&](const Item& f) { return same(f, gList[i]); });
         if (it == fresh.end())
             continue;
@@ -172,6 +194,8 @@ void Refresh(bool keepOrder)
 std::string Describe(const Item& it, const World::PlayerView& pv, bool position)
 {
     std::string s = it.label;
+    if (!it.objective.empty())
+        s += ", " + Vocab::ObjectiveNote(it.objective);
     if (!it.state.empty())
         s += ", " + it.state;
     World::Vec pos = it.pos;
@@ -194,8 +218,6 @@ void AnnounceCurrent(bool position = true)
     if (!World::Player(pv))
         return;
     if (gList.empty()) {
-    if (!it.objective.empty())
-        s += ", " + Vocab::ObjectiveNote(it.objective);
         Speech::Speak(Vocab::ScanNothing, true);
         return;
     }
@@ -238,6 +260,27 @@ void StepCategory(int dir)
     Speech::Speak(Vocab::ScanNothing, true);
 }
 
+// Jump to the current objective's marker: the map-marker category, cursor on it, so Home faces
+// it (tap) or walks there (hold) like any scanned object.
+void JumpToObjective()
+{
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return;
+    Census();
+    std::vector<Item> items = Collect(CatMapNotes, pv.pos);
+    if (items.empty() || items[0].objective.empty()) {
+        LOG_INFO("Scanner: no objective marker among %zu map notes", items.size());
+        Speech::Speak(Vocab::ScanNoObjective, true);
+        return;
+    }
+    gCat = CatMapNotes;
+    gList = std::move(items);
+    gCursor = 0;
+    LOG_INFO("Scanner: objective %s -> %s", gList[0].objective.c_str(), gList[0].label.c_str());
+    AnnounceCurrent(false);
+}
+
 const Item* Selected()
 {
     if (gList.empty()) {
@@ -260,27 +303,6 @@ void FaceSelected()
     bool turned = false;
     if (World::Locate(it->actor, it->index, pos)) {
         turned = World::FaceCamera(pos, 0.25f);
-// Jump to the current objective's marker: the map-marker category, cursor on it, so Home faces
-// it (tap) or walks there (hold) like any scanned object.
-void JumpToObjective()
-{
-    World::PlayerView pv;
-    if (!World::Player(pv))
-        return;
-    Census();
-    std::vector<Item> items = Collect(CatMapNotes, pv.pos);
-    if (items.empty() || items[0].objective.empty()) {
-        LOG_INFO("Scanner: no objective marker among %zu map notes", items.size());
-        Speech::Speak(Vocab::ScanNoObjective, true);
-        return;
-    }
-    gCat = CatMapNotes;
-    gList = std::move(items);
-    gCursor = 0;
-    LOG_INFO("Scanner: objective %s -> %s", gList[0].objective.c_str(), gList[0].label.c_str());
-    AnnounceCurrent(false);
-}
-
         if (!turned) {
             World::SetViewYaw(Geo::YawTo(pv.pos, pos));
             turned = true;
@@ -331,6 +353,50 @@ bool FocusAllowsScanner()
     return gFocusOk;
 }
 
+// The selection reticle: say the object it lands on and the HUD's line under it ("Open",
+// "Decryption: Skill Too Low"), once it has rested there a moment and is within use range: the
+// moment the use key would act on it. Walking into range of a selected object announces it then.
+// Combat target locks are left out (the reticle then tracks enemies continuously).
+constexpr ULONGLONG kSelectionPollMs = 100;
+constexpr ULONGLONG kSelectionSettleMs = 250;
+ULONGLONG gSelPolledAt = 0;
+ULONGLONG gSelSince = 0;
+void* gSelActor = nullptr;
+std::string gSelLine;
+void* gSaidActor = nullptr;
+std::string gSaidLine;
+
+void WatchSelection()
+{
+    ULONGLONG now = GetTickCount64();
+    if (now - gSelPolledAt < kSelectionPollMs)
+        return;
+    gSelPolledAt = now;
+    World::Selection s;
+    void* actor = nullptr;
+    std::string line;
+    if (World::CurrentSelection(s) && !s.combat && s.inUseRange) {
+        actor = s.actor;
+        line = s.name;
+        if (!s.tip.empty())
+            line += (line.empty() ? "" : ", ") + s.tip;
+    }
+    if (actor != gSelActor || line != gSelLine) {
+        gSelActor = actor;
+        gSelLine = line;
+        gSelSince = now;
+        return;
+    }
+    if (now - gSelSince < kSelectionSettleMs || (actor == gSaidActor && line == gSaidLine))
+        return;
+    gSaidActor = actor;
+    gSaidLine = line;
+    if (!line.empty()) {
+        LOG_INFO("Scanner: reticle on %s", line.c_str());
+        Speech::Speak(line, false);
+    }
+}
+
 } // namespace
 
 void Init()
@@ -352,6 +418,7 @@ void Init()
                        AnnounceCurrent();
                    }),
                    "scanner: announce again"});
+    RegisterClaim({VK_END, ModAlt, active, onPress(JumpToObjective), "scanner: current objective"});
     RegisterClaim({VK_HOME, ModNone, active,
                    [](const KeyEvent& e) {
                        if (e.repeat)
@@ -382,6 +449,8 @@ void OnTick()
             gHomeHeld = false;
     }
     AutoWalk::OnTick(active);
+    if (active)
+        WatchSelection();
     if (gHomeHeld && !gHomeFired && GetTickCount64() - gHomeDownAt >= kHoldMs) {
         gHomeFired = true;
         ToggleWalk();
@@ -389,4 +458,3 @@ void OnTick()
 }
 
 } // namespace Scanner
-    RegisterClaim({VK_END, ModAlt, active, onPress(JumpToObjective), "scanner: current objective"});

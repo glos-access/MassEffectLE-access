@@ -77,17 +77,24 @@ inline constexpr const char* ScanKindName[] = {
     "Squad member", "Person", "Enemy", "Body", "Door", "Container", "Object", "Marker", "Vehicle",
 };
 inline constexpr const char* ScanDead = "dead";
+// Placeable FSM state names (the game's data) and what to say for each; other names are spoken
+// split into lowercase words ("LockedOpen" -> "locked open").
+inline constexpr const char* ScanStateWords[][2] = {
+    {"Open", "open"},         {"Opened", "open"},     {"Closed", "closed"}, {"Locked", "locked"},
+    {"Unlocked", "unlocked"}, {"Destroyed", "destroyed"}, {"Damaged", "damaged"}, {"Used", "used"},
+    {"Empty", "empty"},       {"On", "on"},           {"Off", "off"},
+};
 inline constexpr const char* ScanNothing = "Nothing nearby";
 inline constexpr const char* ScanNoSelection = "Nothing selected";
 inline constexpr const char* ScanGone = "gone";
+inline constexpr const char* ScanNoObjective = "The current objective has no map marker";
+inline std::string ObjectiveNote(const std::string& task) { return "objective: " + task; }
 // Eight sectors clockwise from straight ahead, relative to the camera.
 inline constexpr const char* ScanDirection[8] = {
     "ahead", "ahead right", "right", "behind right", "behind", "behind left", "left", "ahead left",
 };
 inline std::string Meters(int m)
 {
-inline constexpr const char* ScanNoObjective = "The current objective has no map marker";
-inline std::string ObjectiveNote(const std::string& task) { return "objective: " + task; }
     if (m < 1)
         return "under 1 meter";
     return std::to_string(m) + (m == 1 ? " meter" : " meters");

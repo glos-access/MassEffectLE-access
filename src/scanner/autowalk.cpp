@@ -14,7 +14,8 @@
 
 // Route sources, in order:
 //   1. straight line, when the engine's own reachability test (a simulated walk) passes;
-//   2. the game's AI route over its path nodes (FindPathTo/FindPathToward — what squadmates use);
+//   2. a route over the level's path nodes (the network squadmates walk; World::FindRoute
+//      searches it itself, as the engine's FindPathToward cannot anchor the player);
 //   3. our raycast grid (navgrid.h), when the AI route fails or ends short, and to recover when
 //      a walk stalls between sparse nodes.
 
@@ -30,6 +31,8 @@ constexpr float kStallProgress = 40.f;     // must move this far...
 constexpr ULONGLONG kStallWindowMs = 1500; // ...within this long, or the walk is stalled
 constexpr ULONGLONG kReplanGapMs = 1000;
 constexpr int kMaxReplans = 3;
+constexpr float kPartialGain = 1000.f;     // a partial node route must end this much closer (10 m)
+constexpr int kMaxLegs = 8;                // partial node routes walked one after another
 constexpr int kTurnPerFrame = 1100;        // view turn cap, Unreal yaw units (~6 degrees)
 constexpr float kInputDeadzone = 0.1f;
 constexpr int kGridTracesPerTick = 300;
@@ -44,6 +47,7 @@ bool gPartial = false;
 bool gAnnounce = false; // say "Walking to" once the current plan lands (first plan only)
 bool gTriedNodes = false;
 int gReplans = 0;
+int gLegs = 0;
 ULONGLONG gProgressAt = 0;
 ULONGLONG gPlannedAt = 0;
 World::Vec gProgressPos;
@@ -109,10 +113,16 @@ bool TryNodes(const World::Vec& goal)
     }
     LOG_INFO("AutoWalk: AI route to %s, %zu points%s [%s]", gTarget.name.c_str(), route.size(),
              partial ? " (partial)" : "", World::RouteDiagnostics().c_str());
-    if (partial)
-        return false;
+    // A partial route is worth walking when it ends well closer to the goal: from its end the
+    // walker plans again (the grid reaches what the nodes do not).
+    if (partial) {
+        World::PlayerView pv;
+        if (!World::Player(pv) || route.empty() ||
+            Geo::Dist2D(route.back(), goal) > Geo::Dist2D(pv.pos, goal) - kPartialGain)
+            return false;
+    }
     gRoute = std::move(route);
-    gPartial = false;
+    gPartial = partial;
     return true;
 }
 
@@ -192,8 +202,16 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     const World::Vec& aim = gRoute[gNext];
     bool finalLeg = gNext + 1 == gRoute.size();
 
-    // A partial route ends at the reachable point nearest the goal: stop there and say so.
+    // A partial route ends at the reachable point nearest the goal: plan the next leg from
+    // there, or after enough legs stop and say so.
     if (gPartial && finalLeg && Geo::Dist2D(pv.pos, aim) < kWaypointReach) {
+        if (gLegs < kMaxLegs) {
+            gLegs++;
+            LOG_INFO("AutoWalk: partial route done, planning leg %d", gLegs + 1);
+            ResetProgress(pv.pos);
+            Plan(pv, goal, true);
+            return false;
+        }
         GiveUp(pv, goal, true);
         return false;
     }
@@ -287,6 +305,7 @@ void Start(const Target& target)
         return;
     }
     gReplans = 0;
+    gLegs = 0;
     gTriedNodes = false;
     gAnnounce = true;
     Plan(pv, goal, true);

@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <queue>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace World {
@@ -98,6 +100,14 @@ bool PlaceableInteractive(UBioArtPlaceableBehavior* behavior)
     return GameUI::Call(behavior, "Function SFXGame.BioArtPlaceableBehavior.IsInteractive", &p) && p.ReturnValue;
 }
 
+// Whether the selection reticle may land on it (BioActorBehavior.GetTargetable). Level scripts
+// switch this on when an object becomes usable; until then the use key cannot reach it.
+bool PlaceableTargetable(UBioArtPlaceableBehavior* behavior)
+{
+    UBioActorBehavior_execGetTargetable_Parms p{};
+    return GameUI::Call(behavior, "Function SFXGame.BioActorBehavior.GetTargetable", &p) && p.ReturnValue;
+}
+
 bool PlaceableHasTreasure(UBioArtPlaceableBehavior* behavior)
 {
     UBioArtPlaceableBehavior_eventContainsTreasure_Parms p{};
@@ -114,6 +124,14 @@ std::string PlaceableState(ABioArtPlaceable* placeable, UBioArtPlaceableBehavior
         return {};
     std::string s = p.ReturnValue.GetName();
     return s == "None" || s == "Error" ? std::string() : s;
+}
+
+// Every distinct placeable state name once, to grow the scanner's word table from real data.
+void LogStateOnce(const std::string& state, AActor* owner)
+{
+    static std::unordered_set<std::string> sSeen;
+    if (sSeen.insert(state).second)
+        LOG_INFO("World: placeable state '%s' (%s)", state.c_str(), owner->GetFullName(false));
 }
 
 Vec ToVec(const FVector& v) { return {v.X, v.Y, v.Z}; }
@@ -201,8 +219,11 @@ void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector
         if (!b)
             return;
         e.state = PlaceableState(p, b);
+        LogStateOnce(e.state, a);
         if (a->IsA(ABioDoor::StaticClass())) {
             e.kind = Kind::Door;
+        } else if (!PlaceableTargetable(b)) {
+            return; // the reticle never lands on it: nothing the player can use (yet)
         } else if (a->IsA(ABioContainer::StaticClass()) || PlaceableHasTreasure(b)) {
             e.kind = Kind::Container;
         } else if (PlaceableInteractive(b)) {
@@ -222,6 +243,13 @@ void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector
         e.name = n->m_sMapNoteName ? GameUI::StringRef(n->m_sMapNoteName) : std::string();
         if (e.name.empty())
             return;
+        // A journal-linked note keeps itself linked to its quest while the quest's newest task
+        // names it (BioQuestMap task WaypointRef = this note's Tag): m_nLinkedQuest is the quest id
+        // then, -1 otherwise (0 = not journal-linked); m_sJournalTask goes stale, so test the quest.
+        // Verified live on Eden Prime 2026-11-13, area map never opened: linked under "Head to the
+        // Dig Site", -1 once "Continue to Dig Site" (no marker) was added.
+        if (n->m_nLinkedQuest > 0 && n->m_sJournalTask)
+            e.objective = GameUI::StringRef(n->m_sJournalTask);
         out.push_back(std::move(e));
     }
 }
@@ -251,13 +279,6 @@ void ObserveEventPre(void* object, void* function)
     if (gMoveHook(real, injected)) {
         in->aBaseY = injected.forward;
         in->aStrafe = injected.strafe;
-        // A journal-linked note keeps itself linked to its quest while the quest's newest task
-        // names it (BioQuestMap task WaypointRef = this note's Tag): m_nLinkedQuest is the quest id
-        // then, -1 otherwise (0 = not journal-linked); m_sJournalTask goes stale, so test the quest.
-        // Verified live on Eden Prime 2026-11-13, area map never opened: linked under "Head to the
-        // Dig Site", -1 once "Continue to Dig Site" (no marker) was added.
-        if (n->m_nLinkedQuest > 0 && n->m_sJournalTask)
-            e.objective = GameUI::StringRef(n->m_sJournalTask);
     }
 }
 
@@ -283,6 +304,32 @@ bool PlayerHasControl()
 {
     ABioPlayerController* pc = LivePC();
     return pc && PlayerPawn() && !pc->bCinematicMode;
+}
+
+bool CurrentSelection(Selection& out)
+{
+    out = Selection{};
+    ABioPlayerController* pc = LivePC();
+    ABioPawn* player = PlayerPawn();
+    if (!pc || !player || !pc->m_oPlayerSelection)
+        return false;
+    UBioPlayerSelection* sel = pc->m_oPlayerSelection;
+    AActor* a = sel->m_oCurrentSelectionTarget;
+    if (!a || a->bDeleteMe || !a->oBioComponent || !a->oBioComponent->IsA(UBioActorBehavior::StaticClass()))
+        return false;
+    auto* b = static_cast<UBioActorBehavior*>(a->oBioComponent);
+    out.actor = a;
+    out.combat = sel->m_bCurrentSelectionIsCombatTarget;
+    out.name = GameName(b);
+    // The HUD's line under the reticle, as the game builds it for the player's pawn.
+    UBioActorBehavior_execGetTargetTipText_Parms p{};
+    p.oSourcePawnBehav = player->m_oBehavior;
+    if (GameUI::Call(b, "Function SFXGame.BioActorBehavior.GetTargetTipText", &p))
+        out.tip = GameUI::TakeFString(p.strTip);
+    UBioActorBehavior_execIsWithinUseRange_Parms r{};
+    r.vRefLocation = player->Location;
+    out.inUseRange = GameUI::Call(b, "Function SFXGame.BioActorBehavior.IsWithinUseRange", &r) && r.ReturnValue;
+    return true;
 }
 
 std::vector<Entity> Census()
@@ -386,23 +433,6 @@ bool FaceCamera(const Vec& point, float seconds)
     return GameUI::Call(pc->PlayerCamera, "Function SFXGame.SFXPlayerCamera.RotateToFace", &p);
 }
 
-std::string RouteDiagnostics()
-{
-    ABioPlayerController* pc = LivePC();
-    if (!pc || !pc->Pawn)
-        return "no pawn";
-    APawn* pawn = pc->Pawn;
-    char buf[512];
-    snprintf(buf, sizeof(buf),
-             "anchor=%s lastAnchor=%s physics=%d pathSearchType=%d canWalk=%d findAnchorFailed=%.2f now=%.2f "
-             "routeCache=%d moveTarget=%s",
-             pawn->Anchor ? pawn->Anchor->GetName() : "none", pawn->LastAnchor ? pawn->LastAnchor->GetName() : "none",
-             pawn->Physics, pawn->PathSearchType, pawn->bCanWalk ? 1 : 0, pawn->FindAnchorFailedTime,
-             pc->WorldInfo ? pc->WorldInfo->TimeSeconds : -1.f, pc->RouteCache.Count,
-             pc->MoveTarget ? pc->MoveTarget->GetName() : "none");
-    return buf;
-}
-
 TraceHit Trace(const Vec& start, const Vec& end, const Vec& extent, bool actors)
 {
     TraceHit hit;
@@ -474,55 +504,208 @@ bool DirectlyReachable(void* actor, int index, const Vec& point)
     return GameUI::Call(pc, "Function Engine.Controller.PointReachable", &p) && p.ReturnValue;
 }
 
+// ---- the level's path-node network, searched by us ----
+//
+// The engine's FindPathToward never routed the player: it needs the pawn's anchor, and the player
+// is anchored to the PlayerStart it spawned on (not linked to the network) or to nothing at all
+// (its anchor search fails). So the network is read directly: every NavigationPoint in the visible
+// levels, linked by its ReachSpecs (the walkable links the level's path build made), searched with
+// A*. The ends attach to the nearest nodes a line trace can see.
+
+namespace {
+
+std::string gRouteDiag = "no route searched yet";
+
+constexpr int kReachProscribed = 128; // ReachSpec reachFlags R_PROSCRIBED: never walk this link
+constexpr float kAnchorRange = 5000.f;
+constexpr int kAnchorTries = 16;
+constexpr float kTargetBody = 200.f; // a trace stopped this close to the point hit the target itself
+
+struct NavGraph {
+    std::vector<ANavigationPoint*> nodes;
+    std::vector<Vec> pos;
+    std::vector<std::vector<std::pair<int, float>>> out; // (to, cost)
+    std::vector<bool> hasIn;
+    int edges = 0;
+};
+
+void BuildNavGraph(ABioPlayerController* pc, float pawnRadius, NavGraph& g)
+{
+    std::vector<ULevelBase*> levels;
+    CollectLevels(pc, levels);
+    std::unordered_map<ANavigationPoint*, int> slot;
+    for (ULevelBase* level : levels)
+        for (int i = 0; i < level->Actors.Count; i++) {
+            AActor* a = level->Actors.Data[i];
+            if (!a || !a->Class || a->bDeleteMe || ::IsDefaultObject(a) || !a->IsA(ANavigationPoint::StaticClass()))
+                continue;
+            auto* n = static_cast<ANavigationPoint*>(a);
+            if (slot.emplace(n, static_cast<int>(g.nodes.size())).second) {
+                g.nodes.push_back(n);
+                g.pos.push_back(ToVec(n->Location));
+            }
+        }
+    g.out.assign(g.nodes.size(), {});
+    g.hasIn.assign(g.nodes.size(), false);
+    for (size_t i = 0; i < g.nodes.size(); i++) {
+        ANavigationPoint* n = g.nodes[i];
+        for (int j = 0; j < n->PathList.Count; j++) {
+            UReachSpec* spec = n->PathList.Data[j];
+            if (!spec || spec->bDisabled || (spec->reachFlags & kReachProscribed))
+                continue;
+            if (spec->CollisionRadius > 0 && spec->CollisionRadius + 1 < pawnRadius)
+                continue; // too narrow for the player
+            AActor* endActor = spec->End.Actor;
+            if (!endActor || !endActor->IsA(ANavigationPoint::StaticClass()))
+                continue;
+            auto it = slot.find(static_cast<ANavigationPoint*>(endActor));
+            if (it == slot.end() || it->second == static_cast<int>(i))
+                continue;
+            ANavigationPoint* end = it->first;
+            if (end->bBlocked)
+                continue;
+            float d = spec->Distance > 0 ? static_cast<float>(spec->Distance)
+                                         : std::sqrt(std::pow(g.pos[i].x - g.pos[it->second].x, 2.f) +
+                                                     std::pow(g.pos[i].y - g.pos[it->second].y, 2.f) +
+                                                     std::pow(g.pos[i].z - g.pos[it->second].z, 2.f));
+            float extra = end->ExtraCost > 0 ? static_cast<float>(std::min(end->ExtraCost, 100000)) : 0.f;
+            g.out[i].push_back({it->second, d + extra});
+            g.hasIn[it->second] = true;
+            g.edges++;
+        }
+    }
+}
+
+float Dist(const Vec& a, const Vec& b)
+{
+    float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+bool LineClear(const Vec& a, const Vec& b) { return !Trace(a, b, Vec{}, false).blocked; }
+
+// The nearest linked node a line trace sees from `at` (height counts double: a node a floor up or
+// down is not near). `leaving` = the node must have links out (the start), else links in (the goal).
+int AttachNode(const NavGraph& g, const Vec& at, bool leaving)
+{
+    std::vector<std::pair<float, int>> cands;
+    for (size_t i = 0; i < g.nodes.size(); i++) {
+        if (leaving ? g.out[i].empty() : !g.hasIn[i])
+            continue;
+        float dx = g.pos[i].x - at.x, dy = g.pos[i].y - at.y, dz = 2.f * (g.pos[i].z - at.z);
+        float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (d < kAnchorRange)
+            cands.push_back({d, static_cast<int>(i)});
+    }
+    std::sort(cands.begin(), cands.end());
+    // Traced from the node toward the point: a hit on the target's own body (a door's frame, a
+    // crate) still counts as in sight.
+    for (size_t k = 0; k < cands.size() && k < static_cast<size_t>(kAnchorTries); k++) {
+        const Vec& node = g.pos[cands[k].second];
+        TraceHit hit = Trace(node, at, Vec{}, false);
+        if (!hit.blocked || Dist(hit.loc, at) < kTargetBody)
+            return cands[k].second;
+    }
+    return -1;
+}
+
+} // namespace
+
 bool FindRoute(void* actor, int index, const Vec& point, std::vector<Vec>& out, bool& partial)
 {
     out.clear();
     partial = false;
     ABioPlayerController* pc = LivePC();
-    if (!pc || !pc->Pawn)
+    ABioPawn* pawn = PlayerPawn();
+    if (!pc || !pawn)
         return false;
-    // The pawn keeps whatever anchor it last had — for the player usually the PlayerStart it spawned
-    // on, which the path network does not connect. findPathToward reuses a kept anchor, so drop it
-    // (and any "anchor search failed this frame" mark) and let the engine pick the best node.
-    pc->Pawn->Anchor = nullptr;
-    pc->Pawn->FindAnchorFailedTime = -1.f;
-    AActor* next = nullptr;
     Vec goal = point;
     if (actor) {
         if (!HandleAlive(actor, index))
             return false;
         goal = ToVec(static_cast<AActor*>(actor)->Location);
-        AController_execFindPathToward_Parms p{};
-        p.anActor = static_cast<AActor*>(actor);
-        p.bWeightDetours = 1;
-        p.MaxPathLength = 0;
-        p.bReturnPartial = 1;
-        if (!GameUI::Call(pc, "Function Engine.Controller.FindPathToward", &p))
-            return false;
-        next = p.ReturnValue;
-    } else {
-        AController_execFindPathTo_Parms p{};
-        p.aPoint = ToF(point);
-        p.MaxPathLength = 0;
-        p.bReturnPartial = 1;
-        if (!GameUI::Call(pc, "Function Engine.Controller.FindPathTo", &p))
-            return false;
-        next = p.ReturnValue;
     }
-    if (!next)
+    Vec from = ToVec(pawn->Location);
+    PawnShape shape;
+    Shape(shape);
+
+    NavGraph g;
+    BuildNavGraph(pc, shape.radius, g);
+    char diag[256];
+    int s = AttachNode(g, from, true);
+    int t = AttachNode(g, goal, false);
+    auto name = [&](int i) { return i < 0 ? "none" : g.nodes[i]->GetName(); };
+    if (s < 0) {
+        snprintf(diag, sizeof(diag), "nodes=%zu links=%d start=%s goal=%s: no node in sight", g.nodes.size(), g.edges,
+                 name(s), name(t));
+        gRouteDiag = diag;
         return false;
-    for (int i = 0; i < pc->RouteCache.Count; i++)
-        if (ANavigationPoint* nav = pc->RouteCache.Data[i])
-            out.push_back(ToVec(nav->Location));
-    if (out.empty())
-        out.push_back(ToVec(next->Location));
-    // A partial route ends at the node nearest the goal; the goal itself is appended either way
-    // and the walker decides whether the last leg is walkable.
-    const Vec& last = out.back();
-    float dx = last.x - goal.x, dy = last.y - goal.y;
-    partial = std::sqrt(dx * dx + dy * dy) > 300.f && next != actor;
-    out.push_back(goal);
-    return true;
+    }
+
+    // A* from s to t; when t is unreachable, the reached node nearest the goal ends a partial route.
+    size_t n = g.nodes.size();
+    std::vector<float> cost(n, 1e30f);
+    std::vector<int> prev(n, -1);
+    std::vector<bool> done(n, false);
+    using QItem = std::pair<float, int>;
+    std::priority_queue<QItem, std::vector<QItem>, std::greater<QItem>> open;
+    // No node in sight of the goal: search the whole reachable network for the node nearest it.
+    const Vec aimAt = t >= 0 ? g.pos[t] : goal;
+    cost[s] = 0;
+    open.push({Dist(g.pos[s], aimAt), s});
+    int best = s;
+    float bestH = Dist(g.pos[s], goal);
+    int expanded = 0;
+    while (!open.empty()) {
+        int u = open.top().second;
+        open.pop();
+        if (done[u])
+            continue;
+        done[u] = true;
+        expanded++;
+        float h = Dist(g.pos[u], goal);
+        if (h < bestH) {
+            bestH = h;
+            best = u;
+        }
+        if (u == t)
+            break;
+        for (auto [v, c] : g.out[u]) {
+            float nc = cost[u] + c;
+            if (nc < cost[v]) {
+                cost[v] = nc;
+                prev[v] = u;
+                open.push({nc + Dist(g.pos[v], aimAt), v});
+            }
+        }
+    }
+    int end = t >= 0 && done[t] ? t : best;
+    partial = end != t;
+    std::vector<int> chain;
+    for (int u = end; u >= 0; u = prev[u])
+        chain.push_back(u);
+    std::reverse(chain.begin(), chain.end());
+
+    // Skip ahead: the player usually stands past the first nodes already. Start at the furthest of
+    // the first few nodes in plain sight.
+    size_t first = 0;
+    for (size_t k = std::min<size_t>(chain.size(), 4); k-- > 1;)
+        if (LineClear(from, g.pos[chain[k]])) {
+            first = k;
+            break;
+        }
+    for (size_t k = first; k < chain.size(); k++)
+        out.push_back(g.pos[chain[k]]);
+    if (!partial || bestH < 300.f) {
+        partial = false;
+        out.push_back(goal);
+    }
+    snprintf(diag, sizeof(diag), "nodes=%zu links=%d start=%s goal=%s expanded=%d route=%zu nodes%s", n, g.edges,
+             name(s), name(t), expanded, chain.size() - first, partial ? " (partial)" : "");
+    gRouteDiag = diag;
+    return !out.empty();
 }
+
+std::string RouteDiagnostics() { return gRouteDiag; }
 
 } // namespace World

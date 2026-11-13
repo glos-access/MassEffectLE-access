@@ -54,6 +54,19 @@ bool Player(PlayerView& out);
 /// True when the player is in normal walking control: a pawn, walking state, not cinematic.
 bool PlayerHasControl();
 
+/// What the selection reticle is on: the actor the use key acts on, its name, and the target tip
+/// the HUD shows under it ("Open", "Talk", "Decryption: Skill Too Low"...), in the game's language.
+/// `combat` = the reticle is a combat target lock, not a use selection.
+struct Selection {
+    void* actor = nullptr;
+    std::string name;
+    std::string tip;
+    bool combat = false;
+    bool inUseRange = false; // close enough that the use key acts on it
+};
+/// False when nothing is selected.
+bool CurrentSelection(Selection& out);
+
 /// Every scannable actor in the visible levels (persistent + streamed-in and visible).
 std::vector<Entity> Census();
 
