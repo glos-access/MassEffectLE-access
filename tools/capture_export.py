@@ -14,6 +14,7 @@ H.264 lossless (-qp 0) yuv420p + ALAC 24-bit in .mov, trimmed to the requested s
 """
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -73,7 +74,9 @@ def main():
     start = resolve(args.start, marks, last=False)
     end = resolve(args.end, marks, last=True)
     out = Path(args.out) if args.out else base.with_suffix(".mov")
-    partial = out.with_name(out.stem + ".partial.mov")
+    # Built beside the capture (local disk), then moved: +faststart rewrites the file in place,
+    # which failed on the Z: host share ("Error writing trailer").
+    partial = video.with_name(out.stem + ".partial.mov")
 
     span = []
     if start is not None:
@@ -90,7 +93,7 @@ def main():
            "-shortest", "-movflags", "+faststart", str(partial)]
     print(" ".join(cmd), flush=True)
     subprocess.run(cmd, check=True)
-    partial.replace(out)
+    shutil.move(str(partial), str(out))
 
     streams = probe(out)
     v = next((s for s in streams if s["codec_type"] == "video"), {})

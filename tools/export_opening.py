@@ -48,6 +48,9 @@ def cuts(base):
 
 
 def export(base, start, end, out):
+    if Path(out).exists():
+        print(f"exists, skipped: {out}")
+        return
     subprocess.run([sys.executable, str(HERE / "capture_export.py"), str(base),
                     "--from", f"{start:.3f}", "--to", f"{end:.3f}", "--out", str(out)], check=True)
 
