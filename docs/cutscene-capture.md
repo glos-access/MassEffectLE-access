@@ -141,3 +141,19 @@ From any loaded save (`/status` shows a world and a pawn):
 - Firing the start event vs. the sequence input directly: what setup Kismet runs before it.
 - Squad: how the party is set without the squad-selection UI (plot + `BioSeqAct_SpawnHenchman`?).
 - Endgame scenes depend on long chains of choices; they may need the most hand-written plot.
+
+## Audio-description player (planned; model: XCOM2 `src/movie_narration.cpp`)
+
+The service returns, per uploaded clip, a txt script and a narration audio track. In the game:
+
+- **Trigger:** the same engine moment the clip was cut at (opening: the first shot after the
+  loading screen; Normandy part: the intro-text camera `CameraActor_1` Interp start), so the
+  narration is in sync by construction.
+- **Variant:** read from the game state the recording used (opening: plot int 1 origin, int 2
+  reputation; later scenes: squad, Virmire survivor, ...), picking the matching track.
+- **Ducking of the game's audio under the narration is OPTIONAL** (user decision 2026-11-13): a
+  player setting, default to be decided when it is first heard. The mod has no settings file yet;
+  this is its first setting.
+- **Text script:** optionally spoken through the screen reader instead of the recorded audio, and
+  the timing reference for checks.
+- Files: `Z:\LE1Capture\ad\<clip name>.{txt,wav|…}` until the format is known.
