@@ -153,8 +153,9 @@ game's sound engine (LE1 renders through ISACT, not Wwise).
   remixed: the game audio re-levelled 0.25-1.8x per section, so it cannot be subtracted back; not
   used). Script and narration are kept in the repository: `audio-description/<clip>.{txt,m4a}`
   (`just ad-import` copies them from Downloads).
-- **Install:** `just ad-install` (`tools/build_ad.py`, from `audio-description/`) silences the spans the mod covers itself
-  (`CUTS`) and writes 16-bit 48 kHz mono WAV to `<Win64>/ASI/LE1Access/AD/<clip>.wav`.
+- **Import/install:** `just ad-import` (`tools/build_ad.py --import`) drops the script lines and
+  silences the audio of the spans the mod covers itself (`CUTS`) before storing them, so the
+  repository files do not describe them; `just ad-install` writes 16-bit 48 kHz mono WAV to `<Win64>/ASI/LE1Access/AD/<clip>.wav`.
 - **Trigger:** the engine event the clip was cut at, matched by function, object name and the
   object's level package (Normandy clip: `Actor.InterpolationStarted` on `CameraActor_1` in
   `BIOA_NOR10_13_LAY`). Same event as the cut, so the narration lines up by construction.
