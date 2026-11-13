@@ -76,6 +76,9 @@ const Recipe* const kRecipes[] = {
     // The message box is its own panel and takes input focus over whatever raised it.
     &kMessageBoxRecipe,
     &kSplashRecipe,
+    // Save/load opens over the main menu or the pause wheel's world; it holds input focus.
+    &kSaveLoadRecipe,
+    &kPauseMenuRecipe,
     &kMainMenuRecipe,
     &kOptionsRecipe,
     &kNewCharacterRecipe,

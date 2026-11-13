@@ -227,6 +227,24 @@ void FlashInvoke(void* panel, const std::string& method)
     Call(panel, "Function Engine.BioSFPanel.InvokeMethod", &p);
 }
 
+void FlashInvokeInts(void* panel, const std::string& method, const std::vector<int>& args)
+{
+    // Borrowed like BorrowedFString: the native only reads the (const) argument array, and
+    // ProcessEvent never frees caller-owned parameters.
+    std::vector<FASParams> params(args.size());
+    for (size_t i = 0; i < args.size(); i++) {
+        params[i].nVar = args[i];
+        params[i].Type = 0; // ASParam_Integer
+    }
+    BorrowedFString name(method);
+    UBioSFPanel_execInvokeMethodArgs_Parms p{};
+    p.sMethodName = name.value;
+    p.lstArguments.Data = params.empty() ? nullptr : params.data();
+    p.lstArguments.Count = static_cast<int>(params.size());
+    p.lstArguments.Max = p.lstArguments.Count;
+    Call(panel, "Function Engine.BioSFPanel.InvokeMethodArgs", &p);
+}
+
 // ---- subtitles ----
 
 SubtitleInfo CurrentSubtitle()

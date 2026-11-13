@@ -95,6 +95,7 @@ add_library(LE1Access SHARED
     src/navigator/recipes/options.cpp
     src/navigator/recipes/new_character.cpp
     src/navigator/recipes/conversation.cpp
+    src/navigator/recipes/ingame_menu.cpp
     # Graph A11y Kernel — engine-neutral, STL-only (copied from X2Access; spec in
     # E:/Games/modding/WH40KRTAccess/docs/graph-a11y-spec.md). tests/ compiles it standalone.
     src/Graph/GraphBuilder.cpp

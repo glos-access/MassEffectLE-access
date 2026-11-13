@@ -28,7 +28,11 @@ extern const Recipe kConversationRecipe; // the reply wheel (BioSFHandler_Conver
 void ConversationInit();                 // Enter / Backspace claims while a line plays (no wheel)
 void ConversationTick();                 // every frame, from Navigator::OnTick: deferred picks
 
-constexpr std::size_t kRecipeCount = 6;
+// ---- in-game menus (recipes/ingame_menu.cpp) — docs/surfaces/pause-menu.md ----
+extern const Recipe kPauseMenuRecipe; // the Esc browser wheel (BioSFHandler_BrowserWheel)
+extern const Recipe kSaveLoadRecipe;  // GUI_SF_SaveLoad.PCLoadSave (BioSFHandler_SaveGame / _LoadGame)
+
+constexpr std::size_t kRecipeCount = 8;
 
 } // namespace Recipes
 } // namespace Navigator

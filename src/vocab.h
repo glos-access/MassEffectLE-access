@@ -49,4 +49,15 @@ inline std::string UnnamedItem(int index)
     return "Item " + std::to_string(index + 1);
 }
 
+// ---- pause menu (browser wheel) and save/load ----
+inline constexpr const char* ScreenPauseMenu = "Pause menu";
+inline constexpr const char* ScreenSave = "Save";
+inline constexpr const char* ScreenLoad = "Load";
+inline constexpr const char* Unavailable = "unavailable";
+inline constexpr const char* NewContent = "new";
+// Fallback labels for wheel buttons whose text is baked into the movie.
+inline constexpr const char* ExitGame = "Exit game";
+inline constexpr const char* MainMenu = "Main menu";
+inline constexpr const char* EmptyList = "No saved games";
+
 } // namespace Vocab

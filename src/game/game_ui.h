@@ -58,6 +58,9 @@ std::string FlashString(void* panel, const std::string& path);
 int FlashInt(void* panel, const std::string& path);
 bool FlashBool(void* panel, const std::string& path);
 void FlashInvoke(void* panel, const std::string& method);
+/// InvokeMethodArgs with integer arguments. `method` may be a dotted path
+/// ("buttonManager.tabSelectElement"); it runs with that object as `this`.
+void FlashInvokeInts(void* panel, const std::string& method, const std::vector<int>& args);
 
 // ---- subtitles ----
 
