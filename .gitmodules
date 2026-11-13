@@ -7,3 +7,6 @@
 [submodule "third_party/LEASIMods"]
 	path = third_party/LEASIMods
 	url = https://github.com/ME3Tweaks/LEASIMods.git
+[submodule "third_party/miniaudio"]
+	path = third_party/miniaudio
+	url = https://github.com/mackron/miniaudio.git

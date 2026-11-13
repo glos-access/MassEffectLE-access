@@ -113,6 +113,8 @@ add_library(LE1Access SHARED
     src/input_arbiter.cpp
     src/subtitles.cpp
     src/ad_player.cpp
+    src/sfx.cpp
+    src/miniaudio_impl.c
     src/crash_log.cpp
     src/navigator/navigator.cpp
     src/navigator/recipes/shell.cpp
@@ -133,6 +135,9 @@ add_library(LE1Access SHARED
 )
 
 target_include_directories(LE1Access PRIVATE "${CMAKE_SOURCE_DIR}/src")
+# miniaudio (github.com/mackron/miniaudio, MIT-0 / public domain), pinned to 0.11.26: Sfx's engine,
+# compiled once in src/miniaudio_impl.c.
+target_include_directories(LE1Access PRIVATE "${CMAKE_SOURCE_DIR}/third_party/miniaudio")
 
 target_compile_definitions(LE1Access PRIVATE
     UNICODE _UNICODE
