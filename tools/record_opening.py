@@ -17,11 +17,13 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 BASE = "http://127.0.0.1:8775"
 ORIGINS = {1: "spacer", 2: "colonist", 3: "earthborn"}
 REPUTATIONS = {1: "survivor", 2: "warhero", 3: "ruthless"}
-MARK_WATCH = "InterpolationStarted,InterpolationFinished,Conversation,Movie,Bink,Cinematic,IntroText,BlackScreen,Loading"
+MIN_FREE_GB = 8
+MARK_WATCH ="InterpolationStarted,InterpolationFinished,Conversation,Movie,Bink,Cinematic,IntroText,BlackScreen,Loading"
 
 
 def get(path, timeout=20, **query):
@@ -72,7 +74,16 @@ def fail(msg):
 def record(origin, reputation, out_dir, ffmpeg):
     name = f"opening_m_{ORIGINS[origin]}_{REPUTATIONS[reputation]}"
     print(f"== {name}", flush=True)
-    if not wait_status("navigator: attached (main menu)", 120):
+    # `open entrymenu` lands on the "press any key" splash first.
+    end = time.time() + 120
+    while time.time() < end:
+        st = get("/status", timeout=10)
+        if "navigator: attached (main menu)" in st:
+            break
+        if "tag=Splash" in st and "FOCUS" in st.split("tag=Splash", 1)[1].split("\n", 1)[0]:
+            key("Enter", 3)
+        time.sleep(1)
+    else:
         fail("not at the main menu")
     time.sleep(2)
 
@@ -145,6 +156,7 @@ def main():
     ap.add_argument("--origin", type=int, choices=ORIGINS)
     ap.add_argument("--reputation", type=int, choices=REPUTATIONS)
     ap.add_argument("--all", action="store_true")
+    ap.add_argument("--skip-existing", action="store_true", help="skip variants already recorded")
     ap.add_argument("--out", default="C:/LE1Capture")
     args = ap.parse_args()
     ffmpeg = shutil.which("ffmpeg")
@@ -157,6 +169,13 @@ def main():
     else:
         sys.exit("give --origin and --reputation, or --all")
     for o, r in combos:
+        txt = f"{args.out}/me1le_opening_m_{ORIGINS[o]}_{REPUTATIONS[r]}.txt"  # written at a clean stop
+        if args.skip_existing and Path(txt).exists():
+            print(f"skip {txt}", flush=True)
+            continue
+        free_gb = shutil.disk_usage(args.out).free / 2**30
+        if free_gb < MIN_FREE_GB:  # a 3-minute 1080p30 lossless capture is ~5.2 GB
+            sys.exit(f"FAILED: only {free_gb:.1f} GB free in {args.out}; need {MIN_FREE_GB}")
         record(o, r, args.out, ffmpeg.replace("\\", "/"))
 
 
