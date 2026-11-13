@@ -36,6 +36,7 @@ struct Entity {
     Kind kind = Kind::Person;
     std::string name;   // the game's own display name (TLK resolved); may be empty
     std::string state;  // placeable FSM state name ("Locked", "Open", ...), empty if none
+    std::string tip;    // placeables: the HUD line under the reticle when aimed at it ("Open", "To Presidium")
     bool usable = false; // a person the player can select (the use reticle): talks or acts when used
     std::string objective; // MapNote only: the active journal task this marker points to, else empty
     Vec pos;
@@ -151,6 +152,24 @@ std::string StreamingLevelsText();
 
 /// Is the point inside the gate's box (with `margin` slack)?
 bool InGate(const StreamGate& g, const Vec& p, float margin = 0.f);
+
+// ---- elevators ----
+
+/// An elevator, read from its Kismet prefab instance (the HUB elevator sequences link the car, the
+/// exterior doors at both stops, the in-car panel and the trip labels). Two stops: [0] top/origin,
+/// [1] bottom/destination.
+struct Elevator {
+    void* panel = nullptr; // the console in the car (using it starts the ride); may be null
+    int panelIndex = -1;
+    Vec panelPos;
+    Vec stop[2];           // exterior door at each stop
+    std::string label[2];  // what the panel says at each stop: where the trip from there goes
+    std::string detail;    // diagnostics
+};
+std::vector<Elevator> Elevators();
+
+/// The player is riding an elevator (the game's elevator mode: from the panel to the exit).
+bool InElevator();
 
 // ---- movement injection ----
 

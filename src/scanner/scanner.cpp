@@ -49,6 +49,7 @@ struct Item {
     Kind kind = Kind::Person;
     std::string label; // name, numbered when several share it
     std::string state;
+    std::string tip; // the reticle's line for it: action or scripted label (elevator destination)
     std::string objective; // active journal task this marker points to
     World::Vec pos;
 };
@@ -145,6 +146,7 @@ std::vector<Item> Collect(Category c, const World::Vec& from)
         if (total[it.label] > 1)
             it.label += " " + std::to_string(++seen[it.label]);
         it.state = StateWord(*e);
+        it.tip = e->tip;
         it.objective = e->objective;
         it.pos = e->pos;
         items.push_back(std::move(it));
@@ -196,6 +198,8 @@ std::string Describe(const Item& it, const World::PlayerView& pv, bool position)
     std::string s = it.label;
     if (!it.objective.empty())
         s += ", " + Vocab::ObjectiveNote(it.objective);
+    if (!it.tip.empty())
+        s += ", " + it.tip;
     if (!it.state.empty())
         s += ", " + it.state;
     World::Vec pos = it.pos;

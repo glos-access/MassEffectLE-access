@@ -121,6 +121,18 @@ inline std::string WalkNoRoute(const std::string& name, int m, const char* dir)
     return "No route to " + name + ", " + Meters(m) + ", " + dir;
 }
 inline std::string WalkArrived(const std::string& name) { return "Arrived at " + name; }
+inline std::string WalkingByElevator(const std::string& name, int m)
+{
+    return "Walking to " + name + " by elevator, " + Meters(m);
+}
+inline constexpr const char* WalkElevatorWait = "At the elevator, waiting for the car";
+inline constexpr const char* WalkElevatorNoCar = "The elevator did not come, auto walk stopped";
+// At the panel in the car; `label` is the game's trip label on it ("To Presidium"), may be empty.
+inline std::string WalkElevatorPanel(const std::string& label)
+{
+    return "Elevator panel" + (label.empty() ? std::string() : ", " + label) +
+           ". Use it to ride, auto walk continues after the ride";
+}
 inline std::string WalkBlockedByDoor(const std::string& door) { return "Stopped at a closed door, " + door; }
 inline std::string WalkDoorControl(const std::string& control, int m, const char* dir)
 {

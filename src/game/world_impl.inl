@@ -259,6 +259,14 @@ void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector
             return;
         }
         e.name = GameName(b);
+        // What the reticle shows on it: the action, or a scripted label (elevator panels carry their
+        // destination there, "To C-Sec Academy"). Same call the HUD makes for the player's pawn.
+        if (e.kind != Kind::Door && player && player->m_oBehavior) {
+            UBioActorBehavior_execGetTargetTipText_Parms tp{};
+            tp.oSourcePawnBehav = player->m_oBehavior;
+            if (GameUI::Call(b, "Function SFXGame.BioActorBehavior.GetTargetTipText", &tp))
+                e.tip = GameUI::TakeFString(tp.strTip);
+        }
         out.push_back(std::move(e));
         return;
     }
@@ -736,6 +744,109 @@ bool GateToward(const Vec& from, const Vec& p, StreamGate& out)
         return false;
     out = *best;
     return true;
+}
+
+// ---- elevators ----
+
+namespace {
+
+constexpr float kPanelNearCar = 500.f; // an elevator without a labelled panel: its console is this close to the car
+
+// The variable a Kismet op links under `desc` (its first), or null.
+USequenceVariable* LinkedVar(USequenceOp* op, const char* desc)
+{
+    for (int i = 0; i < op->VariableLinks.Count; i++) {
+        FSeqVarLink& l = op->VariableLinks.Data[i];
+        if (l.LinkedVariables.Count < 1 || !l.LinkDesc.Data || l.LinkDesc.Count < 2)
+            continue;
+        if (GameUI::Narrow(l.LinkDesc.Data, l.LinkDesc.Count - 1) == desc)
+            return l.LinkedVariables.Data[0];
+    }
+    return nullptr;
+}
+
+AActor* LinkedActor(USequenceOp* op, const char* desc)
+{
+    USequenceVariable* v = LinkedVar(op, desc);
+    if (!v || !v->IsA(USeqVar_Object::StaticClass()))
+        return nullptr;
+    UObject* o = static_cast<USeqVar_Object*>(v)->ObjValue;
+    return o && o->IsA(AActor::StaticClass()) ? static_cast<AActor*>(o) : nullptr;
+}
+
+std::string LinkedStrRef(USequenceOp* op, const char* desc)
+{
+    USequenceVariable* v = LinkedVar(op, desc);
+    if (!v || !v->IsA(UBioSeqVar_StrRef::StaticClass()))
+        return {};
+    return GameUI::StringRef(static_cast<UBioSeqVar_StrRef*>(v)->m_srValue);
+}
+
+} // namespace
+
+std::vector<Elevator> Elevators()
+{
+    std::vector<Elevator> out;
+    std::vector<Entity> census; // filled on first need: panel fallback
+    bool haveCensus = false;
+    TArray<UObject*>* objs = UObject::GObjObjects();
+    for (int i = 0; objs && i < objs->Count; i++) {
+        UObject* o = objs->Data[i];
+        if (!o || !o->Class || !o->IsA(USequenceOp::StaticClass()) || strncmp(o->Name.GetName(), "Default__", 9) == 0)
+            continue;
+        auto* op = static_cast<USequenceOp*>(o);
+        // Two prefab generations: the Citadel's (ElevatorCar, ExteriorDoorTop/Bottom, labelled panel)
+        // and the Normandy's (Mover_Floor, Exterior_Door_Origin/Dest).
+        AActor* car = LinkedActor(op, "ElevatorCar");
+        AActor* doors[2] = {LinkedActor(op, "ExteriorDoorTop"), LinkedActor(op, "ExteriorDoorBottom")};
+        if (!car) {
+            car = LinkedActor(op, "Mover_Floor");
+            doors[0] = LinkedActor(op, "Exterior_Door_Origin");
+            doors[1] = LinkedActor(op, "Exterior_Door_Dest");
+        }
+        if (!car || !doors[0] || !doors[1])
+            continue;
+        Elevator e;
+        e.stop[0] = ToVec(doors[0]->Location);
+        e.stop[1] = ToVec(doors[1]->Location);
+        e.label[0] = LinkedStrRef(op, "LabelAtTop");
+        e.label[1] = LinkedStrRef(op, "LabelAtBottom");
+        AActor* panel = LinkedActor(op, "TripDirectionLabelledPlaceable");
+        if (panel) {
+            e.panel = panel;
+            e.panelIndex = panel->ObjectInternalInteger;
+            e.panelPos = ToVec(panel->Location);
+        } else {
+            if (!haveCensus) {
+                census = Census();
+                haveCensus = true;
+            }
+            Vec c = ToVec(car->Location);
+            float best = kPanelNearCar;
+            for (const Entity& en : census) {
+                if (en.kind != Kind::Interactive)
+                    continue;
+                float dx = en.pos.x - c.x, dy = en.pos.y - c.y, dz = en.pos.z - c.z;
+                float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (d < best) {
+                    best = d;
+                    e.panel = en.actor;
+                    e.panelIndex = en.index;
+                    e.panelPos = en.pos;
+                }
+            }
+        }
+        e.detail = op->GetFullName(false); // one call per statement: it returns a shared buffer
+        e.detail += std::string(" car ") + car->GetFullName(false);
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
+bool InElevator()
+{
+    ABioPlayerController* pc = LivePC();
+    return pc && pc->bInElevator;
 }
 
 bool DirectlyReachable(void* actor, int index, const Vec& point)

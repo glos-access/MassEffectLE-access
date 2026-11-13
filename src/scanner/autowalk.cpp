@@ -33,7 +33,8 @@ constexpr ULONGLONG kStallWindowMs = 1500; // ...within this long, or the walk i
 constexpr ULONGLONG kReplanGapMs = 1000;
 constexpr int kMaxReplans = 3;
 constexpr float kPartialGain = 1000.f;     // a partial node route must end this much closer (10 m)
-constexpr int kMaxLegs = 8;                // partial node routes walked one after another
+constexpr int kMaxLegs = 8;                // partial node routes walked one after another...
+constexpr float kLegGain = 200.f;          // ...each ending at least this much closer (2 m)
 constexpr float kDoorNear = 350.f;         // a closed door this close to a stall is what stopped it
 constexpr float kControlNear = 1500.f;     // its control panel is within 15 m of it
 constexpr int kTurnPerFrame = 1100;        // view turn cap, Unreal yaw units (~6 degrees)
@@ -42,7 +43,17 @@ constexpr int kGridTracesPerTick = 300;
 constexpr ULONGLONG kGateWaitMs = 6000;    // inside a streaming volume: how long to wait for its chunks
 constexpr ULONGLONG kGateCheckMs = 200;
 
-enum class Phase { Idle, Planning, Walking };
+constexpr float kPanelReach = 100.f;       // at the elevator panel: this close (2D), so the reticle takes it
+constexpr float kLiftSameFloor = 500.f;    // an elevator stop on the player's floor: within this height
+constexpr float kLiftGain = 400.f;         // ride only when the far stop is this much nearer the target in height
+constexpr float kCarHereHeight = 400.f;    // the car (its panel) is at a stop: within this height...
+constexpr float kCarHereDist = 1000.f;     // ...and this distance (2D) of the stop's door
+constexpr ULONGLONG kCarWaitMs = 45000;    // how long to wait at the door for a called car
+constexpr ULONGLONG kRideSettleMs = 700;   // after the ride: let the doors open before planning on
+
+// Idle / Planning / Walking: the usual. Lift: standing at an elevator (waiting for the car, at the
+// panel waiting for the player to use it, or riding).
+enum class Phase { Idle, Planning, Walking, Lift };
 
 Phase gPhase = Phase::Idle;
 Target gTarget;
@@ -53,6 +64,7 @@ bool gAnnounce = false; // say "Walking to" once the current plan lands (first p
 bool gTriedNodes = false;
 int gReplans = 0;
 int gLegs = 0;
+float gLegBest = 0; // closest the walk has come to the goal at the end of a partial leg
 ULONGLONG gProgressAt = 0;
 ULONGLONG gPlannedAt = 0;
 World::Vec gProgressPos;
@@ -65,13 +77,21 @@ World::StreamGate gGate;
 ULONGLONG gGateWaitAt = 0;  // 0 = still walking to the gate
 ULONGLONG gGateCheckAt = 0;
 
+// An elevator on the route (another floor of the level, reached only by riding). The walk takes the
+// player into the car and stops at its panel; the player uses it; after the ride the walk goes on.
+enum class Lift { None, ToDoor, WaitCar, ToPanel, AtPanel, Riding };
+Lift gLift = Lift::None;
+World::Elevator gElev;
+int gSide = 0;          // the stop the player boards at
+ULONGLONG gLiftAt = 0;  // when the current Lift step began
+
 const char* DirectionWord(const World::PlayerView& pv, const World::Vec& to)
 {
     return Vocab::ScanDirection[Geo::Sector(Geo::YawDelta(pv.cameraYaw, Geo::YawTo(pv.pos, to)))];
 }
 
-// The goal's current position. False when the target actor is gone.
-bool Goal(World::Vec& out)
+// The target's current position. False when the target actor is gone.
+bool TargetPos(World::Vec& out)
 {
     if (!gTarget.actor) {
         out = gTarget.pos;
@@ -81,6 +101,67 @@ bool Goal(World::Vec& out)
         return false;
     gTarget.pos = out;
     return true;
+}
+
+// Where the walk heads now: the elevator door or panel on an elevator leg, else the target.
+bool Goal(World::Vec& out)
+{
+    if (gLift == Lift::ToDoor) {
+        out = gElev.stop[gSide];
+        return true;
+    }
+    if (gLift == Lift::ToPanel)
+        return World::Locate(gElev.panel, gElev.panelIndex, out);
+    return TargetPos(out);
+}
+
+// The car is at the boarding stop: its panel (it rides along) is by that stop's door.
+bool CarHere()
+{
+    World::Vec p;
+    if (!gElev.panel || !World::Locate(gElev.panel, gElev.panelIndex, p))
+        return false;
+    const World::Vec& door = gElev.stop[gSide];
+    return std::fabs(p.z - door.z) < kCarHereHeight && Geo::Dist2D(p, door) < kCarHereDist;
+}
+
+// An elevator with a stop on the player's floor whose other stop is much nearer the target in
+// height; least walking first. Sets gElev/gSide.
+bool ChooseElevator(const World::PlayerView& pv, const World::Vec& target)
+{
+    float best = 0;
+    bool found = false;
+    for (const World::Elevator& e : World::Elevators()) {
+        if (!e.panel)
+            continue;
+        for (int s = 0; s < 2; s++) {
+            const World::Vec& board = e.stop[s];
+            const World::Vec& leave = e.stop[1 - s];
+            if (std::fabs(pv.pos.z - board.z) > kLiftSameFloor)
+                continue;
+            float gain = std::fabs(target.z - pv.pos.z) - std::fabs(target.z - leave.z);
+            if (gain < kLiftGain)
+                continue;
+            float cost = Geo::Dist3D(pv.pos, board) + Geo::Dist3D(leave, target);
+            if (!found || cost < best) {
+                best = cost;
+                gElev = e;
+                gSide = s;
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+
+// Board: into the car if it is here, else to its door to call it.
+void BeginLift()
+{
+    gLift = CarHere() ? Lift::ToPanel : Lift::ToDoor;
+    gLiftAt = GetTickCount64();
+    LOG_INFO("AutoWalk: by elevator from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f), car %s", gElev.stop[gSide].x,
+             gElev.stop[gSide].y, gElev.stop[gSide].z, gElev.stop[1 - gSide].x, gElev.stop[1 - gSide].y,
+             gElev.stop[1 - gSide].z, gLift == Lift::ToPanel ? "here" : "away");
 }
 
 void ResetProgress(const World::Vec& pos)
@@ -100,14 +181,21 @@ void BeginWalking(const World::PlayerView& pv, const World::Vec& goal)
         pts += " (" + std::to_string(static_cast<int>(p.x)) + "," + std::to_string(static_cast<int>(p.y)) + ")";
     LOG_INFO("AutoWalk: walking from (%.0f,%.0f) via%s", pv.pos.x, pv.pos.y, pts.c_str());
     if (gAnnounce) {
-        int m = Geo::Meters(Geo::Dist3D(pv.pos, goal));
-        Speech::Speak(gPartial ? Vocab::WalkingPartWay(gTarget.name, m) : Vocab::WalkingTo(gTarget.name, m), true);
+        World::Vec target = goal;
+        TargetPos(target);
+        int m = Geo::Meters(Geo::Dist3D(pv.pos, target));
+        Speech::Speak(gLift != Lift::None ? Vocab::WalkingByElevator(gTarget.name, m)
+                      : gPartial          ? Vocab::WalkingPartWay(gTarget.name, m)
+                                          : Vocab::WalkingTo(gTarget.name, m),
+                      true);
         gAnnounce = false;
     }
 }
 
-void GiveUp(const World::PlayerView& pv, const World::Vec& goal, bool routeEnded)
+void GiveUp(const World::PlayerView& pv, const World::Vec& legGoal, bool routeEnded)
 {
+    World::Vec goal = legGoal; // speak about the target itself, not an elevator door on the way
+    TargetPos(goal);
     int m = Geo::Meters(Geo::Dist3D(pv.pos, goal));
     std::string say = routeEnded ? Vocab::WalkRouteEnded(gTarget.name, m, DirectionWord(pv, goal))
                                  : (gAnnounce ? Vocab::WalkNoRoute(gTarget.name, m, DirectionWord(pv, goal))
@@ -240,6 +328,23 @@ void Plan(const World::PlayerView& pv, const World::Vec& goal, bool useNodes)
 
 void Arrive(const World::PlayerView& pv, const World::Vec& goal)
 {
+    if (gLift == Lift::ToDoor || gLift == Lift::ToPanel) {
+        NavGrid::Cancel();
+        gRoute.clear();
+        gPhase = Phase::Lift;
+        gLiftAt = GetTickCount64();
+        World::SetViewYaw(Geo::YawTo(pv.pos, goal));
+        if (gLift == Lift::ToDoor) {
+            gLift = Lift::WaitCar; // the stop's proximity trigger has called the car
+            LOG_INFO("AutoWalk: at the elevator door, waiting for the car");
+            Speech::Speak(Vocab::WalkElevatorWait, true);
+        } else {
+            gLift = Lift::AtPanel;
+            LOG_INFO("AutoWalk: at the elevator panel ('%s')", gElev.label[gSide].c_str());
+            Speech::Speak(Vocab::WalkElevatorPanel(gElev.label[gSide]), true);
+        }
+        return;
+    }
     gPhase = Phase::Idle;
     NavGrid::Cancel();
     World::SetViewYaw(Geo::YawTo(pv.pos, goal));
@@ -252,12 +357,13 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
 {
     if (gPhase == Phase::Idle)
         return false;
-    if (std::fabs(real.forward) > kInputDeadzone || std::fabs(real.strafe) > kInputDeadzone) {
+    bool moving = std::fabs(real.forward) > kInputDeadzone || std::fabs(real.strafe) > kInputDeadzone;
+    if (moving && !(gPhase == Phase::Lift && gLift == Lift::Riding)) {
         Stop(Vocab::WalkCancelled);
         return false;
     }
     if (gPhase != Phase::Walking)
-        return false; // planning: stand still
+        return false; // planning, or at an elevator: stand still
     World::PlayerView pv;
     if (!World::Player(pv))
         return false;
@@ -267,7 +373,8 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         return false;
     }
 
-    if (Geo::Dist2D(pv.pos, goal) < kArriveReach && std::fabs(goal.z - pv.pos.z) < kArriveHeight) {
+    float reach = gLift == Lift::ToPanel ? kPanelReach : kArriveReach;
+    if (Geo::Dist2D(pv.pos, goal) < reach && std::fabs(goal.z - pv.pos.z) < kArriveHeight) {
         Arrive(pv, goal);
         return false;
     }
@@ -318,7 +425,11 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     // A partial route ends at the reachable point nearest the goal: plan the next leg from
     // there, or after enough legs stop and say so.
     if (gPartial && finalLeg && Geo::Dist2D(pv.pos, aim) < kWaypointReach) {
-        if (gLegs < kMaxLegs) {
+        // A leg that brought us no closer would only be planned again the same way.
+        float left = Geo::Dist3D(pv.pos, goal);
+        bool gained = left < gLegBest - kLegGain;
+        gLegBest = std::min(gLegBest, left);
+        if (gained && gLegs < kMaxLegs) {
             gLegs++;
             LOG_INFO("AutoWalk: partial route done, planning leg %d", gLegs + 1);
             ResetProgress(pv.pos);
@@ -394,6 +505,76 @@ void PumpPlanner()
     GiveUp(pv, goal, false);
 }
 
+// A fresh plan to the target (walk start, and after an elevator ride): by elevator when the target
+// is on another floor one serves, else on foot.
+void PlanJourney(const World::PlayerView& pv, const World::Vec& target)
+{
+    gReplans = 0;
+    gLegs = 0;
+    gTriedNodes = false;
+    gLift = Lift::None;
+    if (ChooseElevator(pv, target))
+        BeginLift();
+    World::Vec goal = target;
+    Goal(goal);
+    gLegBest = Geo::Dist3D(pv.pos, goal);
+    Plan(pv, goal, true);
+}
+
+// Standing at an elevator: wait for the car, for the player to use the panel, for the ride to end.
+void PumpLift()
+{
+    ULONGLONG now = GetTickCount64();
+    World::PlayerView pv;
+    switch (gLift) {
+    case Lift::WaitCar:
+        if (CarHere()) {
+            if (!World::Player(pv))
+                return;
+            LOG_INFO("AutoWalk: the elevator car is here");
+            gLift = Lift::ToPanel;
+            World::Vec goal;
+            if (!Goal(goal)) {
+                Stop(Vocab::WalkTargetGone);
+                return;
+            }
+            gReplans = 0;
+            gLegBest = Geo::Dist3D(pv.pos, goal);
+            Plan(pv, goal, true);
+        } else if (now - gLiftAt > kCarWaitMs) {
+            Stop(Vocab::WalkElevatorNoCar);
+        }
+        return;
+    case Lift::AtPanel:
+        if (World::InElevator()) {
+            LOG_INFO("AutoWalk: riding the elevator");
+            gLift = Lift::Riding;
+            gLiftAt = now;
+        }
+        return;
+    case Lift::Riding:
+        if (World::InElevator()) {
+            gLiftAt = now;
+            return;
+        }
+        if (now - gLiftAt < kRideSettleMs || !World::PlayerHasControl() || !World::Player(pv))
+            return;
+        LOG_INFO("AutoWalk: ride over, on to %s", gTarget.name.c_str());
+        {
+            World::Vec target;
+            if (!TargetPos(target)) {
+                Stop(Vocab::WalkTargetGone);
+                return;
+            }
+            gAnnounce = true;
+            PlanJourney(pv, target);
+        }
+        return;
+    default:
+        return;
+    }
+}
+
 } // namespace
 
 void Init()
@@ -421,11 +602,8 @@ void Start(const Target& target)
         Arrive(pv, goal);
         return;
     }
-    gReplans = 0;
-    gLegs = 0;
-    gTriedNodes = false;
     gAnnounce = true;
-    Plan(pv, goal, true);
+    PlanJourney(pv, goal);
 }
 
 void Stop(const char* say)
@@ -433,6 +611,7 @@ void Stop(const char* say)
     bool was = gPhase != Phase::Idle;
     gPhase = Phase::Idle;
     gGating = false;
+    gLift = Lift::None;
     gRoute.clear();
     NavGrid::Cancel();
     if (was)
@@ -447,12 +626,17 @@ void OnTick(bool scannerActive)
 {
     if (gPhase == Phase::Idle)
         return;
-    if (!scannerActive || !World::PlayerHasControl()) {
+    // The ride takes control away (elevator camera, banter): that is the walk going to plan.
+    bool riding = gPhase == Phase::Lift &&
+                  (gLift == Lift::Riding || (gLift == Lift::AtPanel && World::InElevator()));
+    if (!riding && (!scannerActive || !World::PlayerHasControl())) {
         Stop(Vocab::WalkStoppedNoControl);
         return;
     }
     if (gPhase == Phase::Planning)
         PumpPlanner();
+    else if (gPhase == Phase::Lift)
+        PumpLift();
 }
 
 } // namespace AutoWalk

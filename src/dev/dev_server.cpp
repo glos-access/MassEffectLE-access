@@ -597,6 +597,20 @@ std::string GatesText(float range, bool haveTarget, const World::Vec& target)
     return World::StreamingLevelsText() + (out.empty() ? "no streaming volumes in range\n" : out);
 }
 
+std::string ElevatorsText()
+{
+    std::string out = World::InElevator() ? "player is riding an elevator\n" : "";
+    char line[400];
+    for (const World::Elevator& e : World::Elevators()) {
+        snprintf(line, sizeof line,
+                 "panel %p at (%.0f, %.0f, %.0f)\n   stop0 (%.0f, %.0f, %.0f) \"%s\"\n   stop1 (%.0f, %.0f, %.0f) \"%s\"\n   %s\n",
+                 e.panel, e.panelPos.x, e.panelPos.y, e.panelPos.z, e.stop[0].x, e.stop[0].y, e.stop[0].z,
+                 e.label[0].c_str(), e.stop[1].x, e.stop[1].y, e.stop[1].z, e.label[1].c_str(), e.detail.c_str());
+        out += line;
+    }
+    return out.empty() ? "no elevators\n" : out;
+}
+
 const char* kUsage =
     "unknown endpoint\n"
     "  GET  /health                 liveness, .asi stamp, game-thread pump age, speech mute\n"
@@ -616,6 +630,7 @@ const char* kUsage =
     "  GET  /plan?x=&y=&z=[&reach=120]  walk-planner grid search from the player to that pawn-centre point\n"
     "  GET  /gates[?range=4000]     streaming volumes near the player: box, states, chunks (* = not visible)\n"
     "  GET  /gates?x=&y=&z=         the volume the walker would enter first to reach that point\n"
+    "  GET  /elevators              every elevator read from its Kismet prefab: panel, stops, labels\n"
     "  GET  /trace?watch=a,b       ProcessEvent trace of functions whose name contains a or b\n"
     "  GET  /trace?since=N          read the trace ring; /trace?watch= (empty) turns it off\n"
     "  GET  /input?keys=Down,Enter  keys: SendInput scancodes to the raised game window (default),\n"
@@ -766,6 +781,8 @@ std::string Route(const Request& req, int& status)
         const float up = f("up", 600), down = f("down", 1200);
         return OnGameThread([a, b, n, up, down] { return FloorProbe(a, b, n, up, down); });
     }
+    if (req.path == "/elevators")
+        return OnGameThread(ElevatorsText);
     if (req.path == "/gates") {
         const float range = static_cast<float>(QueryInt(req.query, "range", 4000));
         const bool haveTarget = !QueryParam(req.query, "x").empty();
