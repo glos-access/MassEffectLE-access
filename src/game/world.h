@@ -99,7 +99,11 @@ struct TraceHit {
     bool soft = false;   // the first blocker moves out of the way: a door (auto-opens) or a character
     Vec loc;
     Vec normal;
+    void* by = nullptr;  // the actor the trace reported (not always the blocker: merged geometry has none)
 };
+
+/// Diagnostics: the package (streaming level) an actor belongs to.
+std::string ActorPackage(void* actor);
 
 /// Sweep a box (half-size `extent`; all zero = a line) from start to end, ignoring the player's
 /// pawn. `actors` = also hit non-geometry actors (characters, doors, placeables).
@@ -116,6 +120,37 @@ struct PawnShape {
     float walkableZ = 0.7f; // steepest walkable floor, as the normal's Z
 };
 bool Shape(PawnShape& out);
+
+// ---- level streaming (a place whose chunk is not visible has no collision: invisible to traces) ----
+
+/// A BioTriggerStream volume: walking into it makes its chunks visible (and their floors solid).
+struct StreamGate {
+    void* actor = nullptr;
+    int index = -1;
+    Vec centre;  // its bounding box
+    Vec extent;  // half size
+    std::vector<std::string> shows;   // chunks its live state makes visible (lowercase)
+    std::vector<std::string> missing; // ...of those, the ones streamed but not visible now
+    std::string detail; // diagnostics: states, their chunks, which are visible
+};
+
+/// Every streaming volume in the world.
+std::vector<StreamGate> StreamGates();
+
+/// The volume to walk into first when `p` is streamed out (inside a volume whose live state shows
+/// chunks that are not visible now): the nearest other volume that shows the most of those chunks
+/// and spans the height of `from` (so it can be walked into from here). False when `p` is not
+/// streamed out or no such volume exists.
+bool GateToward(const Vec& from, const Vec& p, StreamGate& out);
+
+/// Are all these chunks (StreamGate::missing) visible now? Cheap: reads only the streaming levels.
+bool ChunksVisible(const std::vector<std::string>& chunks);
+
+/// Diagnostics: the world's streaming levels, loaded / visible.
+std::string StreamingLevelsText();
+
+/// Is the point inside the gate's box (with `margin` slack)?
+bool InGate(const StreamGate& g, const Vec& p, float margin = 0.f);
 
 // ---- movement injection ----
 

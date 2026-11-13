@@ -20,12 +20,20 @@ enum class Status { Idle, Running, Found, Partial, Failed };
 /// Begin a search from the pawn (its centre, as World::Player reports) to within `reach` (2D) of goal.
 void Begin(const World::Vec& from, const World::Vec& goal, float reach);
 
+/// The same, to anywhere inside a box (a streaming volume: half size `extent`), a little in from
+/// its sides so the pawn surely touches it.
+void BeginBox(const World::Vec& from, const World::Vec& centre, const World::Vec& extent);
+
 /// Spend up to `traceBudget` raycasts on the search. Found/Partial/Failed are final.
 Status Step(int traceBudget);
 
 /// The smoothed route (pawn-centre heights), valid after Found or Partial. Partial = it ends at
 /// the reachable cell nearest the goal.
 const std::vector<World::Vec>& Path();
+
+/// A pawn-sized box slides from one pawn centre to another without hitting anything solid (doors
+/// and characters pass: they move). The same sweep the search uses between cells.
+bool ClearBetween(const World::Vec& fromCentre, const World::Vec& toCentre);
 
 void Cancel();
 

@@ -185,6 +185,25 @@ bool HasLiveEvent(AActor* a, UClass* eventClass)
     return false;
 }
 
+// A map note can be gated on a plot conditional: m_nIndex is the conditional id (-1 = ungated),
+// Argument its parameter (m_sVarName is "Conditional" on every note in the game). The Normandy's
+// squad notes use NPCInParty (418) with the henchman id, so Garrus/Liara stay off the area map
+// until they have joined; others are e.g. "Ashley_at_station" (1630). Same check the area map makes.
+bool MapNoteConditionPasses(ABioMapNote* n, ABioPlayerController* pc)
+{
+    if (n->m_nIndex < 0)
+        return true;
+    AWorldInfo* wi = pc ? pc->WorldInfo : nullptr;
+    if (!wi || !wi->IsA(ABioWorldInfo::StaticClass()))
+        return true;
+    ABioWorldInfo_execCheckConditional_Parms p{};
+    p.nConditional = n->m_nIndex;
+    p.nParam = n->Argument;
+    if (!GameUI::Call(wi, "Function SFXGame.BioWorldInfo.CheckConditional", &p))
+        return true;
+    return p.ReturnValue;
+}
+
 void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector<Entity>& out)
 {
     Entity e;
@@ -246,6 +265,8 @@ void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector
     if (a->IsA(ABioMapNote::StaticClass())) {
         ABioMapNote* n = static_cast<ABioMapNote*>(a);
         if (!n->m_bShowOnAreamap && !n->m_bShowOnRadar)
+            return;
+        if (!MapNoteConditionPasses(n, pc))
             return;
         e.kind = Kind::MapNote;
         e.name = n->m_sMapNoteName ? GameUI::StringRef(n->m_sMapNoteName) : std::string();
@@ -472,9 +493,19 @@ TraceHit Trace(const Vec& start, const Vec& end, const Vec& extent, bool actors)
     hit.blocked = true;
     hit.loc = ToVec(p.HitLocation);
     hit.normal = ToVec(n);
-    if (AActor* by = p.ReturnValue)
+    if (AActor* by = p.ReturnValue) {
+        hit.by = by;
         hit.soft = by->IsA(ABioDoor::StaticClass()) || by->IsA(APawn::StaticClass());
+    }
     return hit;
+}
+
+std::string ActorPackage(void* actor)
+{
+    UObject* o = static_cast<UObject*>(actor);
+    while (o && o->Outer)
+        o = o->Outer;
+    return o ? o->Name.GetName() : std::string();
 }
 
 void LogNextTraces(int n) { gTraceLog = n; }
@@ -492,6 +523,218 @@ bool Shape(PawnShape& out)
         out.maxStep = pawn->MaxStepHeight;
     if (pawn->WalkableFloorZ > 0)
         out.walkableZ = pawn->WalkableFloorZ;
+    return true;
+}
+
+// ---- level streaming ----
+
+namespace {
+
+// A streaming state names chunks ("BIOA_NOR10_03"); the world streams each as sub-levels with one
+// more name segment ("BIOA_NOR10_03_LAY", "_ART", "_DSG"...). "BIOA_NOR10_03_GM_LAY" is another
+// chunk's. Names compared lowercased.
+struct ChunkView {
+    std::vector<std::string> visible;   // sub-level names
+    std::vector<std::string> streaming; // every sub-level the world streams (visible or not)
+    std::vector<FName> enabledStates;
+};
+
+std::string LowerName(const FName& n)
+{
+    std::string s = n.GetName();
+    for (char& c : s)
+        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+bool ChunkHas(const std::vector<std::string>& levels, const std::string& chunk)
+{
+    for (const std::string& l : levels) {
+        if (l == chunk)
+            return true;
+        if (l.size() > chunk.size() + 1 && l.compare(0, chunk.size(), chunk) == 0 && l[chunk.size()] == '_' &&
+            l.find('_', chunk.size() + 1) == std::string::npos)
+            return true;
+    }
+    return false;
+}
+
+// The chunk has a sub-level with collision: anything but design (_DSG: scripting, markers) and
+// sound (_SND). Only those matter to the walker.
+bool ChunkHasGeometry(const std::vector<std::string>& levels, const std::string& chunk)
+{
+    for (const std::string& l : levels) {
+        if (l == chunk)
+            return true;
+        if (l.size() > chunk.size() + 1 && l.compare(0, chunk.size(), chunk) == 0 && l[chunk.size()] == '_') {
+            std::string suffix = l.substr(chunk.size() + 1);
+            if (suffix.find('_') == std::string::npos && suffix != "dsg" && suffix != "snd")
+                return true;
+        }
+    }
+    return false;
+}
+
+bool HasName(const std::vector<FName>& v, const FName& n)
+{
+    return std::any_of(v.begin(), v.end(), [&](const FName& x) { return SameName(x, n); });
+}
+
+bool ReadChunks(ChunkView& out)
+{
+    ABioPlayerController* pc = LivePC();
+    AWorldInfo* wi = pc ? pc->WorldInfo : nullptr;
+    if (!wi)
+        return false;
+    for (int i = 0; i < wi->StreamingLevels.Count; i++) {
+        ULevelStreaming* s = wi->StreamingLevels.Data[i];
+        if (!s)
+            continue;
+        std::string name = LowerName(s->PackageName);
+        if (s->LoadedLevel && s->bIsVisible)
+            out.visible.push_back(name);
+        out.streaming.push_back(std::move(name));
+    }
+    if (wi->IsA(ABioWorldInfo::StaticClass())) {
+        auto* bw = static_cast<ABioWorldInfo*>(wi);
+        for (int i = 0; i < bw->m_WorldStreamingStates.Count; i++)
+            if (bw->m_WorldStreamingStates.Data[i].Enabled)
+                out.enabledStates.push_back(bw->m_WorldStreamingStates.Data[i].Name);
+    }
+    return true;
+}
+
+// The state a volume applies now: the first whose name is an enabled world state, else its
+// unnamed ("None") or "Default" state. -1 when none applies.
+int LiveState(const ABioTriggerStream* t, const ChunkView& cv)
+{
+    for (int s = 0; s < t->StreamingStates.Count; s++)
+        if (HasName(cv.enabledStates, t->StreamingStates.Data[s].StateName))
+            return s;
+    for (int s = 0; s < t->StreamingStates.Count; s++) {
+        const char* n = t->StreamingStates.Data[s].StateName.GetName();
+        if (_stricmp(n, "None") == 0 || _stricmp(n, "Default") == 0)
+            return s;
+    }
+    return -1;
+}
+
+} // namespace
+
+std::vector<StreamGate> StreamGates()
+{
+    std::vector<StreamGate> out;
+    ChunkView cv;
+    if (!ReadChunks(cv))
+        return out;
+    TArray<UObject*>* objs = UObject::GObjObjects();
+    for (int i = 0; objs && i < objs->Count; i++) {
+        UObject* o = objs->Data[i];
+        if (!o || !o->Class || !o->IsA(ABioTriggerStream::StaticClass()) ||
+            strncmp(o->Name.GetName(), "Default__", 9) == 0)
+            continue;
+        auto* t = static_cast<ABioTriggerStream*>(o);
+        if (!t->BrushComponent)
+            continue;
+        StreamGate g;
+        g.actor = t;
+        g.index = t->ObjectInternalInteger;
+        g.centre = ToVec(t->BrushComponent->Bounds.Origin);
+        g.extent = ToVec(t->BrushComponent->Bounds.BoxExtent);
+        int live = LiveState(t, cv);
+        for (int s = 0; s < t->StreamingStates.Count; s++) {
+            const FBioStreamingState& st = t->StreamingStates.Data[s];
+            g.detail += std::string(" [") + st.StateName.GetName() + (s == live ? " LIVE" : "") + ":";
+            for (int c = 0; c < st.VisibleChunkNames.Count; c++) {
+                const FName& n = st.VisibleChunkNames.Data[c];
+                std::string chunk = LowerName(n);
+                bool vis = ChunkHas(cv.visible, chunk);
+                g.detail += std::string(" ") + n.GetName() + (vis ? "" : "*");
+                if (s != live)
+                    continue;
+                if (!vis && ChunkHasGeometry(cv.streaming, chunk))
+                    g.missing.push_back(chunk);
+                g.shows.push_back(std::move(chunk));
+            }
+            g.detail += "]";
+        }
+        out.push_back(std::move(g));
+    }
+    return out;
+}
+
+bool ChunksVisible(const std::vector<std::string>& chunks)
+{
+    ChunkView cv;
+    if (!ReadChunks(cv))
+        return false;
+    return std::all_of(chunks.begin(), chunks.end(), [&](const std::string& c) { return ChunkHas(cv.visible, c); });
+}
+
+std::string StreamingLevelsText()
+{
+    ABioPlayerController* pc = LivePC();
+    AWorldInfo* wi = pc ? pc->WorldInfo : nullptr;
+    if (!wi)
+        return "no world\n";
+    std::string out = "streaming levels: " + std::to_string(wi->StreamingLevels.Count) + "\n";
+    for (int i = 0; i < wi->StreamingLevels.Count; i++) {
+        ULevelStreaming* s = wi->StreamingLevels.Data[i];
+        if (!s)
+            continue;
+        char line[200];
+        snprintf(line, sizeof line, "  %s  loaded=%d visible=%d\n", s->PackageName.GetName(), s->LoadedLevel ? 1 : 0,
+                 s->bIsVisible ? 1 : 0);
+        out += line;
+    }
+    return out;
+}
+
+bool InGate(const StreamGate& g, const Vec& p, float margin)
+{
+    return std::fabs(p.x - g.centre.x) <= g.extent.x + margin && std::fabs(p.y - g.centre.y) <= g.extent.y + margin &&
+           std::fabs(p.z - g.centre.z) <= g.extent.z + margin;
+}
+
+namespace {
+
+constexpr float kFloorAbove = 50.f;   // a target's floor: searched from just above its point...
+constexpr float kFloorBelow = 400.f;  // ...to this far below (objects and markers float above it)
+constexpr float kGateZSlack = 200.f;  // a point (pawn or object centre) may sit this far outside a volume's height
+
+float BoxDistance(const StreamGate& g, const Vec& p)
+{
+    float dx = std::max(0.f, std::fabs(p.x - g.centre.x) - g.extent.x);
+    float dy = std::max(0.f, std::fabs(p.y - g.centre.y) - g.extent.y);
+    float dz = std::max(0.f, std::fabs(p.z - g.centre.z) - g.extent.z);
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+} // namespace
+
+bool GateToward(const Vec& from, const Vec& p, StreamGate& out)
+{
+    // Streamed out = no solid floor under the point (its chunk has no collision while hidden).
+    if (Trace({p.x, p.y, p.z + kFloorAbove}, {p.x, p.y, p.z - kFloorBelow}, {0, 0, 0}, false).blocked)
+        return false;
+    // A gate loads missing geometry and spans both heights: a stairwell between two decks, or a
+    // corridor's volume on one floor. Least detour first; one the player stands in, before all.
+    auto spans = [](const StreamGate& g, float z) { return std::fabs(z - g.centre.z) <= g.extent.z + kGateZSlack; };
+    float bestCost = 0;
+    const StreamGate* best = nullptr;
+    std::vector<StreamGate> gates = StreamGates();
+    for (const StreamGate& g : gates) {
+        if (g.missing.empty() || !spans(g, from.z) || !spans(g, p.z))
+            continue;
+        float cost = InGate(g, from) ? -1.f : BoxDistance(g, from) + BoxDistance(g, p);
+        if (!best || cost < bestCost) {
+            best = &g;
+            bestCost = cost;
+        }
+    }
+    if (!best)
+        return false;
+    out = *best;
     return true;
 }
 

@@ -17,9 +17,11 @@
 
 #include "exit_safe_thread.h"
 #include "game/game_ui.h"
+#include "game/world.h"
 #include "input_arbiter.h"
 #include "log.h"
 #include "navigator/navigator.h"
+#include "scanner/navgrid.h"
 #include "speech.h"
 
 #include <algorithm>
@@ -508,6 +510,93 @@ bool RecvRequest(SOCKET sock, Request& out, int& status)
     return true;
 }
 
+// The walk planner's view along a line: the floor under each of n+1 samples (a vertical trace from
+// z+up down to z-down) and whether the pawn's box sweeps clear from the previous floor to it.
+std::string FloorProbe(const World::Vec& a, const World::Vec& b, int n, float up, float down)
+{
+    World::PawnShape shape;
+    if (!World::Shape(shape))
+        return "no player pawn\n";
+    char line[256];
+    snprintf(line, sizeof line, "pawn r=%.0f hh=%.0f step=%.0f walkZ=%.2f\n", shape.radius, shape.halfHeight,
+             shape.maxStep, shape.walkableZ);
+    std::string out = line;
+    bool havePrev = false;
+    World::Vec prev;
+    for (int i = 0; i <= n; i++) {
+        float t = static_cast<float>(i) / n;
+        float x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
+        World::TraceHit h = World::Trace({x, y, a.z + up}, {x, y, a.z - down}, {0, 0, 0}, false);
+        if (!h.blocked) {
+            snprintf(line, sizeof line, "%3d (%.0f, %.0f)  no floor\n", i, x, y);
+            out += line;
+            havePrev = false;
+            continue;
+        }
+        World::Vec centre{x, y, h.loc.z + shape.halfHeight};
+        snprintf(line, sizeof line, "%3d (%.0f, %.0f)  floor z=%.0f  normalZ=%.2f  [%s]", i, x, y, h.loc.z, h.normal.z,
+                 h.by ? World::ActorPackage(h.by).c_str() : "-");
+        out += line;
+        if (havePrev) {
+            snprintf(line, sizeof line, "  dz=%+.0f  %s", centre.z - prev.z,
+                     NavGrid::ClearBetween(prev, centre) ? "clear" : "BLOCKED");
+            out += line;
+        }
+        out += "\n";
+        prev = centre;
+        havePrev = true;
+    }
+    return out;
+}
+
+// Run the walk planner's grid search from the player to a pawn-centre point, all in one frame.
+std::string GridPlan(const World::Vec& goal, float reach)
+{
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return "no player pawn\n";
+    NavGrid::Begin(pv.pos, goal, reach);
+    NavGrid::Status st = NavGrid::Step(1 << 30);
+    static const char* kNames[] = {"idle", "running", "found", "partial", "failed"};
+    char line[160];
+    snprintf(line, sizeof line, "from (%.0f, %.0f, %.0f): %s\n", pv.pos.x, pv.pos.y, pv.pos.z, kNames[static_cast<int>(st)]);
+    std::string out = line;
+    for (const World::Vec& p : NavGrid::Path()) {
+        snprintf(line, sizeof line, "  (%.0f, %.0f, %.0f)\n", p.x, p.y, p.z);
+        out += line;
+    }
+    NavGrid::Cancel();
+    return out;
+}
+
+// Streaming volumes within `range` of the player: box, chunks each state shows (* = not visible).
+std::string GatesText(float range, bool haveTarget, const World::Vec& target)
+{
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return "no player pawn\n";
+    std::string out;
+    char line[200];
+    if (haveTarget) {
+        World::StreamGate g;
+        if (!World::GateToward(pv.pos, target, g))
+            return "target not streamed out, or no gate toward it from here\n";
+        snprintf(line, sizeof line, "gate toward (%.0f, %.0f, %.0f): centre (%.0f, %.0f, %.0f) half (%.0f, %.0f, %.0f)\n",
+                 target.x, target.y, target.z, g.centre.x, g.centre.y, g.centre.z, g.extent.x, g.extent.y, g.extent.z);
+        return line + std::string("   ") + g.detail + "\n";
+    }
+    for (const World::StreamGate& g : World::StreamGates()) {
+        float dx = g.centre.x - pv.pos.x, dy = g.centre.y - pv.pos.y, dz = g.centre.z - pv.pos.z;
+        if (std::sqrt(dx * dx + dy * dy + dz * dz) > range)
+            continue;
+        snprintf(line, sizeof line, "%p centre (%.0f, %.0f, %.0f) half (%.0f, %.0f, %.0f) opens %zu%s\n", g.actor,
+                 g.centre.x, g.centre.y, g.centre.z, g.extent.x, g.extent.y, g.extent.z, g.missing.size(),
+                 World::InGate(g, pv.pos) ? "  PLAYER INSIDE" : "");
+        out += line + std::string("   ") + g.detail + "\n";
+    }
+    return World::StreamingLevelsText() + (out.empty() ? "no streaming volumes in range\n" : out);
+}
+
 const char* kUsage =
     "unknown endpoint\n"
     "  GET  /health                 liveness, .asi stamp, game-thread pump age, speech mute\n"
@@ -522,7 +611,12 @@ const char* kUsage =
     "  GET  /objects?class=X&path=Y&limit=N          live objects (class / full-path substring)\n"
     "  GET  /reflect?out=DIR                        natives.tsv + types.tsv for Ghidra (tools/ghidra)\n"
     "  GET  /flash?handler=H&path=a,b                Flash variables on handler H's panel (strings)\n"
-    "  GET  /trace?watch=a,b        ProcessEvent trace of functions whose name contains a or b\n"
+    "  GET  /floor?ax=&ay=&bx=&by=&z=[&n=20&up=600&down=1200]  floor heights along a line + pawn-box\n"
+    "                               sweeps between them (the walk planner's view of the geometry)\n"
+    "  GET  /plan?x=&y=&z=[&reach=120]  walk-planner grid search from the player to that pawn-centre point\n"
+    "  GET  /gates[?range=4000]     streaming volumes near the player: box, states, chunks (* = not visible)\n"
+    "  GET  /gates?x=&y=&z=         the volume the walker would enter first to reach that point\n"
+    "  GET  /trace?watch=a,b       ProcessEvent trace of functions whose name contains a or b\n"
     "  GET  /trace?since=N          read the trace ring; /trace?watch= (empty) turns it off\n"
     "  GET  /input?keys=Down,Enter  keys: SendInput scancodes to the raised game window (default),\n"
     "                               &mode=graph (into our claims only), &mode=game (game's window\n"
@@ -661,6 +755,33 @@ std::string Route(const Request& req, int& status)
         const std::string cls = QueryParam(req.query, "class"), path = QueryParam(req.query, "path");
         const int limit = static_cast<int>(QueryInt(req.query, "limit", 200));
         return OnGameThread([cls, path, limit] { return DevHost::Objects(cls, path, limit); });
+    }
+    if (req.path == "/floor") {
+        auto f = [&](const char* k, float d) {
+            const std::string v = QueryParam(req.query, k);
+            return v.empty() ? d : std::strtof(v.c_str(), nullptr);
+        };
+        const World::Vec a{f("ax", 0), f("ay", 0), f("z", 0)}, b{f("bx", 0), f("by", 0), f("z", 0)};
+        const int n = std::clamp(static_cast<int>(QueryInt(req.query, "n", 20)), 1, 200);
+        const float up = f("up", 600), down = f("down", 1200);
+        return OnGameThread([a, b, n, up, down] { return FloorProbe(a, b, n, up, down); });
+    }
+    if (req.path == "/gates") {
+        const float range = static_cast<float>(QueryInt(req.query, "range", 4000));
+        const bool haveTarget = !QueryParam(req.query, "x").empty();
+        const World::Vec target{std::strtof(QueryParam(req.query, "x").c_str(), nullptr),
+                                std::strtof(QueryParam(req.query, "y").c_str(), nullptr),
+                                std::strtof(QueryParam(req.query, "z").c_str(), nullptr)};
+        return OnGameThread([range, haveTarget, target] { return GatesText(range, haveTarget, target); });
+    }
+    if (req.path == "/plan") {
+        auto f = [&](const char* k, float d) {
+            const std::string v = QueryParam(req.query, k);
+            return v.empty() ? d : std::strtof(v.c_str(), nullptr);
+        };
+        const World::Vec goal{f("x", 0), f("y", 0), f("z", 0)};
+        const float reach = f("reach", 120);
+        return OnGameThread([goal, reach] { return GridPlan(goal, reach); });
     }
     if (req.path == "/flash") {
         const std::string handler = QueryParam(req.query, "handler"), paths = QueryParam(req.query, "path");

@@ -49,9 +49,35 @@ long long Key(int x, int y, int zb)
 
 int Bucket(float z) { return static_cast<int>(std::floor(z / kZBucket)); }
 
+// Box goal (a streaming volume): reached once the pawn centre is this far inside it.
+constexpr float kBoxInset = 40.f;
+bool gBoxGoal = false;
+World::Vec gBoxExtent;
+
+// The goal point nearest to `p`: the point goal itself, or `p` clamped into the box.
+World::Vec Nearest(const World::Vec& p)
+{
+    if (!gBoxGoal)
+        return gGoal;
+    auto clamp = [](float v, float c, float e) { return std::clamp(v, c - e, c + e); };
+    float ix = std::max(0.f, gBoxExtent.x - kBoxInset), iy = std::max(0.f, gBoxExtent.y - kBoxInset);
+    return {clamp(p.x, gGoal.x, ix), clamp(p.y, gGoal.y, iy), clamp(p.z, gGoal.z, gBoxExtent.z)};
+}
+
 float Heuristic(const World::Vec& floor)
 {
-    return Geo::Dist2D(floor, gGoal) + 0.5f * std::fabs(floor.z + gShape.halfHeight - gGoal.z);
+    World::Vec centre{floor.x, floor.y, floor.z + gShape.halfHeight};
+    World::Vec g = Nearest(centre);
+    return Geo::Dist2D(floor, g) + 0.5f * std::fabs(centre.z - g.z);
+}
+
+bool Reached(const World::Vec& floor)
+{
+    World::Vec centre{floor.x, floor.y, floor.z + gShape.halfHeight};
+    World::Vec g = Nearest(centre);
+    if (gBoxGoal)
+        return Geo::Dist2D(centre, g) < 1.f && std::fabs(centre.z - g.z) < 1.f;
+    return Geo::Dist2D(floor, g) <= gReach && std::fabs(centre.z - g.z) < kGoalHeight;
 }
 
 // The floor under (x, y) within a step up or a short step down of `fromFloor`. False for a hole,
@@ -146,8 +172,10 @@ void Finish(bool reached)
         gStatus = Status::Found;
     else
         gStatus = gPath.empty() ? Status::Failed : Status::Partial;
-    LOG_INFO("NavGrid: %s after %d expansions, %zu raw cells, %zu legs",
-             reached ? "found" : (gPath.empty() ? "failed" : "partial"), gExpansions, raw.size(), gPath.size());
+    const World::Vec& end = gNodes[gBest].p;
+    LOG_INFO("NavGrid: %s after %d expansions, %zu raw cells, %zu legs, ending at (%.0f, %.0f, %.0f)",
+             reached ? "found" : (gPath.empty() ? "failed" : "partial"), gExpansions, raw.size(), gPath.size(), end.x,
+             end.y, end.z);
     gOpen = {};
     gIndex.clear();
     gProbe.clear();
@@ -155,12 +183,23 @@ void Finish(bool reached)
 
 } // namespace
 
+void BeginBox(const World::Vec& from, const World::Vec& centre, const World::Vec& extent)
+{
+    Begin(from, centre, 0.f);
+    gBoxGoal = true;
+    gBoxExtent = extent;
+    gBestH = Heuristic(gNodes[0].p);
+    gOpen = {};
+    gOpen.push({gBestH, 0});
+}
+
 void Begin(const World::Vec& from, const World::Vec& goal, float reach)
 {
     Cancel();
     World::Shape(gShape);
     gGoal = goal;
     gReach = reach;
+    gBoxGoal = false;
     Node start;
     start.p = {from.x, from.y, from.z - gShape.halfHeight};
     // The real floor under the pawn: its centre minus the cylinder's half height is only a guess.
@@ -203,7 +242,7 @@ Status Step(int traceBudget)
             gBestH = h;
             gBest = i;
         }
-        if (Geo::Dist2D(p, gGoal) <= gReach && std::fabs(p.z + gShape.halfHeight - gGoal.z) < kGoalHeight) {
+        if (Reached(p)) {
             gBest = i;
             Finish(true);
             return gStatus;
@@ -252,6 +291,14 @@ Status Step(int traceBudget)
 }
 
 const std::vector<World::Vec>& Path() { return gPath; }
+
+bool ClearBetween(const World::Vec& fromCentre, const World::Vec& toCentre)
+{
+    World::Shape(gShape);
+    World::Vec a{fromCentre.x, fromCentre.y, fromCentre.z - gShape.halfHeight};
+    World::Vec b{toCentre.x, toCentre.y, toCentre.z - gShape.halfHeight};
+    return Clear(a, b);
+}
 
 void Cancel()
 {

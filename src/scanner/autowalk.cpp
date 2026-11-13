@@ -24,7 +24,8 @@ namespace AutoWalk {
 
 namespace {
 
-constexpr float kWaypointReach = 110.f;    // 2D distance at which a route point counts as passed
+constexpr float kWaypointReach = 110.f;    // 2D distance at which a route point counts as passed...
+constexpr float kWaypointClose = 40.f;     // ...if the next is in the clear; this close, always
 constexpr float kArriveReach = 160.f;      // 2D distance to the goal that counts as arrived
 constexpr float kArriveHeight = 220.f;     // ...if also within this height
 constexpr float kRetargetMove = 300.f;     // a moving target this far from the planned goal: re-plan
@@ -39,6 +40,8 @@ constexpr float kControlNear = 1500.f;     // its control panel is within 15 m o
 constexpr int kTurnPerFrame = 1100;        // view turn cap, Unreal yaw units (~6 degrees)
 constexpr float kInputDeadzone = 0.1f;
 constexpr int kGridTracesPerTick = 300;
+constexpr ULONGLONG kGateWaitMs = 6000;    // inside a streaming volume: how long to wait for its chunks
+constexpr ULONGLONG kGateCheckMs = 200;
 
 enum class Phase { Idle, Planning, Walking };
 
@@ -54,6 +57,14 @@ int gLegs = 0;
 ULONGLONG gProgressAt = 0;
 ULONGLONG gPlannedAt = 0;
 World::Vec gProgressPos;
+
+// The goal sits in a part of the level that is streamed out (no collision: the grid cannot see
+// it). Walk into the streaming volume that shows it (stairwell, corridor), wait for the chunks,
+// then plan the rest.
+bool gGating = false;
+World::StreamGate gGate;
+ULONGLONG gGateWaitAt = 0;  // 0 = still walking to the gate
+ULONGLONG gGateCheckAt = 0;
 
 const char* DirectionWord(const World::PlayerView& pv, const World::Vec& to)
 {
@@ -85,6 +96,10 @@ void BeginWalking(const World::PlayerView& pv, const World::Vec& goal)
     gPhase = Phase::Walking;
     gPlannedAt = GetTickCount64();
     ResetProgress(pv.pos);
+    std::string pts;
+    for (const World::Vec& p : gRoute)
+        pts += " (" + std::to_string(static_cast<int>(p.x)) + "," + std::to_string(static_cast<int>(p.y)) + ")";
+    LOG_INFO("AutoWalk: walking from (%.0f,%.0f) via%s", pv.pos.x, pv.pos.y, pts.c_str());
     if (gAnnounce) {
         int m = Geo::Meters(Geo::Dist3D(pv.pos, goal));
         Speech::Speak(gPartial ? Vocab::WalkingPartWay(gTarget.name, m) : Vocab::WalkingTo(gTarget.name, m), true);
@@ -192,6 +207,26 @@ void Plan(const World::PlayerView& pv, const World::Vec& goal, bool useNodes)
     gNext = 0;
     gPartial = false;
     gPlannedAt = GetTickCount64();
+    gGating = false;
+    World::StreamGate gate;
+    if (World::GateToward(pv.pos, goal, gate)) {
+        gGating = true;
+        gGate = std::move(gate);
+        gGateWaitAt = 0;
+        std::string chunks;
+        for (const std::string& c : gGate.missing)
+            chunks += " " + c;
+        LOG_INFO("AutoWalk: %s is streamed out (%s ); via the streaming volume at (%.0f, %.0f, %.0f)",
+                 gTarget.name.c_str(), chunks.c_str(), gGate.centre.x, gGate.centre.y, gGate.centre.z);
+        if (World::InGate(gGate, pv.pos)) {
+            gRoute.push_back(pv.pos); // already inside: just wait for the chunks
+            BeginWalking(pv, goal);
+            return;
+        }
+        NavGrid::BeginBox(pv.pos, gGate.centre, gGate.extent);
+        gPhase = Phase::Planning;
+        return;
+    }
     if (World::DirectlyReachable(gTarget.actor, gTarget.index, goal)) {
         LOG_INFO("AutoWalk: direct path to %s", gTarget.name.c_str());
         gRoute.push_back(goal);
@@ -240,16 +275,45 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     }
 
     ULONGLONG now = GetTickCount64();
-    if (!gPartial && Geo::Dist2D(gRoute.back(), goal) > kRetargetMove && now - gPlannedAt > kReplanGapMs) {
+    if (gGating) {
+        if (now - gGateCheckAt >= kGateCheckMs) {
+            gGateCheckAt = now;
+            if (World::ChunksVisible(gGate.missing)) {
+                LOG_INFO("AutoWalk: streamed in, planning on to %s", gTarget.name.c_str());
+                ResetProgress(pv.pos);
+                Plan(pv, goal, true);
+                return false;
+            }
+        }
+        // Inside the volume (or at the end of the route into it): stand and wait.
+        bool routeDone = gNext + 1 >= gRoute.size() && Geo::Dist2D(pv.pos, gRoute.back()) < kWaypointClose;
+        if (World::InGate(gGate, pv.pos, -kWaypointClose) || routeDone) {
+            if (!gGateWaitAt)
+                gGateWaitAt = now;
+            ResetProgress(pv.pos);
+            if (now - gGateWaitAt > kGateWaitMs) {
+                LOG_INFO("AutoWalk: the streaming volume did not stream the chunks in");
+                GiveUp(pv, goal, false);
+            }
+            return false;
+        }
+    }
+    if (!gGating && !gPartial && Geo::Dist2D(gRoute.back(), goal) > kRetargetMove && now - gPlannedAt > kReplanGapMs) {
         LOG_INFO("AutoWalk: target moved, re-planning");
         Plan(pv, goal, true);
         return false;
     }
-    if (!gPartial)
+    if (!gPartial && !gGating)
         gRoute.back() = goal;
 
-    while (gNext + 1 < gRoute.size() && Geo::Dist2D(pv.pos, gRoute[gNext]) < kWaypointReach)
+    // A point counts as passed once it is close AND the way on to the next one is open from here;
+    // otherwise it is a corner to round first (cutting it walks into the wall it routes around).
+    while (gNext + 1 < gRoute.size()) {
+        float d = Geo::Dist2D(pv.pos, gRoute[gNext]);
+        if (d >= kWaypointReach || (d >= kWaypointClose && !NavGrid::ClearBetween(pv.pos, gRoute[gNext + 1])))
+            break;
         gNext++;
+    }
     const World::Vec& aim = gRoute[gNext];
     bool finalLeg = gNext + 1 == gRoute.size();
 
@@ -311,10 +375,12 @@ void PumpPlanner()
     if (st == NavGrid::Status::Found || st == NavGrid::Status::Partial) {
         gRoute = NavGrid::Path();
         gPartial = st == NavGrid::Status::Partial;
-        if (!gPartial)
+        if (!gPartial && !gGating)
             gRoute.push_back(goal);
+        if (gGating && gRoute.empty()) // the box was reached at once: the route is to stay put
+            gRoute.push_back(pv.pos);
         // A partial grid route that barely moves us is no route; try the AI route instead.
-        if (gPartial && !gTriedNodes && TryNodes(goal)) {
+        if (gPartial && !gGating && !gTriedNodes && TryNodes(goal)) {
             BeginWalking(pv, goal);
             return;
         }
@@ -323,7 +389,7 @@ void PumpPlanner()
             return;
         }
     }
-    if (!gTriedNodes && TryNodes(goal)) {
+    if (!gGating && !gTriedNodes && TryNodes(goal)) {
         BeginWalking(pv, goal);
         return;
     }
@@ -368,6 +434,7 @@ void Stop(const char* say)
 {
     bool was = gPhase != Phase::Idle;
     gPhase = Phase::Idle;
+    gGating = false;
     gRoute.clear();
     NavGrid::Cancel();
     if (was)
