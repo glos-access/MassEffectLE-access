@@ -116,8 +116,9 @@ John Shepard), Enter ×3 (name, profile, confirm); options page End, Enter (OK).
 and on gender (cond 143 = bool 4639 `PlayerIsFemale`); `BioAutoConditionals.F146/F148/F143`.
 Different lines, speakers and length per branch, so all 9 origin × reputation combinations were
 captured. Compared (2026-11-13): only the voices differ; picture, music and ambience are the same
-in all 9 (37.76 s each), so they share one description (`me1le_opening_background_m`) that speaks
-only where no variant has dialogue (0-3.9 s and 35.6 s to the end). The flyby and title card do not vary. Default quick-start John Shepard =
+in all 9 (37.76 s each), so they share one description (`me1le_opening_background`) that speaks
+only where no variant has dialogue (0-3.9 s and 35.6 s to the end). It describes the planet and
+not Shepard, so it serves female Shepard too: no female capture is described. The flyby and title card do not vary. Default quick-start John Shepard =
 Earthborn + Sole Survivor. Variants: `/plot?kind=int&id=1&set=N` and `id=2` during the flyby,
 before the dialogue starts (the conditions are evaluated as each line is chosen).
 
@@ -187,7 +188,6 @@ game's sound engine (LE1 renders through ISACT, not Wwise).
 - **Variants:** an anchor can pick its clip from the game state. The opening's background clips
   start 0.67 s (game time) after the Earth-card Matinee's camera `CameraActor_0` starts (same in
   all 9 captures; the one 5.6 s outlier in wall-clock time is a loading hitch). One narration
-  serves all origin × reputation branches; bool 4639 picks `_m` or `_f` (Shepard is on screen; no
-  female narration yet). A missing narration file plays nothing.
+  serves every origin × reputation × gender branch. A missing narration file plays nothing.
 - **To verify in the game:** that `CameraActor_0` is in `BIOA_NOR10_13_LAY` (from the Kismet:
   `Camera_01` of the 38 s Earth-card Interp); `LE1Access.log` shows `AD: anchor ...` when it matches.

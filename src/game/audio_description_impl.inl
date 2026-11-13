@@ -14,39 +14,9 @@ namespace AudioDescription {
 
 namespace {
 
-UBioGlobalVariableTable* Plots(AWorldInfo* world)
-{
-    if (!world || !world->IsA(ABioWorldInfo::StaticClass()))
-        return nullptr;
-    ABioWorldInfo_execGetGlobalVariables_Parms p{};
-    if (!GameUI::Call(world, "Function SFXGame.BioWorldInfo.GetGlobalVariables", &p))
-        return nullptr;
-    return p.ReturnValue;
-}
-
-bool PlotBool(AWorldInfo* world, int index)
-{
-    UBioGlobalVariableTable* table = Plots(world);
-    if (!table)
-        return false;
-    UBioGlobalVariableTable_execGetBool_Parms g{};
-    g.nIndex = index;
-    GameUI::Call(table, "Function SFXGame.BioGlobalVariableTable.GetBool", &g);
-    return g.ReturnValue != 0;
-}
-
-// nor10_backgrounds_dlg branches on origin (global int 1) x reputation (int 2), but only its voices
-// do: the 9 male captures have the same picture, music and ambience (frame and sample compared),
-// so one description serves them all. Its narration speaks only where none of the 9 dialogues
-// does (0-3.9 s, 35.6 s on). Shepard is on screen, so gender (bool 4639) picks the clip.
-std::string OpeningBackground(AWorldInfo* world)
-{
-    return PlotBool(world, 4639) ? "me1le_opening_background_f" : "me1le_opening_background_m";
-}
-
 struct Anchor {
     const char* clip;      // narration file, LE1Access/AD/<clip>.wav (or nullptr: see variant)
-    std::string (*variant)(AWorldInfo*);  // picks the clip from the game state
+    std::string (*variant)(AWorldInfo*);  // picks the clip from the game state (squad variants)
     const char* function;  // event that starts the clip
     const char* actor;     // the event's object name
     const char* package;   // outermost package of that object (the streamed level)
@@ -57,8 +27,12 @@ struct Anchor {
 // carries the background dialogue; its clips start at the first shot after the loading screen,
 // 0.67 s after that Matinee starts (all 9 captures). The intro-text card's Matinee (CameraActor_1)
 // is the cut to the shared Normandy part (export_opening.py CUT_EVENT).
+// nor10_backgrounds_dlg branches on origin x reputation x gender, but only its voices do: the 9
+// male captures have the same picture, music and ambience (frame and sample compared). One
+// description serves every branch, female included: it speaks only where no dialogue does
+// (0-3.9 s, 35.6 s on) and describes the planet, not Shepard.
 const Anchor kAnchors[] = {
-    {nullptr, OpeningBackground, "Function Engine.Actor.InterpolationStarted", "CameraActor_0", "BIOA_NOR10_13_LAY", 0.67},
+    {"me1le_opening_background", nullptr, "Function Engine.Actor.InterpolationStarted", "CameraActor_0", "BIOA_NOR10_13_LAY", 0.67},
     {"me1le_opening_normandy", nullptr, "Function Engine.Actor.InterpolationStarted", "CameraActor_1", "BIOA_NOR10_13_LAY", 0.0},
 };
 
