@@ -720,29 +720,34 @@ float BoxDistance(const StreamGate& g, const Vec& p)
 
 } // namespace
 
-bool GateToward(const Vec& from, const Vec& p, StreamGate& out)
+std::vector<StreamGate> GatesToward(const Vec& from, const Vec& p)
 {
+    std::vector<StreamGate> out;
     // Streamed out = no solid floor under the point (its chunk has no collision while hidden).
     if (Trace({p.x, p.y, p.z + kFloorAbove}, {p.x, p.y, p.z - kFloorBelow}, {0, 0, 0}, false).blocked)
-        return false;
+        return out;
     // A gate loads missing geometry and spans both heights: a stairwell between two decks, or a
     // corridor's volume on one floor. Least detour first; one the player stands in, before all.
     auto spans = [](const StreamGate& g, float z) { return std::fabs(z - g.centre.z) <= g.extent.z + kGateZSlack; };
-    float bestCost = 0;
-    const StreamGate* best = nullptr;
-    std::vector<StreamGate> gates = StreamGates();
-    for (const StreamGate& g : gates) {
+    std::vector<std::pair<float, StreamGate>> ranked;
+    for (StreamGate& g : StreamGates()) {
         if (g.missing.empty() || !spans(g, from.z) || !spans(g, p.z))
             continue;
         float cost = InGate(g, from) ? -1.f : BoxDistance(g, from) + BoxDistance(g, p);
-        if (!best || cost < bestCost) {
-            best = &g;
-            bestCost = cost;
-        }
+        ranked.emplace_back(cost, std::move(g));
     }
-    if (!best)
+    std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto& r : ranked)
+        out.push_back(std::move(r.second));
+    return out;
+}
+
+bool GateToward(const Vec& from, const Vec& p, StreamGate& out)
+{
+    std::vector<StreamGate> gates = GatesToward(from, p);
+    if (gates.empty())
         return false;
-    out = *best;
+    out = std::move(gates.front());
     return true;
 }
 

@@ -72,8 +72,10 @@ World::Vec gProgressPos;
 // The goal sits in a part of the level that is streamed out (no collision: the grid cannot see
 // it). Walk into the streaming volume that shows it (stairwell, corridor), wait for the chunks,
 // then plan the rest.
+// The candidates come best first; one the grid cannot reach (behind a wall) gives way to the next.
 bool gGating = false;
 World::StreamGate gGate;
+std::vector<World::StreamGate> gGates; // candidates after gGate, best first
 ULONGLONG gGateWaitAt = 0;  // 0 = still walking to the gate
 ULONGLONG gGateCheckAt = 0;
 
@@ -278,6 +280,28 @@ bool TryNodes(const World::Vec& goal)
     return true;
 }
 
+// Head for gate gGates.front() (taken off the list): wait if already inside, else plan into its box.
+void BeginGate(const World::PlayerView& pv, const World::Vec& goal)
+{
+    gGating = true;
+    gGate = std::move(gGates.front());
+    gGates.erase(gGates.begin());
+    gGateWaitAt = 0;
+    std::string chunks;
+    for (const std::string& c : gGate.missing)
+        chunks += " " + c;
+    LOG_INFO("AutoWalk: %s is streamed out (%s ); via the streaming volume at (%.0f, %.0f, %.0f), %zu more to try",
+             gTarget.name.c_str(), chunks.c_str(), gGate.centre.x, gGate.centre.y, gGate.centre.z, gGates.size());
+    if (World::InGate(gGate, pv.pos)) {
+        gRoute.clear();
+        gRoute.push_back(pv.pos); // already inside: just wait for the chunks
+        BeginWalking(pv, goal);
+        return;
+    }
+    NavGrid::BeginBox(pv.pos, gGate.centre, gGate.extent);
+    gPhase = Phase::Planning;
+}
+
 void BeginGrid(const World::PlayerView& pv, const World::Vec& goal)
 {
     NavGrid::Begin(pv.pos, goal, kArriveReach - 40.f);
@@ -294,23 +318,9 @@ void Plan(const World::PlayerView& pv, const World::Vec& goal, bool useNodes)
     gPartial = false;
     gPlannedAt = GetTickCount64();
     gGating = false;
-    World::StreamGate gate;
-    if (World::GateToward(pv.pos, goal, gate)) {
-        gGating = true;
-        gGate = std::move(gate);
-        gGateWaitAt = 0;
-        std::string chunks;
-        for (const std::string& c : gGate.missing)
-            chunks += " " + c;
-        LOG_INFO("AutoWalk: %s is streamed out (%s ); via the streaming volume at (%.0f, %.0f, %.0f)",
-                 gTarget.name.c_str(), chunks.c_str(), gGate.centre.x, gGate.centre.y, gGate.centre.z);
-        if (World::InGate(gGate, pv.pos)) {
-            gRoute.push_back(pv.pos); // already inside: just wait for the chunks
-            BeginWalking(pv, goal);
-            return;
-        }
-        NavGrid::BeginBox(pv.pos, gGate.centre, gGate.extent);
-        gPhase = Phase::Planning;
+    gGates = World::GatesToward(pv.pos, goal);
+    if (!gGates.empty()) {
+        BeginGate(pv, goal);
         return;
     }
     if (World::DirectlyReachable(gTarget.actor, gTarget.index, goal)) {
@@ -481,6 +491,13 @@ void PumpPlanner()
         Stop(Vocab::WalkTargetGone);
         return;
     }
+    // This gate is out of reach (the search ran out inside walls before its box): try the next.
+    if (gGating && st != NavGrid::Status::Found && !gGates.empty()) {
+        LOG_INFO("AutoWalk: the streaming volume at (%.0f, %.0f, %.0f) is out of reach, trying the next",
+                 gGate.centre.x, gGate.centre.y, gGate.centre.z);
+        BeginGate(pv, goal);
+        return;
+    }
     if (st == NavGrid::Status::Found || st == NavGrid::Status::Partial) {
         gRoute = NavGrid::Path();
         gPartial = st == NavGrid::Status::Partial;
@@ -611,6 +628,7 @@ void Stop(const char* say)
     bool was = gPhase != Phase::Idle;
     gPhase = Phase::Idle;
     gGating = false;
+    gGates.clear();
     gLift = Lift::None;
     gRoute.clear();
     NavGrid::Cancel();

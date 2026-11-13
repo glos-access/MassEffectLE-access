@@ -138,10 +138,12 @@ struct StreamGate {
 /// Every streaming volume in the world.
 std::vector<StreamGate> StreamGates();
 
-/// The volume to walk into first when `p` is streamed out (inside a volume whose live state shows
-/// chunks that are not visible now): the nearest other volume that shows the most of those chunks
-/// and spans the height of `from` (so it can be walked into from here). False when `p` is not
-/// streamed out or no such volume exists.
+/// The volumes to walk into first when `p` is streamed out: those that stream in missing chunks and
+/// span the heights of both `from` and `p`, least straight-line detour first (one the player stands
+/// in before all). The nearest by straight line can sit behind a wall, so the walker tries them in
+/// order. Empty when `p` is not streamed out or no such volume exists.
+std::vector<StreamGate> GatesToward(const Vec& from, const Vec& p);
+/// The first of GatesToward. False when there is none.
 bool GateToward(const Vec& from, const Vec& p, StreamGate& out);
 
 /// Are all these chunks (StreamGate::missing) visible now? Cheap: reads only the streaming levels.
