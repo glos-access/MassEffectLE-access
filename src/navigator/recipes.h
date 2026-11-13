@@ -35,7 +35,11 @@ extern const Recipe kJournalRecipe;   // GUI_SF_Journal.PC_Journal (BioSFHandler
 
 extern const Recipe kLootRecipe;      // GUI_SF_Loot.PC_Loot (BioSFHandler_Loot) — docs/surfaces/loot.md
 
-constexpr std::size_t kRecipeCount = 10;
+// ---- skill game (recipes/skill_game.cpp) — docs/surfaces/skill-game.md ----
+extern const Recipe kSkillGameRecipe;       // GUI_SF_SkillGame.PCMiniGame pre-game box (BioSkillGame_PCHandler)
+extern const Recipe kSkillGameResultRecipe; // its "Bypass Succeeded / Failed" banner
+
+constexpr std::size_t kRecipeCount = 12;
 
 } // namespace Recipes
 } // namespace Navigator

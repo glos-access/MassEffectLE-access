@@ -82,6 +82,9 @@ const Recipe* const kRecipes[] = {
     &kJournalRecipe,
     // Loot opens over the world (or the inventory); its salvage Yes/No is a message box above.
     &kLootRecipe,
+    // The skill game opens over the world (the "low omni-gel" notice is a message box above).
+    &kSkillGameRecipe,
+    &kSkillGameResultRecipe,
     &kPauseMenuRecipe,
     &kMainMenuRecipe,
     &kOptionsRecipe,
