@@ -127,3 +127,7 @@ rec-status:
 # Export a capture to the service format: just rec-export opening [from] [to] (seconds or mark names).
 rec-export name from="" to="":
     python tools/capture_export.py "{{ capture_dir }}/{{ name }}" {{ if from != "" { "--from " + from } else { "" } }} {{ if to != "" { "--to " + to } else { "" } }}
+
+# Install the AD service's narration (Z:/LE1Capture/ad) into the game's ASI folder for the mod.
+ad-install:
+    python tools/build_ad.py --dest "{{ win64 }}/ASI"

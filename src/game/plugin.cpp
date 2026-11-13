@@ -17,6 +17,7 @@
 // are already defined above with their intended packing; reset to the compiler default for ours.
 #pragma pack()
 
+#include "ad_player.h"
 #include "input_arbiter.h"
 #include "crash_log.h"
 #include "log.h"
@@ -29,6 +30,8 @@
 #include <unordered_set>
 
 #define MYHOOK "LE1Access_"
+
+namespace AudioDescription { void OnTick(); }  // audio_description_impl.inl, included below
 
 // SPI v3 minimum: every LEBinkProxy that M3 has shipped since 2022 accepts it; v4 only appends.
 SPI_PLUGINSIDE_SUPPORT(L"LE1Access", L"alex19EP", L"" LE1ACCESS_VERSION, SPI_GAME_LE1, SPI_VERSION_ANY);
@@ -87,6 +90,7 @@ void GameTick()
         InputArbiter::OnTick();
         Navigator::OnTick();
         Subtitles::OnTick();
+        AudioDescription::OnTick();
     } catch (const std::exception& e) {
         LOG_ERROR("Game tick exception: %s", e.what());
     } catch (...) {
@@ -103,6 +107,7 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 #include "game_ui_impl.inl"
 #include "dev_host_impl.inl"
 #include "cinematic_text_impl.inl"
+#include "audio_description_impl.inl"
 
 namespace {
 
@@ -117,6 +122,7 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 #endif
     GameUI::ObserveEvent(Context, Function);
     CinematicText::ObserveEvent(Context, Function);
+    AudioDescription::ObserveEvent(Context, Function);
     ResolveTickFunction();
     ProcessEvent_orig(Context, Function, Parms, Result);
 #ifdef LE1ACCESS_DEVSERVER
@@ -152,6 +158,7 @@ SPI_IMPLEMENT_ATTACH
 
     if (Speech::Init())
         Speech::Speak(Vocab::Loaded);
+    AdPlayer::Init();
 
 #ifdef LE1ACCESS_DEVSERVER
     {
@@ -180,6 +187,7 @@ SPI_IMPLEMENT_DETACH
     DevServer::Stop();
 #endif
     InputArbiter::Shutdown();
+    AdPlayer::Shutdown();
     Speech::Shutdown();
     CrashLog::Uninstall();
     Log::Shutdown();

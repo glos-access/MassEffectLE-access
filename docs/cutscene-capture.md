@@ -142,29 +142,38 @@ From any loaded save (`/status` shows a world and a pawn):
 - Squad: how the party is set without the squad-selection UI (plot + `BioSeqAct_SpawnHenchman`?).
 - Endgame scenes depend on long chains of choices; they may need the most hand-written plot.
 
-## Audio-description player (planned; model: XCOM2 `src/movie_narration.cpp`)
+## Audio-description player (built: `src/ad_player.h`, `src/game/audio_description_impl.inl`)
 
-The service returns, per uploaded clip, a txt script and a narration audio track. In the game:
+Model: XCOM2 `src/movie_narration.cpp`, but on a WASAPI stream of the mod's own instead of the
+game's sound engine (LE1 renders through ISACT, not Wwise).
 
-- **Trigger:** the same engine moment the clip was cut at (opening: the first shot after the
-  loading screen; Normandy part: the intro-text camera `CameraActor_1` Interp start), so the
-  narration is in sync by construction.
-- **Variant:** read from the game state the recording used (opening: plot int 1 origin, int 2
-  reputation; later scenes: squad, Virmire survivor, ...), picking the matching track.
-- **Ducking of the game's audio under the narration is OPTIONAL** (user decision 2026-11-13): a
-  player setting, default to be decided when it is first heard. The mod has no settings file yet;
-  this is its first setting.
-- **Text script:** optionally spoken through the screen reader instead of the recorded audio, and
-  the timing reference for checks.
+- **What the service returns** per uploaded clip: `<clip> description script.txt` (lines
+  `MM:SS  text`, English), `<clip> description audio.m4a` (the narration alone, AAC 48 kHz, exactly
+  the clip's length, t0 = the clip's first frame) and `<clip> combined audio.m4a` (game + narration
+  remixed: the game audio re-levelled 0.25-1.8x per section, so it cannot be subtracted back; not
+  used). Kept in `Z:/LE1Capture/ad/`.
+- **Install:** `just ad-install` (`tools/build_ad.py`) silences the spans the mod covers itself
+  (`CUTS`) and writes 16-bit 48 kHz mono WAV to `<Win64>/ASI/LE1Access/AD/<clip>.wav`.
+- **Trigger:** the engine event the clip was cut at, matched by function, object name and the
+  object's level package (Normandy clip: `Actor.InterpolationStarted` on `CameraActor_1` in
+  `BIOA_NOR10_13_LAY`). Same event as the cut, so the narration lines up by construction.
+- **Clock:** every tick the trigger hands the player `WorldInfo.TimeSeconds` since the anchor. A
+  clock that stops changing (pause menu, loading hitch) holds the narration; drift over 0.25 s
+  moves it. The WorldInfo is re-checked through its GObjects slot every tick; a level change stops
+  the narration. Disabled while the dev recorder captures.
+- **Ducking is OPTIONAL** (user decision 2026-11-13). The narration stream has an audio session of
+  its own, so the game's sessions in this process can be lowered without lowering it. It acts only
+  while a passage speaks (RMS > -45 dBFS with 400 ms hang-over, starting 250 ms ahead, 250 ms
+  fades). The level Windows remembers for the game is saved to `LE1Access.duck` before a duck and
+  put back at the next start if the game crashed mid-duck.
+- **Settings:** `<Win64>/ASI/LE1Access.ini`, written with the defaults on first start:
+  `[AudioDescription] Enabled=1 Ducking=1 DuckLevel=50 Volume=100` (percent). Ducking is on by
+  default until the user has heard both.
 - **On-screen text is not narrated; the mod reads it.** The service describes in English and only
   paraphrases text it sees ("Russian text on black: in 2148 ..."). Text the game puts on screen
   comes from its string table, so the mod speaks it through the screen reader in the game's
   language (`src/game/cinematic_text_impl.inl`: `BioSeqAct_ShowIntroText` → strref 153106), and
-  the narration for that span is cut out (Normandy clip: script lines 00:00–00:15, the card ends
-  at 00:20 where the logo line starts).
-- **What the service returns** (first clip, 2026-11-13): `<clip> description script.txt` (lines
-  `MM:SS  text`, English) and `<clip> combined audio.m4a` (AAC 48 kHz stereo, same length as the
-  clip). The combined track has the game audio ducked and re-levelled (gain 0.25–1.8 against the
-  original, varying per section), so narration cannot be recovered by subtracting the game audio:
-  the player needs the narration-only track (`... narration.m4a`, as for XCOM2).
-- Files: `Z:\LE1Capture\ad\<clip name>.{txt,m4a}`.
+  the narration for that span is silenced (Normandy clip: script lines 00:00-00:15, 0-17.4 s; the
+  logo line starts at 18.0 s).
+- **Open:** a skipped cutscene (the Matinee jumps, the game clock does not) is not detected yet;
+  variants (background clips by plot int 1/2) are not wired until their narration exists.

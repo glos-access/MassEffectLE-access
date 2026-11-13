@@ -88,6 +88,7 @@ add_library(LE1Access SHARED
     src/speech.cpp
     src/input_arbiter.cpp
     src/subtitles.cpp
+    src/ad_player.cpp
     src/crash_log.cpp
     src/navigator/navigator.cpp
     src/navigator/recipes/shell.cpp
