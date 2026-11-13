@@ -6,8 +6,10 @@
 
 #include "world.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <unordered_set>
 
 namespace World {
 
@@ -138,6 +140,25 @@ void CollectLevels(ABioPlayerController* pc, std::vector<ULevelBase*>& out)
     }
 }
 
+// What the use key does to a character (SFXGameModeDefault.Used -> BioAiController.PlayerActivate):
+// fire its Kismet "On Player Activate" events, which start its conversation or bark. Activatable =
+// one such event is enabled, wired to something, and not used up. GetPlayerSelectable is NOT this:
+// it is false for Joker, who talks.
+bool HasLiveEvent(AActor* a, UClass* eventClass)
+{
+    for (int i = 0; i < a->GeneratedEvents.Count; i++) {
+        USequenceEvent* ev = a->GeneratedEvents.Data[i];
+        if (!ev || !ev->IsA(eventClass) || !ev->bEnabled)
+            continue;
+        if (ev->MaxTriggerCount > 0 && ev->TriggerCount >= ev->MaxTriggerCount)
+            continue;
+        for (int j = 0; j < ev->OutputLinks.Count; j++)
+            if (ev->OutputLinks.Data[j].Links.Count > 0)
+                return true;
+    }
+    return false;
+}
+
 void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector<Entity>& out)
 {
     Entity e;
@@ -162,6 +183,8 @@ void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector
             e.kind = Kind::Enemy;
         else
             e.kind = Kind::Person;
+        if (e.kind == Kind::Person)
+            e.usable = HasLiveEvent(a, UBioSeqEvt_OnPlayerActivate::StaticClass());
         out.push_back(std::move(e));
         return;
     }
@@ -264,14 +287,52 @@ std::vector<Entity> Census()
     ABioPawn* player = PlayerPawn();
     std::vector<ULevelBase*> levels;
     CollectLevels(pc, levels);
+    std::vector<AActor*> proxies;
     for (ULevelBase* level : levels) {
         for (int i = 0; i < level->Actors.Count; i++) {
             AActor* a = level->Actors.Data[i];
-            if (!a || !a->Class || a->bDeleteMe || a->bHidden || ::IsDefaultObject(a))
+            if (!a || !a->Class || a->bDeleteMe || ::IsDefaultObject(a))
                 continue;
+            if (a->bHidden) {
+                if (a->IsA(ABioArtPlaceable::StaticClass()) &&
+                    HasLiveEvent(a, UBioSeqEvt_ArtPlaceableUsed::StaticClass()))
+                    proxies.push_back(a);
+                continue;
+            }
             Classify(a, pc, player, out);
         }
     }
+    // A seated character the player talks to may have no use event of its own: the conversation
+    // hangs off an invisible usable placeable over its seat (Joker: BioInert "placu_joker"). Such a
+    // proxy makes the nearest person on it usable; the proxy itself is not listed.
+    constexpr float kProxyReach = 250.f;
+    for (AActor* proxy : proxies) {
+        Vec at = ToVec(proxy->Location);
+        Entity* best = nullptr;
+        float bestD = kProxyReach * kProxyReach;
+        for (Entity& e : out) {
+            if (e.kind != Kind::Person && e.kind != Kind::Squad)
+                continue;
+            float dx = e.pos.x - at.x, dy = e.pos.y - at.y, dz = e.pos.z - at.z;
+            float d = dx * dx + dy * dy + dz * dz;
+            if (d < bestD) {
+                bestD = d;
+                best = &e;
+            }
+        }
+        if (best && !best->usable) {
+            best->usable = true;
+            static std::unordered_set<int> sLogged;
+            if (sLogged.insert(best->index).second)
+                LOG_INFO("World: %s is usable through hidden %s (%.0f units away)", best->name.c_str(),
+                         proxy->GetFullName(false), std::sqrt(bestD));
+        }
+    }
+    // Background crew and guards nobody can talk to are clutter to a listener: only people the use
+    // key does something to are listed.
+    out.erase(std::remove_if(out.begin(), out.end(),
+                             [](const Entity& e) { return e.kind == Kind::Person && !e.usable; }),
+              out.end());
     return out;
 }
 

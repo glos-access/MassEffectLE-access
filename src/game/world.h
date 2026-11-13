@@ -36,6 +36,7 @@ struct Entity {
     Kind kind = Kind::Person;
     std::string name;   // the game's own display name (TLK resolved); may be empty
     std::string state;  // placeable FSM state name ("Locked", "Open", ...), empty if none
+    bool usable = false; // a person the player can select (the use reticle): talks or acts when used
     Vec pos;
 };
 
