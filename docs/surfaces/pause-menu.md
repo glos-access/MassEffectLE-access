@@ -21,9 +21,14 @@ Recipes: `src/navigator/recipes/ingame_menu.cpp` (`kPauseMenuRecipe`, `kSaveLoad
 - `m_nSelectedSegment`: the segment the arrow points at (last page opened).
 - After a press the movie sets `finished` and plays the flyout; `flyoutFinished` sends the command.
 
-Recipe: one list in wheel order (Map … Main Menu, then Resume, Photo Mode) plus the tip line as a
-second Tab stop. Focus write-back = `InvokeMethodArgs("buttonManager.tabSelectElement", id)`
-(hover sound + arrow animation); Enter = write-back, then Enter replayed to the movie.
+Recipe: one list in RING order (Map, Save, Load, Exit, Options, Main Menu, Equipment, Codex,
+Journal, Squad; then Resume, Photo Mode) plus the tip line as a second Tab stop. The wheel's
+selection is its arrow, `m_nSelectedSegment`, which the handler's `Update` re-aims every frame
+from its stick vector `vInput` (`setArrowPosition`, BrowserSegmentChange sound on change).
+Focus sets `vInput` toward the segment's angle (`GameUI::BrowserWheelAim`); Enter is the
+game's own Enter, which opens the segment under the arrow. The movie's arrow keys walk the ring
+spatially (Left/Right jump sides), so they are never replayed. Calling Flash with arguments
+(`InvokeMethodArgs("buttonManager.tabSelectElement", id)`) did nothing in game.
 
 ## Save / load
 
@@ -46,6 +51,6 @@ second Tab stop. Focus write-back = `InvokeMethodArgs("buttonManager.tabSelectEl
   `switchOnPress` (load only), `ExitBtn` `exitOnPress`. Overwrite / delete / load confirmations are
   message boxes (TLK 147163, 153187, 152355).
 
-Recipe: list stop (name + location; Space = right pane), buttons stop. Write-back =
-`InvokeMethodArgs("itemSlider.setActive", i)` — synchronous, so Enter (`saveLoadOnPress`) always
-acts on the slot just spoken.
+Recipe: list stop (name + location; Space = right pane), buttons stop. Moves are replayed Up/Down
+(GameList; the list is linear, so this is exactly the keyboard path). Enter is deferred until
+`itemSlider.activeIndex` equals the spoken slot, then calls `saveLoadOnPress`.

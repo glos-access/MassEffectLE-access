@@ -233,24 +233,6 @@ void FlashInvoke(void* panel, const std::string& method)
     Call(panel, "Function Engine.BioSFPanel.InvokeMethod", &p);
 }
 
-void FlashInvokeInts(void* panel, const std::string& method, const std::vector<int>& args)
-{
-    // Borrowed like BorrowedFString: the native only reads the (const) argument array, and
-    // ProcessEvent never frees caller-owned parameters.
-    std::vector<FASParams> params(args.size());
-    for (size_t i = 0; i < args.size(); i++) {
-        params[i].nVar = args[i];
-        params[i].Type = 0; // ASParam_Integer
-    }
-    BorrowedFString name(method);
-    UBioSFPanel_execInvokeMethodArgs_Parms p{};
-    p.sMethodName = name.value;
-    p.lstArguments.Data = params.empty() ? nullptr : params.data();
-    p.lstArguments.Count = static_cast<int>(params.size());
-    p.lstArguments.Max = p.lstArguments.Count;
-    Call(panel, "Function Engine.BioSFPanel.InvokeMethodArgs", &p);
-}
-
 // ---- subtitles ----
 
 SubtitleInfo CurrentSubtitle()
@@ -327,6 +309,20 @@ void ConversationSelect(void* handler)
 {
     unsigned char none[8]{};
     Call(handler, "Function SFXGame.BioSFHandler_Conversation.SelectConversationSegment", none);
+}
+
+// ---- pause menu ----
+
+void BrowserWheelAim(void* handlerPtr, int degrees)
+{
+    auto* handler = static_cast<UBioSFHandler_BrowserWheel*>(handlerPtr);
+    if (!handler)
+        return;
+    // Update: angle = Rotator(vInput).Yaw in degrees = atan2(Y, X).
+    const float radians = static_cast<float>(degrees) * 3.14159265f / 180.f;
+    handler->vInput.X = std::cos(radians);
+    handler->vInput.Y = std::sin(radians);
+    handler->vInput.Z = 0.f;
 }
 
 // ---- script ----

@@ -9,6 +9,7 @@
 #include "log.h"
 #include "vocab.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,35 +23,36 @@ namespace {
 // ---- pause menu (BioSFHandler_BrowserWheel on GUI_SF_InGameGui.PC_MainWheel) ----
 //
 // Ten wheel segments (BUTTON00..09, the handler's lstPages 0..7 plus Exit and Main Menu) and two
-// PC buttons (Resume = ExitBtn, Photo Mode = PC_Photo), all elements of one PCActionButtonManager.
-// The movie's keyboard cursor is the manager's tabbed element; arrows move it spatially around
-// the wheel (its Directions table), which a list can't mirror with replayed arrows. So focus is
-// written back with buttonManager.tabSelectElement(id) — the call its own arrow handler makes,
-// with the hover sound and the arrow animation — and Enter is replayed to the movie, whose
-// listener presses the tabbed element exactly as a keyboard player's Enter does (a disabled
-// segment ignores it, silently, as in vanilla).
+// PC buttons (Resume = ExitBtn, Photo Mode = PC_Photo). The wheel's selection is its ARROW:
+// m_nSelectedSegment, set by setArrowPosition(degrees), which the handler's Update calls every
+// frame from its stick vector vInput. Focus aims that vector at the segment
+// (GameUI::BrowserWheelAim) — the same path a gamepad stick takes: the arrow turns, the vanilla
+// BrowserSegmentChange sound plays. Enter is the game's own Enter, which opens the segment under
+// the arrow (BrowserSelectMenu sound; guierror on a disabled one). No arrow keys are replayed:
+// the movie's own arrow keys walk the ring spatially (Left/Right jump sides).
+// Resume and Photo Mode are not on the ring: Enter calls their own closePress / photoPress.
 
 struct WheelItem {
-    const char* idVar; // the movie's element-id variable
     const char* mc;    // the button's movie clip
-    int segment;       // index into lstButtonStates; -1 = not a wheel segment
+    int segment;       // m_nSelectedSegment / lstButtonStates index; -1 = not on the ring
+    int degrees;       // the centre of the segment's setArrowPosition range
+    const char* press; // the button's own press function (off-ring buttons)
 };
 
-// Wheel order (lstArrowPositions descends 71°, 35°, 0°, … — one walk around the ring), then the
-// two buttons below it.
+// Ring order, from Map onward (setArrowPosition's ranges: 198-234 Map, 234-270 Save, …).
 constexpr WheelItem kWheel[] = {
-    {"BUTTON00", "map", 0},
-    {"BUTTON01", "save", 1},
-    {"BUTTON02", "squad", 2},
-    {"BUTTON03", "loadq", 3},
-    {"BUTTON04", "journal", 4},
-    {"BUTTON05", "codex", 5},
-    {"BUTTON06", "inventory", 6},
-    {"BUTTON07", "options", 7},
-    {"BUTTON08", "exit", 8},
-    {"BUTTON09", "menu", 9},
-    {"CLOSE", "ExitBtn", -1},
-    {"PHOTO", "PC_Photo", -1},
+    {"map", 0, 216, nullptr},
+    {"save", 1, 252, nullptr},
+    {"loadq", 3, 288, nullptr},
+    {"exit", 8, 323, nullptr},
+    {"options", 7, 0, nullptr},
+    {"menu", 9, 36, nullptr},
+    {"inventory", 6, 72, nullptr},
+    {"codex", 5, 108, nullptr},
+    {"journal", 4, 144, nullptr},
+    {"squad", 2, 180, nullptr},
+    {"ExitBtn", -1, 0, "closePress"},
+    {"PC_Photo", -1, 0, "photoPress"},
 };
 
 constexpr int kStateAlert = 1;
@@ -78,32 +80,28 @@ std::string WheelLabel(void* panel, const WheelItem& item)
 std::unique_ptr<GraphRender> BuildPauseMenu()
 {
     void* panel = gScreen;
-    if (GameUI::FlashInt(panel, "buttonManager.aElements.length") < 12)
+    void* handler = GameUI::FindPanelByHandler("BioSFHandler_BrowserWheel").handler;
+    if (!handler || GameUI::FlashInt(panel, "buttonManager.aElements.length") < 12)
         return nullptr; // movie still constructing
     if (GameUI::FlashBool(panel, "finished"))
         return nullptr; // a press is flying out; the next screen takes over
 
-    const int tabbed = GameUI::FlashInt(panel, "buttonManager.nElementHighlighted");
     const int arrowSegment = GameUI::FlashInt(panel, "m_nSelectedSegment");
 
     GraphBuilder b(&gState.Expanded);
     b.BeginStop("wheel");
-    bool startSet = false;
     for (const WheelItem& item : kWheel) {
         if (item.segment < 0 && !FlashVisible(panel, item.mc))
             continue;
-        const int id = GameUI::FlashInt(panel, item.idVar);
         std::string label = WheelLabel(panel, item);
         if (label.empty())
-            label = Vocab::UnnamedItem(id);
+            label = item.mc;
         const int state = item.segment >= 0
             ? GameUI::FlashInt(panel, FlashElement(panel, "lstButtonStates", item.segment))
             : 0;
 
         const std::string key = std::string("wheel/") + item.mc;
         ControlId cid = ControlId::Structural(key);
-        auto select = [panel, id]() { GameUI::FlashInvokeInts(panel, "buttonManager.tabSelectElement", {id}); };
-        gWriteBack[key] = select;
 
         NodeVtable vt;
         vt.Type = &ButtonType();
@@ -113,17 +111,23 @@ std::unique_ptr<GraphRender> BuildPauseMenu()
             vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Unavailable));
         else if (state == kStateAlert)
             vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::NewContent));
-        vt.OnActivate = [select]() {
-            select();
-            InputArbiter::InjectKey(VK_RETURN);
-        };
-
-        // Land where the movie's cursor is: its tabbed element, else the segment its arrow
-        // points at (the last page opened from the wheel).
-        if (!startSet && (tabbed >= 0 ? id == tabbed : item.segment == arrowSegment)) {
-            b.SetStart(cid);
-            startSet = true;
+        if (item.press) {
+            vt.OnActivate = [panel, press = item.press]() { GameUI::FlashInvoke(panel, press); };
+        } else {
+            const int degrees = item.degrees;
+            gWriteBack[key] = [handler, degrees]() { GameUI::BrowserWheelAim(handler, degrees); };
+            // Enter opens the segment under the arrow; only when the arrow is on ours, so a press
+            // racing the aim (it lands on the next Update) can't open the previous segment.
+            vt.OnActivate = [panel, handler, degrees, segment = item.segment]() {
+                GameUI::BrowserWheelAim(handler, degrees);
+                if (GameUI::FlashInt(panel, "m_nSelectedSegment") == segment)
+                    InputArbiter::InjectKey(VK_RETURN);
+            };
         }
+
+        // Land where the arrow points (the last page opened from the wheel).
+        if (item.segment >= 0 && item.segment == arrowSegment)
+            b.SetStart(cid);
         b.AddItem(std::move(cid), std::move(vt));
     }
 
@@ -154,28 +158,16 @@ std::string PauseMenuName()
 // One movie, three views: save list, load list, and (load only) the career list behind "Switch
 // Careers" (bSelectProfile). Every list is a PCItemSlider whose blocks are attached clips
 // contenthold0.content<i>; AddEntry / AddCharacterEntry store each slot's data on its block, and
-// the right pane shows the active block's. The slider's cursor is itemSlider.activeIndex, moved
-// with itemSlider.setActive(i) — what the movie's own Up/Down do (moveActive → setActive), with
-// the SaveLoadMove sound and the right-pane refresh — synchronously, so Enter can never act on a
-// slot other than the one just spoken. Enter and the four buttons call the movie's own press
-// functions (saveLoadOnPress, deleteOnPress, switchOnPress, exitOnPress); confirmations come up
-// as message boxes.
+// the right pane shows the active block's. The slider's cursor is itemSlider.activeIndex; the
+// movie's Up/Down (moveActive) move it with the SaveLoadMove sound — replayed through GameList.
+// Enter calls the movie's saveLoadOnPress, which acts on the ACTIVE slot, so it waits (checked
+// every build) until the game's cursor is on the slot that was spoken: a save or load must never
+// land on a neighbour because our keys were still in flight. The four buttons call the movie's
+// own press functions; confirmations come up as message boxes.
 
 std::string BlockPath(int index)
 {
     return "contenthold0.content" + std::to_string(index);
-}
-
-void SetSliderActive(void* panel, int index)
-{
-    if (GameUI::FlashInt(panel, "itemSlider.activeIndex") == index)
-        return;
-    GameUI::FlashInvokeInts(panel, "itemSlider.setActive", {index});
-    GameUI::FlashInvoke(panel, "CheckActivityX");
-    GameUI::FlashInvoke(panel, "CheckArrows");
-    const int now = GameUI::FlashInt(panel, "itemSlider.activeIndex");
-    if (now != index)
-        LOG_WARN("SaveLoad: setActive(%d) left the cursor at %d", index, now);
 }
 
 // "Title: value" for each right-pane field that has a value.
@@ -189,7 +181,7 @@ void AddField(std::string& out, void* panel, const std::string& title, const std
     out += t.empty() ? value : t + ": " + value;
 }
 
-// Space: the right pane, which shows the game's active slot (ours, after the synchronous move).
+// Space: the right pane, which shows the game's active slot.
 std::string RightPane(void* panel, bool profiles)
 {
     std::string out;
@@ -221,6 +213,14 @@ constexpr SaveLoadButton kSaveLoadButtons[] = {
     {"ExitBtn", "exitOnPress"},
 };
 
+// An Enter waiting for the game's cursor to reach its slot.
+struct PendingPress {
+    std::string key;
+    int index = -1;
+    uint64_t until = 0;
+};
+PendingPress gPendingPress;
+
 std::unique_ptr<GraphRender> BuildSaveLoad()
 {
     void* panel = gScreen;
@@ -234,16 +234,36 @@ std::unique_ptr<GraphRender> BuildSaveLoad()
     const std::string prefix = std::string(profiles ? "careers/" : load ? "load/" : "save/");
 
     static std::string sLastView;
-    static int sLastActive = -2;
     const std::string view = prefix + std::to_string(total);
     if (view != sLastView) {
         sLastView = view;
-        sLastActive = -2;
+        gPendingPress = {};
         LOG_INFO("SaveLoad: %s, %d slots, active %d, block 0 %s", prefix.c_str(), total, active,
             total > 0 && GameUI::FlashAvailable(panel, BlockPath(0)) ? "readable" : "NOT readable");
     }
 
+    // The slider can open with NO active slot (activeIndex -1: the save list holding only "new
+    // save"); vanilla selects one on the first Up/Down (moveActive: Up → slot 0). Do that once, so
+    // the game's cursor is somewhere known and Enter has a slot to act on.
+    static uint64_t sNudgeUntil = 0;
+    if (active < 0 && total > 0 && GetTickCount64() > sNudgeUntil) {
+        sNudgeUntil = GetTickCount64() + 500;
+        InputArbiter::InjectKey(VK_UP);
+    }
+
+    // A deferred Enter: press once the game's cursor is on the slot that was spoken.
+    if (!gPendingPress.key.empty()) {
+        if (GetTickCount64() > gPendingPress.until) {
+            LOG_WARN("SaveLoad: cursor never reached slot %d (at %d) — Enter dropped", gPendingPress.index, active);
+            gPendingPress = {};
+        } else if (active == gPendingPress.index && GameList::St().expectKey.empty()) {
+            gPendingPress = {};
+            GameUI::FlashInvoke(panel, "saveLoadOnPress");
+        }
+    }
+
     GraphBuilder b(&gState.Expanded);
+    GameList::Begin();
     std::string title = FlashText(panel, "LoadGame.text");
     b.PushContext(title.empty() ? (load ? Vocab::ScreenLoad : Vocab::ScreenSave) : title);
     b.BeginStop("list");
@@ -253,11 +273,6 @@ std::unique_ptr<GraphRender> BuildSaveLoad()
         if (label.empty())
             label = Vocab::UnnamedItem(i);
         const std::string key = prefix + std::to_string(i);
-        ControlId id = ControlId::Structural(key);
-        gWriteBack[key] = [panel, i]() {
-            SetSliderActive(panel, i);
-            sLastActive = i; // our move, not the game's: don't "follow" it
-        };
 
         NodeVtable vt;
         vt.Type = &ButtonType();
@@ -269,25 +284,18 @@ std::unique_ptr<GraphRender> BuildSaveLoad()
             if (!area.empty())
                 vt.Announcements.emplace_back(NodeAnnouncement::Static(area));
         }
-        vt.OnActivate = [panel, i]() {
-            SetSliderActive(panel, i);
-            GameUI::FlashInvoke(panel, "saveLoadOnPress");
-        };
+        vt.OnActivate = [key, i]() { gPendingPress = {key, i, GetTickCount64() + 2000}; };
         vt.OnTooltip = [panel, profiles]() {
+            if (!GameList::St().expectKey.empty())
+                return; // the right pane still shows the previous slot
             std::string text = RightPane(panel, profiles);
             if (!text.empty())
                 Speech::Speak(text, /*interrupt*/ true);
         };
-        if (i == active)
-            b.SetStart(id);
-        b.AddItem(std::move(id), std::move(vt));
+        GameList::AddRow(b, key, std::move(vt), i == active, 0);
     }
     if (total <= 0 && !profiles)
         b.AddLabel(ControlId::Structural(prefix + "empty"), []() -> std::string { return Vocab::EmptyList; });
-    // The game moved its cursor by itself (list rebuilt after a delete, a mouse hover): follow.
-    if (active >= 0 && active < total && active != sLastActive && sLastActive != -2)
-        gState.NextSuggestedMove = ControlId::Structural(prefix + std::to_string(active));
-    sLastActive = active;
     b.PopContext();
 
     b.BeginStop("buttons");

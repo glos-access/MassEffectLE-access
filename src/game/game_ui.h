@@ -58,9 +58,6 @@ std::string FlashString(void* panel, const std::string& path);
 int FlashInt(void* panel, const std::string& path);
 bool FlashBool(void* panel, const std::string& path);
 void FlashInvoke(void* panel, const std::string& method);
-/// InvokeMethodArgs with integer arguments. `method` may be a dotted path
-/// ("buttonManager.tabSelectElement"); it runs with that object as `this`.
-void FlashInvokeInts(void* panel, const std::string& method, const std::vector<int>& args);
 
 // ---- subtitles ----
 
@@ -100,6 +97,13 @@ void ConversationAim(void* handler, int slot);
 /// handler.SelectConversationSegment() — exactly a left click (SelectResponse): queue the reply
 /// under the arrow, or bring the wheel up early while a line plays.
 void ConversationSelect(void* handler);
+
+// ---- pause menu (docs/surfaces/pause-menu.md) ----
+
+/// Point the browser wheel handler's stick vector (vInput) at `degrees` (the movie's
+/// setArrowPosition angle). Its own Update turns the arrow there every frame and selects that
+/// segment, with the vanilla BrowserSegmentChange sound when the segment changes.
+void BrowserWheelAim(void* handler, int degrees);
 
 // ---- script ----
 
