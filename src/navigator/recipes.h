@@ -42,7 +42,10 @@ extern const Recipe kSkillGameResultRecipe; // its "Bypass Succeeded / Failed" b
 // ---- squad command (recipes/squad_command.cpp) — docs/surfaces/squad-command.md ----
 extern const Recipe kSquadCommandRecipe; // the PC HUD in GameMode_Command (Shift: powers, weapons, target)
 
-constexpr std::size_t kRecipeCount = 13;
+// ---- squad selection (recipes/party_select.cpp) — docs/surfaces/party-select.md ----
+extern const Recipe kPartySelectRecipe; // GUI_SF_PartySelect.PartySelect (BioSFHandler_PCPartySelection)
+
+constexpr std::size_t kRecipeCount = 14;
 
 } // namespace Recipes
 } // namespace Navigator

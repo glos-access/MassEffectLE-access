@@ -85,6 +85,8 @@ const Recipe* const kRecipes[] = {
     // The skill game opens over the world (the "low omni-gel" notice is a message box above).
     &kSkillGameRecipe,
     &kSkillGameResultRecipe,
+    // Squad selection opens over the world; its Confirm Yes/No is a message box above.
+    &kPartySelectRecipe,
     &kPauseMenuRecipe,
     &kMainMenuRecipe,
     &kOptionsRecipe,

@@ -59,6 +59,16 @@ inline constexpr const char* NewContent = "new";
 inline constexpr const char* ScreenJournal = "Journal";
 inline constexpr const char* Completed = "completed";
 inline constexpr const char* Selected = "selected";
+// Squad selection (recipes/party_select.cpp): states the movie shows as portrait art.
+inline constexpr const char* ScreenSquadSelection = "Squad selection";
+inline constexpr const char* InSquad = "in squad";
+inline constexpr const char* NotInSquad = "not in squad";
+inline constexpr const char* RequiredMember = "in squad, required";
+inline constexpr const char* UnknownMember = "Unknown";
+inline std::string Percent(int value)
+{
+    return std::to_string(value) + "%";
+}
 inline constexpr const char* PlotItemObtained = "obtained";
 inline constexpr const char* PlotItemMissing = "not obtained";
 // Fallback labels for wheel buttons whose text is baked into the movie.
