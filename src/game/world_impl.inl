@@ -525,6 +525,8 @@ namespace {
 std::string gRouteDiag = "no route searched yet";
 
 constexpr int kReachProscribed = 128; // ReachSpec reachFlags R_PROSCRIBED: never walk this link
+constexpr int kReachJump = 8 | 32;     // R_JUMP | R_HIGHJUMP: the player cannot jump in LE1
+constexpr float kFallPenalty = 4000.f; // a link that drops off a ledge: only when nothing else goes
 constexpr float kAnchorRange = 5000.f;
 constexpr int kAnchorTries = 16;
 constexpr float kTargetBody = 200.f; // a trace stopped this close to the point hit the target itself
@@ -534,8 +536,18 @@ struct NavGraph {
     std::vector<Vec> pos;
     std::vector<std::vector<std::pair<int, float>>> out; // (to, cost)
     std::vector<bool> hasIn;
-    int edges = 0;
+    int edges = 0, jumps = 0, falls = 0, special = 0;
 };
+
+// Links only a scripted move can take (mantle over cover, climb, ladder, teleport, cover swaps):
+// the player's walk cannot follow them.
+bool UnwalkableSpec(UReachSpec* spec)
+{
+    return spec->IsA(UMantleReachSpec::StaticClass()) || spec->IsA(UCeilingReachSpec::StaticClass()) ||
+           spec->IsA(UFloorToCeilingReachSpec::StaticClass()) || spec->IsA(UWallTransReachSpec::StaticClass()) ||
+           spec->IsA(UTeleportReachSpec::StaticClass()) || spec->IsA(ULadderReachSpec::StaticClass()) ||
+           spec->IsA(UCoverSlipReachSpec::StaticClass()) || spec->IsA(USwatTurnReachSpec::StaticClass());
+}
 
 void BuildNavGraph(ABioPlayerController* pc, float pawnRadius, NavGraph& g)
 {
@@ -561,6 +573,14 @@ void BuildNavGraph(ABioPlayerController* pc, float pawnRadius, NavGraph& g)
             UReachSpec* spec = n->PathList.Data[j];
             if (!spec || spec->bDisabled || (spec->reachFlags & kReachProscribed))
                 continue;
+            if (UnwalkableSpec(spec)) {
+                g.special++;
+                continue;
+            }
+            if (spec->reachFlags & kReachJump) {
+                g.jumps++;
+                continue;
+            }
             if (spec->CollisionRadius > 0 && spec->CollisionRadius + 1 < pawnRadius)
                 continue; // too narrow for the player
             AActor* endActor = spec->End.Actor;
@@ -577,6 +597,10 @@ void BuildNavGraph(ABioPlayerController* pc, float pawnRadius, NavGraph& g)
                                                      std::pow(g.pos[i].y - g.pos[it->second].y, 2.f) +
                                                      std::pow(g.pos[i].z - g.pos[it->second].z, 2.f));
             float extra = end->ExtraCost > 0 ? static_cast<float>(std::min(end->ExtraCost, 100000)) : 0.f;
+            if (spec->MaxLandingVelocity > 0) {
+                extra += kFallPenalty;
+                g.falls++;
+            }
             g.out[i].push_back({it->second, d + extra});
             g.hasIn[it->second] = true;
             g.edges++;
@@ -590,11 +614,22 @@ float Dist(const Vec& a, const Vec& b)
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-bool LineClear(const Vec& a, const Vec& b) { return !Trace(a, b, Vec{}, false).blocked; }
+// A pawn-sized box (its bottom lifted one step, so stairs pass) slides between two body-centre
+// points (the player's location, a path node's) without hitting the level. A thin line would see
+// over a wall's top edge to a node the player cannot walk to.
+bool BodyClear(const Vec& a, const Vec& b, const PawnShape& shape)
+{
+    float lift = shape.maxStep + 2.f;
+    float ez = std::max(10.f, shape.halfHeight - lift * 0.5f - 2.f);
+    float up = lift + ez - shape.halfHeight; // from the body centre to the lifted box's centre
+    Vec ext{shape.radius * 0.85f, shape.radius * 0.85f, ez};
+    return !Trace(Vec{a.x, a.y, a.z + up}, Vec{b.x, b.y, b.z + up}, ext, false).blocked;
+}
 
 // The nearest linked node a line trace sees from `at` (height counts double: a node a floor up or
 // down is not near). `leaving` = the node must have links out (the start), else links in (the goal).
-int AttachNode(const NavGraph& g, const Vec& at, bool leaving)
+// The start must be walkable to (`shape`): a box sweep, not a line.
+int AttachNode(const NavGraph& g, const Vec& at, bool leaving, const PawnShape& shape)
 {
     std::vector<std::pair<float, int>> cands;
     for (size_t i = 0; i < g.nodes.size(); i++) {
@@ -610,6 +645,11 @@ int AttachNode(const NavGraph& g, const Vec& at, bool leaving)
     // crate) still counts as in sight.
     for (size_t k = 0; k < cands.size() && k < static_cast<size_t>(kAnchorTries); k++) {
         const Vec& node = g.pos[cands[k].second];
+        if (leaving) {
+            if (BodyClear(at, node, shape))
+                return cands[k].second;
+            continue;
+        }
         TraceHit hit = Trace(node, at, Vec{}, false);
         if (!hit.blocked || Dist(hit.loc, at) < kTargetBody)
             return cands[k].second;
@@ -640,8 +680,8 @@ bool FindRoute(void* actor, int index, const Vec& point, std::vector<Vec>& out, 
     NavGraph g;
     BuildNavGraph(pc, shape.radius, g);
     char diag[256];
-    int s = AttachNode(g, from, true);
-    int t = AttachNode(g, goal, false);
+    int s = AttachNode(g, from, true, shape);
+    int t = AttachNode(g, goal, false, shape);
     auto name = [&](int i) { return i < 0 ? "none" : g.nodes[i]->GetName(); };
     if (s < 0) {
         snprintf(diag, sizeof(diag), "nodes=%zu links=%d start=%s goal=%s: no node in sight", g.nodes.size(), g.edges,
@@ -698,7 +738,7 @@ bool FindRoute(void* actor, int index, const Vec& point, std::vector<Vec>& out, 
     // the first few nodes in plain sight.
     size_t first = 0;
     for (size_t k = std::min<size_t>(chain.size(), 4); k-- > 1;)
-        if (LineClear(from, g.pos[chain[k]])) {
+        if (BodyClear(from, g.pos[chain[k]], shape)) {
             first = k;
             break;
         }
@@ -708,8 +748,26 @@ bool FindRoute(void* actor, int index, const Vec& point, std::vector<Vec>& out, 
         partial = false;
         out.push_back(goal);
     }
-    snprintf(diag, sizeof(diag), "nodes=%zu links=%d start=%s goal=%s expanded=%d route=%zu nodes%s", n, g.edges,
-             name(s), name(t), expanded, chain.size() - first, partial ? " (partial)" : "");
+    snprintf(diag, sizeof(diag), "nodes=%zu links=%d (jump %d, special %d skipped, fall %d) start=%s goal=%s expanded=%d route=%zu nodes%s",
+             n, g.edges, g.jumps, g.special, g.falls, name(s), name(t), expanded, chain.size() - first, partial ? " (partial)" : "");
+    std::string hops;
+    for (size_t k = first; k < chain.size(); k++) {
+        const char* via = "";
+        if (k > 0) {
+            ANavigationPoint* a = g.nodes[chain[k - 1]];
+            for (int j = 0; j < a->PathList.Count; j++) {
+                UReachSpec* sp = a->PathList.Data[j];
+                if (sp && sp->End.Actor == g.nodes[chain[k]]) {
+                    via = sp->Class->Name.GetName();
+                    break;
+                }
+            }
+        }
+        char h[128];
+        snprintf(h, sizeof(h), " %s(%.0f %.0f %.0f)", via, g.pos[chain[k]].x, g.pos[chain[k]].y, g.pos[chain[k]].z);
+        hops += h;
+    }
+    LOG_INFO("World: route nodes%s", hops.c_str());
     gRouteDiag = diag;
     return !out.empty();
 }

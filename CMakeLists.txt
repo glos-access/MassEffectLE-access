@@ -126,6 +126,7 @@ add_library(LE1Access SHARED
     src/scanner/scanner.cpp
     src/scanner/autowalk.cpp
     src/scanner/navgrid.cpp
+    src/hud_feed.cpp
     # Graph A11y Kernel — engine-neutral, STL-only (copied from X2Access; spec in
     # E:/Games/modding/WH40KRTAccess/docs/graph-a11y-spec.md). tests/ compiles it standalone.
     src/Graph/GraphBuilder.cpp

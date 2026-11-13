@@ -28,6 +28,7 @@
 #include "speech.h"
 #include "stub/stub_api.h"
 #include "subtitles.h"
+#include "hud_feed.h"
 #include "vocab.h"
 
 #include <mutex>
@@ -95,6 +96,7 @@ void GameTick()
         Navigator::OnTick();
         Scanner::OnTick();
         Subtitles::OnTick();
+        HudFeed::OnTick();
         AudioDescription::OnTick();
         Combat::ResolveFunctions();
         Combat::Tick();

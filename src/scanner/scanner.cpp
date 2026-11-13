@@ -439,6 +439,21 @@ void Init()
     LOG_INFO("Scanner: initialized");
 }
 
+void Select(void* actor, int index)
+{
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return;
+    gCensusAt = 0; // fresh
+    Census();
+    gCat = CatInteractive;
+    gList = Collect(gCat, pv.pos);
+    gCursor = 0;
+    for (size_t i = 0; i < gList.size(); i++)
+        if (gList[i].actor == actor && gList[i].index == index)
+            gCursor = i;
+}
+
 void OnTick()
 {
     bool active = World::PlayerHasControl() && !Navigator::IsAttached() && FocusAllowsScanner();

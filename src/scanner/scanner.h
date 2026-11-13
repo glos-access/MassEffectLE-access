@@ -19,4 +19,8 @@ void Init();
 /// Game-tick pump.
 void OnTick();
 
+/// Put the cursor on this object (in the Interactive category), as if the player had paged to it,
+/// so Home faces it or walks there. Auto-walk uses it to point at a door's control panel.
+void Select(void* actor, int index);
+
 } // namespace Scanner

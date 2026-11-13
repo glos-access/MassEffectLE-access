@@ -121,6 +121,11 @@ inline std::string WalkNoRoute(const std::string& name, int m, const char* dir)
     return "No route to " + name + ", " + Meters(m) + ", " + dir;
 }
 inline std::string WalkArrived(const std::string& name) { return "Arrived at " + name; }
+inline std::string WalkBlockedByDoor(const std::string& door) { return "Stopped at a closed door, " + door; }
+inline std::string WalkDoorControl(const std::string& control, int m, const char* dir)
+{
+    return "Nearest control: " + control + ", " + Meters(m) + ", " + dir + ", selected in the scanner";
+}
 inline std::string WalkStuck(const std::string& name, int m, const char* dir)
 {
     return "Stuck, auto walk stopped. " + name + " " + Meters(m) + ", " + dir;
@@ -128,6 +133,17 @@ inline std::string WalkStuck(const std::string& name, int m, const char* dir)
 inline std::string WalkRouteEnded(const std::string& name, int m, const char* dir)
 {
     return "End of route. " + name + " still " + Meters(m) + ", " + dir;
+}
+
+// ---- HUD event feed ----
+// A count notice: what changed (the game's word), the change, and the total it racks up to.
+inline std::string HudCount(const std::string& what, int delta, int total)
+{
+    std::string s = what.empty() ? std::string() : what + " ";
+    s += (delta > 0 ? "+" : "") + std::to_string(delta);
+    if (total != 0 && total != delta)
+        s += ", " + std::to_string(total);
+    return s;
 }
 
 // Combat: auto-aim.
