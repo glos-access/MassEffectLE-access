@@ -180,4 +180,10 @@ game's sound engine (LE1 renders through ISACT, not Wwise).
   `SFXGameModeCinematic.SkipCinematic`, and by `BioWorldInfo.m_bCinematicSkip` rising (it stays
   set until `BioSeqAct_BioToggleCinematicMode` clears it). A refused skip (too early, disabled)
   does not set it. Movie skip (`SkipMovie`) is not handled: the flyby's Matinee runs on its own.
-- **Open:** variants (background clips by plot int 1/2) are not wired until their narration exists.
+- **Variants:** an anchor can pick its clip from the game state. The opening's background clips
+  start 0.67 s (game time) after the Earth-card Matinee's camera `CameraActor_0` starts (same in
+  all 9 captures; the one 5.6 s outlier in wall-clock time is a loading hitch), and are chosen by
+  plot int 1 (origin), int 2 (reputation), bool 4639 (female: `_f_`, no narration yet). A missing
+  narration file plays nothing.
+- **To verify in the game:** that `CameraActor_0` is in `BIOA_NOR10_13_LAY` (from the Kismet:
+  `Camera_01` of the 38 s Earth-card Interp); `LE1Access.log` shows `AD: anchor ...` when it matches.

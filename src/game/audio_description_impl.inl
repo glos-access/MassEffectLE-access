@@ -14,16 +14,68 @@ namespace AudioDescription {
 
 namespace {
 
+UBioGlobalVariableTable* Plots(AWorldInfo* world)
+{
+    if (!world || !world->IsA(ABioWorldInfo::StaticClass()))
+        return nullptr;
+    ABioWorldInfo_execGetGlobalVariables_Parms p{};
+    if (!GameUI::Call(world, "Function SFXGame.BioWorldInfo.GetGlobalVariables", &p))
+        return nullptr;
+    return p.ReturnValue;
+}
+
+int PlotInt(AWorldInfo* world, int index)
+{
+    UBioGlobalVariableTable* table = Plots(world);
+    if (!table)
+        return 0;
+    UBioGlobalVariableTable_execGetInt_Parms g{};
+    g.nIndex = index;
+    GameUI::Call(table, "Function SFXGame.BioGlobalVariableTable.GetInt", &g);
+    return g.ReturnValue;
+}
+
+bool PlotBool(AWorldInfo* world, int index)
+{
+    UBioGlobalVariableTable* table = Plots(world);
+    if (!table)
+        return false;
+    UBioGlobalVariableTable_execGetBool_Parms g{};
+    g.nIndex = index;
+    GameUI::Call(table, "Function SFXGame.BioGlobalVariableTable.GetBool", &g);
+    return g.ReturnValue != 0;
+}
+
+// nor10_backgrounds_dlg branches on origin (global int 1) x reputation (int 2) x gender (bool
+// 4639): one clip per branch, named as tools/export_opening.py names them.
+std::string OpeningBackground(AWorldInfo* world)
+{
+    static const char* kOrigins[] = {"", "spacer", "colonist", "earthborn"};
+    static const char* kReputations[] = {"", "survivor", "warhero", "ruthless"};
+    int origin = PlotInt(world, 1), reputation = PlotInt(world, 2);
+    bool female = PlotBool(world, 4639);
+    if (origin < 1 || origin > 3 || reputation < 1 || reputation > 3)
+        return {};
+    return std::string("me1le_opening_background_") + (female ? "f_" : "m_") + kOrigins[origin] + "_" +
+           kReputations[reputation];
+}
+
 struct Anchor {
-    const char* clip;      // narration file, LE1Access/AD/<clip>.wav
+    const char* clip;      // narration file, LE1Access/AD/<clip>.wav (or nullptr: see variant)
+    std::string (*variant)(AWorldInfo*);  // picks the clip from the game state
     const char* function;  // event that starts the clip
     const char* actor;     // the event's object name
     const char* package;   // outermost package of that object (the streamed level)
+    double offset;         // the clip's first frame, in game seconds after the event
 };
 
-// me1le_opening_normandy: cut at the intro-text card's camera (export_opening.py CUT_EVENT).
+// The opening (BIOA_NOR10_13_LAY Main_Sequence): the Earth-card Matinee (camera CameraActor_0)
+// carries the background dialogue; its clips start at the first shot after the loading screen,
+// 0.67 s after that Matinee starts (all 9 captures). The intro-text card's Matinee (CameraActor_1)
+// is the cut to the shared Normandy part (export_opening.py CUT_EVENT).
 const Anchor kAnchors[] = {
-    {"me1le_opening_normandy", "Function Engine.Actor.InterpolationStarted", "CameraActor_1", "BIOA_NOR10_13_LAY"},
+    {nullptr, OpeningBackground, "Function Engine.Actor.InterpolationStarted", "CameraActor_0", "BIOA_NOR10_13_LAY", 0.67},
+    {"me1le_opening_normandy", nullptr, "Function Engine.Actor.InterpolationStarted", "CameraActor_1", "BIOA_NOR10_13_LAY", 0.0},
 };
 
 struct Resolved {
@@ -96,11 +148,12 @@ void ObserveEvent(UObject* object, UFunction* function)
         AWorldInfo* world = static_cast<AActor*>(object)->WorldInfo;
         if (!world)
             return;
-        LOG_INFO("AD: anchor %s for %s at %.2f", kAnchors[i].actor, kAnchors[i].clip, world->TimeSeconds);
-        if (AdPlayer::Start(kAnchors[i].clip)) {
+        std::string clip = kAnchors[i].clip ? kAnchors[i].clip : kAnchors[i].variant(world);
+        LOG_INFO("AD: anchor %s at %.2f -> %s", kAnchors[i].actor, world->TimeSeconds, clip.c_str());
+        if (!clip.empty() && AdPlayer::Start(clip)) {
             gWorld = world;
             gWorldIndex = world->ObjectInternalInteger;
-            gStartTime = world->TimeSeconds;
+            gStartTime = world->TimeSeconds + float(kAnchors[i].offset);
             gSkipSeen = SkipFlag(world);
             AdPlayer::Sync(0);
         }

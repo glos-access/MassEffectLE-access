@@ -380,7 +380,8 @@ void Run()
             continue;
         }
         // Where the listener is (written minus still queued) against where the scene is.
-        bool stalled = !seen || syncAge > kStallSeconds;
+        // Before the clip's first frame (the anchor can precede it) the narration waits silent too.
+        bool stalled = !seen || syncAge > kStallSeconds || syncValue + syncAge < 0;
         double heard = (double(pos) - padding) / kRate;
         if (!stalled) {
             double scene = syncValue + syncAge;
