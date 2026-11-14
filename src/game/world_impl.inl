@@ -637,18 +637,28 @@ std::vector<Entity> Census()
                 continue;
             if (a->bHidden) {
                 if (a->IsA(GAME_CLASS(ABioArtPlaceable)) &&
-                    HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_ArtPlaceableUsed)))
+                    (HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_ArtPlaceableUsed)) ||
+                     HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_ArtPlaceableSkillGameSuccess))))
                     proxies.push_back(a);
                 continue;
             }
             Classify(a, pc, self, player, out);
         }
     }
-    // A seated character the player talks to may have no use event of its own: the conversation
-    // hangs off an invisible usable placeable over its seat (Joker: BioInert "placu_joker"). Such a
-    // proxy makes the nearest person on it usable; the proxy itself is not listed.
+    // A hidden placeable with a live use is the use point of something the player sees:
+    // - a seated character the player talks to may have no use event of its own: the conversation
+    //   hangs off an invisible usable placeable over its seat (Joker: BioInert "placu_joker"). Such
+    //   a proxy (unnamed, or named as the person) makes the nearest person on it usable and is not
+    //   listed itself;
+    // - an uncharted world's anomaly or debris is an invisible activator with its own name and
+    //   reticle action ("Turian corpse: Recover" over a posed mercenary body, "Crashed probe:
+    //   Salvage" through a decryption game, BIOA_UNC71 2026-11-14): listed as itself.
     constexpr float kProxyReach = 250.f;
     for (AActor* proxy : proxies) {
+        UBioArtPlaceableBehavior* pb = static_cast<ABioArtPlaceable*>(proxy)->m_oBehavior;
+        if (!pb)
+            continue;
+        const std::string proxyName = GameName(pb);
         Vec at = ToVec(proxy->Location);
         Entity* best = nullptr;
         float bestD = kProxyReach * kProxyReach;
@@ -661,6 +671,14 @@ std::vector<Entity> Census()
                 bestD = d;
                 best = &e;
             }
+        }
+        if (!proxyName.empty() && (!best || best->name != proxyName)) {
+            const size_t before = out.size();
+            Classify(proxy, pc, self, player, out);  // targetable and interactive, or nothing
+            static std::unordered_set<int> sLogged;
+            if (out.size() > before && sLogged.insert(proxy->ObjectInternalInteger).second)
+                LOG_INFO("World: hidden use point %s listed as '%s'", proxy->GetFullName(false), proxyName.c_str());
+            continue;
         }
         if (best && !best->usable) {
             best->usable = true;
@@ -709,8 +727,17 @@ bool Locate(void* actor, int index, Vec& out)
     if (!HandleAlive(actor, index))
         return false;
     AActor* a = static_cast<AActor*>(actor);
-    if (a->bDeleteMe || a->bHidden)
+    if (a->bDeleteMe)
         return false;
+    // Hidden = removed by the level, except an invisible use point (an uncharted world's anomaly or
+    // debris activator is always hidden): it stays while the reticle can still land on it.
+    if (a->bHidden) {
+        if (!a->IsA(GAME_CLASS(ABioArtPlaceable)))
+            return false;
+        UBioArtPlaceableBehavior* b = static_cast<ABioArtPlaceable*>(a)->m_oBehavior;
+        if (!b || !PlaceableTargetable(b))
+            return false;
+    }
     out = ToVec(a->Location);
     return true;
 }

@@ -475,6 +475,38 @@ std::string Stream(const std::string& state, bool on)
     return "state " + state + (on ? " ON" : " OFF") + " (via " + op->GetFullName(false) + ")\n";
 }
 
+// What the scanner's placeable checks see on it, and its Kismet events (enabled, fired/max).
+std::string PlaceableDetail(ABioArtPlaceable* p)
+{
+    std::string s = " hidden=" + std::to_string(int(p->bHidden)) + " collide=" + std::to_string(int(p->bCollideActors)) +
+                    " fsm=" + std::to_string(p->FSM != nullptr);
+    if (UBioArtPlaceableBehavior* b = p->m_oBehavior) {
+        s += " state='" + World::PlaceableState(p, b) + "'";
+        s += " targetable=" + std::to_string(int(World::PlaceableTargetable(b)));
+        s += " interactive=" + std::to_string(int(World::PlaceableInteractive(b)));
+        s += " treasure=" + std::to_string(int(World::PlaceableHasTreasure(b)));
+        s += " name='" + World::GameName(b) + "'";
+        if (ABioPawn* player = World::Shepard(); player && player->m_oBehavior) {
+            UBioActorBehavior_execGetTargetTipText_Parms tp{};
+            tp.oSourcePawnBehav = player->m_oBehavior;
+            if (GameUI::Call(b, "Function SFXGame.BioActorBehavior.GetTargetTipText", &tp))
+                s += " tip='" + GameUI::TakeFString(tp.strTip) + "'";
+        }
+    }
+    for (int i = 0; i < p->GeneratedEvents.Count; i++) {
+        USequenceEvent* ev = p->GeneratedEvents.Data[i];
+        if (!ev)
+            continue;
+        int links = 0;
+        for (int j = 0; j < ev->OutputLinks.Count; j++)
+            links += ev->OutputLinks.Data[j].Links.Count;
+        s += std::string(" | ") + ev->Class->GetName() + " en=" + std::to_string(int(ev->bEnabled)) + " " +
+             std::to_string(ev->TriggerCount) + "/" + std::to_string(ev->MaxTriggerCount) + " links=" +
+             std::to_string(links);
+    }
+    return s;
+}
+
 std::string Objects(const std::string& classFilter, const std::string& pathFilter, int limit)
 {
     const std::string cf = Lower(classFilter), pf = Lower(pathFilter);
@@ -502,6 +534,10 @@ std::string Objects(const std::string& classFilter, const std::string& pathFilte
                 snprintf(at, sizeof(at), " at (%.0f %.0f %.0f) tag=%s", a->Location.X, a->Location.Y,
                          a->Location.Z, a->Tag.GetName());
                 out += at;
+                // Placed actors only: a prefab archetype (Prefab.X_Arc0) has no owner/world, and its
+                // script (IsInteractive reads Owner.FSM) crashed the game (2026-11-14).
+                if (a->IsA(GAME_CLASS(ABioArtPlaceable)) && a->Outer && a->Outer->IsA(GAME_CLASS(ULevelBase)))
+                    out += PlaceableDetail(static_cast<ABioArtPlaceable*>(a));
             }
             out += "\n";
             shown++;
