@@ -326,7 +326,16 @@ std::string Objects(const std::string& classFilter, const std::string& pathFilte
         if (shown < limit) {
             char buf[64];
             snprintf(buf, sizeof(buf), "%p ", static_cast<void*>(o));
-            out += buf + std::string(o->Class->Name.GetName()) + " " + path + "\n";
+            out += buf + std::string(o->Class->Name.GetName()) + " " + path;
+            if (o->IsA(AActor::StaticClass())) {
+                // Where it is (for SetLocation) and its tag (what Kismet finds it by).
+                auto* a = static_cast<AActor*>(o);
+                char at[160];
+                snprintf(at, sizeof(at), " at (%.0f %.0f %.0f) tag=%s", a->Location.X, a->Location.Y,
+                         a->Location.Z, a->Tag.GetName());
+                out += at;
+            }
+            out += "\n";
             shown++;
         }
     }
