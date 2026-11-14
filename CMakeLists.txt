@@ -127,6 +127,8 @@ add_library(LE1Access SHARED
     src/navigator/recipes/party_select.cpp
     src/navigator/recipes/character_record.cpp
     src/navigator/recipes/inventory.cpp
+    src/navigator/recipes/galaxy.cpp
+    src/galaxy/galaxy_map.cpp
     src/scanner/scanner.cpp
     src/scanner/autowalk.cpp
     src/scanner/navgrid.cpp

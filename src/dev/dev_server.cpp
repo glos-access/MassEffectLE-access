@@ -16,6 +16,7 @@
 #include "dev/screen_capture.h"
 
 #include "exit_safe_thread.h"
+#include "game/galaxy.h"
 #include "game/game_ui.h"
 #include "game/world.h"
 #include "input_arbiter.h"
@@ -625,6 +626,7 @@ const char* kUsage =
     "  GET  /objects?class=X&path=Y&limit=N          live objects (class / full-path substring)\n"
     "  GET  /reflect?out=DIR                        natives.tsv + types.tsv for Ghidra (tools/ghidra)\n"
     "  GET  /flash?handler=H&path=a,b                Flash variables on handler H's panel (strings)\n"
+    "  GET  /galaxy[?hover=Tag]                      galaxy map camera + objects; hover moves the crosshair\n"
     "  GET  /floor?ax=&ay=&bx=&by=&z=[&n=20&up=600&down=1200]  floor heights along a line + pawn-box\n"
     "                               sweeps between them (the walk planner's view of the geometry)\n"
     "  GET  /plan?x=&y=&z=[&reach=120]  walk-planner grid search from the player to that pawn-centre point\n"
@@ -807,6 +809,17 @@ std::string Route(const Request& req, int& status)
             return "usage: /flash?handler=<BioSFHandler_X>&path=<var>[,<var>...]\n";
         }
         return OnGameThread([handler, paths] { return DevHost::Flash(handler, paths); });
+    }
+    if (req.path == "/galaxy") {
+        const std::string hover = QueryParam(req.query, "hover");
+        return OnGameThread([hover] {
+            if (hover.empty())
+                return Galaxy::Dump();
+            for (const Galaxy::Object& o : Galaxy::Objects())
+                if (o.tag == hover)
+                    return std::string(Galaxy::MoveCrosshair(o.actor) ? "moved\n" : "move failed\n");
+            return "no object tagged " + hover + "\n";
+        });
     }
 
     status = 404;

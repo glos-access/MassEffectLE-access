@@ -103,6 +103,8 @@ const Recipe* const kRecipes[] = {
     &kConversationRecipe,
     // The HUD in command mode (Shift): the world paused behind it.
     &kSquadCommandRecipe,
+    // The galaxy map's planet panel; its travel / survey message boxes are probed first.
+    &kPlanetPanelRecipe,
 };
 static_assert(sizeof(kRecipes) / sizeof(kRecipes[0]) == Recipes::kRecipeCount,
     "a recipe was declared in recipes.h and not listed here — it would never be probed");

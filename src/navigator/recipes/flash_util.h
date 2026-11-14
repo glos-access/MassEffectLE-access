@@ -8,8 +8,10 @@
 #include "navigator/recipe.h"
 #include "speech.h"
 
+#include <functional>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 #include <windows.h>
 
@@ -46,6 +48,48 @@ inline bool FlashVisible(void* panel, const std::string& path)
 inline std::string FlashText(void* panel, const std::string& path)
 {
     return GameUI::ResolveLabel(GameUI::FlashString(panel, path));
+}
+
+// A Flash text block as paragraphs (Flash breaks lines with \r), trimmed, empty lines dropped.
+inline std::vector<std::string> SplitParagraphs(const std::string& text)
+{
+    std::vector<std::string> out;
+    std::string cur;
+    auto flush = [&]() {
+        const size_t a = cur.find_first_not_of(" \t");
+        if (a != std::string::npos)
+            out.push_back(cur.substr(a, cur.find_last_not_of(" \t") - a + 1));
+        cur.clear();
+    };
+    for (char c : text) {
+        if (c == '\r' || c == '\n')
+            flush();
+        else
+            cur += c;
+    }
+    flush();
+    return out;
+}
+
+// A long text as its own Tab stop, one node per paragraph, read as plain text (no "n of m": it is
+// reading, not a list). Keyed on a hash of the whole text, so a new text is new nodes and Tab lands
+// on its first paragraph, not on the paragraph number left from the previous one. Returns false
+// (and adds nothing) when the text is empty.
+inline bool AddParagraphs(GraphBuilder& b, const std::string& keyPrefix, const std::string& stop,
+                          const std::string& text)
+{
+    const std::vector<std::string> paragraphs = SplitParagraphs(text);
+    if (paragraphs.empty())
+        return false;
+    const std::string base = keyPrefix + std::to_string(std::hash<std::string>{}(text)) + "/";
+    b.BeginStop(stop);
+    for (size_t n = 0; n < paragraphs.size(); n++) {
+        NodeVtable vt;
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(paragraphs[n]));
+        vt.SpeaksOwnPosition = true;
+        b.AddItem(ControlId::Structural(base + std::to_string(n)), std::move(vt));
+    }
+    return true;
 }
 
 // ---- a game-driven list: the graph navigates and speaks, injected keys move the movie ----

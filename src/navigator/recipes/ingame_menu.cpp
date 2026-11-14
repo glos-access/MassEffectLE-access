@@ -643,27 +643,6 @@ void CodexCollapse(void* panel, const std::string& sectionKey)
     gState.NextSuggestedMove = ControlId::Structural(sectionKey);
 }
 
-// The details pane as paragraphs (Flash breaks lines with \r).
-std::vector<std::string> CodexParagraphs(const std::string& text)
-{
-    std::vector<std::string> out;
-    std::string cur;
-    auto flush = [&]() {
-        const size_t a = cur.find_first_not_of(" \t");
-        if (a != std::string::npos)
-            out.push_back(cur.substr(a, cur.find_last_not_of(" \t") - a + 1));
-        cur.clear();
-    };
-    for (char c : text) {
-        if (c == '\r' || c == '\n')
-            flush();
-        else
-            cur += c;
-    }
-    flush();
-    return out;
-}
-
 NodeVtable CodexRow(const std::string& label)
 {
     NodeVtable vt;
@@ -771,24 +750,10 @@ std::unique_ptr<GraphRender> BuildCodex()
     b.PopContext();
 
     // What the details pane shows (the active section's summary or page's entry), one node per
-    // paragraph. There is no title on screen: the script writes detailMC.Title, which the LE movie
-    // does not have. Keyed on a hash of the whole text, so a newly selected entry is new nodes and
-    // Tab lands on its first paragraph, not on the paragraph number left from the previous one.
-    if (!noEntries) {
-        const std::string text = FlashText(panel, "detailMC.Subject.Subject.text");
-        const std::vector<std::string> paragraphs = CodexParagraphs(text);
-        if (!paragraphs.empty()) {
-            const std::string base = "codex/text/" + std::to_string(std::hash<std::string>{}(text)) + "/";
-            b.BeginStop("text");
-            for (size_t n = 0; n < paragraphs.size(); n++) {
-                // Just the paragraph: no "n of m" (it is reading, not a list).
-                NodeVtable vt;
-                vt.Announcements.emplace_back(NodeAnnouncement::Static(paragraphs[n]));
-                vt.SpeaksOwnPosition = true;
-                b.AddItem(ControlId::Structural(base + std::to_string(n)), std::move(vt));
-            }
-        }
-    }
+    // paragraph (AddParagraphs). There is no title on screen: the script writes detailMC.Title,
+    // which the LE movie does not have.
+    if (!noEntries)
+        AddParagraphs(b, "codex/text/", "text", FlashText(panel, "detailMC.Subject.Subject.text"));
 
     b.BeginStop("buttons");
     if (FlashVisible(panel, "markReadMC")) {

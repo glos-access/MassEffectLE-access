@@ -22,6 +22,7 @@
 #include "input_arbiter.h"
 #include "crash_log.h"
 #include "log.h"
+#include "galaxy/galaxy_map.h"
 #include "navigator/navigator.h"
 #include "scanner/scanner.h"
 #include "sfx.h"
@@ -96,6 +97,7 @@ void GameTick()
         InputArbiter::OnTick();
         Navigator::OnTick();
         Scanner::OnTick();
+        GalaxyMap::OnTick();
         Subtitles::OnTick();
         HudFeed::OnTick();
         AudioDescription::OnTick();
@@ -129,6 +131,7 @@ void ProcessInternal_hook(UObject* Context, FFrame* Stack, void* Result);
 // ProcessEvent_orig, so it is compiled as part of this translation unit.
 #include "game_ui_impl.inl"
 #include "world_impl.inl"
+#include "galaxy_impl.inl"
 #include "dev_host_impl.inl"
 #include "reflection_dump_impl.inl"
 #include "cinematic_text_impl.inl"
@@ -223,6 +226,7 @@ extern "C" __declspec(dllexport) bool le1a_core_start(const Stub::Api* api)
     // locked against the window procedure).
     Navigator::Init();
     Scanner::Init();
+    GalaxyMap::Init();
     HudFeed::Init();
     SquadCommand::Init();
 

@@ -222,4 +222,28 @@ inline constexpr const char* SortDescending = "descending";
 inline constexpr const char* SortAscending = "ascending";
 inline std::string OfMax(int value, int max) { return std::to_string(value) + " of " + std::to_string(max); }
 
+// Galaxy map (src/galaxy/galaxy_map.cpp). Object names, plot tags and the Scan / Unknown words come
+// from the game's own TLK; these are the mod's words around them.
+inline constexpr const char* GalaxyCategory[] = {"All", "Marked", "Unknown"};
+inline constexpr const char* GalaxyShip = "ship here";
+inline constexpr const char* GalaxyQuestMarker = "quest marker";
+inline constexpr const char* GalaxyNothing = "Nothing on this level";
+inline constexpr const char* GalaxyNoQuestMarker = "No quest marker on this level";
+inline constexpr const char* GalaxyNothingHovered = "Nothing selected";
+inline std::string GalaxyObjects(size_t n) { return std::to_string(n) + (n == 1 ? " object" : " objects"); }
+inline std::string RelayJumps(int n) { return std::to_string(n) + (n == 1 ? " relay jump" : " relay jumps"); }
+// Where on the level's plane: thirds, top to bottom and left to right.
+inline constexpr const char* GalaxyRow[3] = {"top", "middle", "bottom"};
+inline constexpr const char* GalaxyColumn[3] = {"left", "center", "right"};
+inline std::string GalaxyPlace(int row, int col)
+{
+    if (row == 1 && col == 1)
+        return "center";
+    if (row == 1)
+        return std::string(GalaxyColumn[col]);
+    if (col == 1)
+        return std::string(GalaxyRow[row]);
+    return std::string(GalaxyRow[row]) + " " + GalaxyColumn[col];
+}
+
 } // namespace Vocab
