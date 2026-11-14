@@ -400,8 +400,10 @@ void Init()
 
 void OnTick()
 {
-    if (GameUI::Ready())
+    if (GameUI::Ready()) {
         ConversationTick(); // every frame: deferred picks and the conversation-key predicates
+        SkillGameTick();    // every frame: the rings game's tuning and audio radar
+    }
 
     uint64_t now = GetTickCount64();
     if (now - gLastPollMs < kPollIntervalMs)

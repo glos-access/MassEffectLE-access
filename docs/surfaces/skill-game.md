@@ -49,5 +49,31 @@ Recipes: `src/navigator/recipes/skill_game.cpp` (`kSkillGameRecipe`, `kSkillGame
 Pre-game box: the title is the screen name, then the visible buttons in on-screen order; focus
 moves are replayed as Down/Up (GameList over `nElementHighlighted`: the hover sound plays), Enter
 calls the button's own press. GAME_PLAYING: no recipe, the navigator detaches and the keys reach
-the movie (the accessible game itself is still to be designed). GAME_END: the result text is read
-once.
+the movie, with the audio radar below. GAME_END: the result text is read once.
+
+## Tuning (`LE1Access.ini` `[SkillGame]`)
+
+Applied by `SkillGameTick` while the pre-game box is up (StartGame builds the rings from these
+tables after the press), written absolutely from the script's vanilla values:
+
+| Key | Default | Vanilla | Movie variable |
+|---|---|---|---|
+| `Timer` | 0 (no clock) | 1 | `bUseClock` (the clock still counts on screen, reaching 0 no longer fails) |
+| `BlockSpeed` | 50 (%) | 100 | `nMinMaxBlockSpeed[d][0..1]` = 0.4 × % |
+| `MovingBlocks` | 100 (%) | 100 | `nNumObjectsPerRingPerDiff[d][ring]` × %, at least 1 per ring unless 0 |
+
+## Audio radar
+
+Every frame while playing (`SkillGameTick`, `src/navigator/recipes/skill_game.cpp`), through
+`Sfx` tones. Positions come from the movie: `nCurrentDistanceIndex`, `nCurrentPlayerAngle`,
+`decryptWindow.decryptMC.Block<ring>-<slot>.nCurrentAngle` / `.nCurrentAngleVelocity` (rad per
+movie frame, 30 fps), `StaticBlock<ring>-<n>.nCurrentAngle`. Ring radii 78/109/144/180; contact
+half-widths from the art bounds (blocker / barrier tangential half-extent 18.75/23.6/24.8/21.65 px,
+the player touches with its tip `Arrow.PawnCol0`). Left raises the angle = the player's left.
+
+- **Go**: steady sine while jumping inward now lands clear of barriers and no block reaches that
+  spot within 0.8 s; pitch rises ring by ring (622 → 1047 Hz at the last jump).
+- **Danger**: pulsed saw while a block on the player's ring arrives within 1.5 s, panned to its
+  side, faster and higher as it closes in.
+- **Wall**: low pulsed triangle while a barrier blocks the jump, panned toward the nearest gap
+  reachable without walking through a barrier, faster the closer the gap.
