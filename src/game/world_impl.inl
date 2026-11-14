@@ -17,38 +17,6 @@
 
 namespace World {
 
-// ---- ASVehicle layout fix ----
-//
-// The generated SDK lays FRigidBodyState / FVehicleState out under pack(4) and loses the 16-byte
-// alignment of their FQuat: ASVehicle::VState compiles to 0x50 bytes where the game has 0x60. Every
-// ASVehicle field after VState, and all of ABioVehicleBase / ABioVehicleWheeled, therefore compiles
-// 12 bytes early (2026-11-14: vehicle->m_oBehavior read halves of two pointers and the turret-cone
-// call crashed in ProcessEvent). third_party stays unmodified, so read those fields through
-// VEHICLE_FIELD, which adds the shortfall back: the SDK's offset comments (= live reflection) hold.
-// Fields before VState (Driver, Steering, Throttle) are laid out right and are read directly.
-constexpr size_t kVehicleShift = 0x0730 - offsetof(ASVehicle, Wheels);
-static_assert(kVehicleShift == 12, "ASVehicle layout changed: recheck VEHICLE_FIELD and kSVehicleFlags");
-static_assert(offsetof(AVehicle, Driver) == 0x0680 && offsetof(AVehicle, Throttle) == 0x0690,
-    "fields before VState are expected to be laid out right");
-
-template <class T>
-T& VehicleField(void* vehicle, size_t compiledOffset)
-{
-    return *reinterpret_cast<T*>(static_cast<char*>(vehicle) + compiledOffset + kVehicleShift);
-}
-#define VEHICLE_FIELD(obj, Class, Member) \
-    ::World::VehicleField<decltype(Class::Member)>((obj), offsetof(Class, Member))
-
-// ASVehicle's bitfield word (offsetof cannot name a bitfield): the game's offset and masks.
-constexpr size_t kSVehicleFlags = 0x080C;
-constexpr uint32_t kSVehicleOnGround = 0x4;  // bVehicleOnGround
-constexpr uint32_t kSVehicleInverted = 0x10; // bIsInverted
-
-uint32_t VehicleFlags(void* vehicle)
-{
-    return *reinterpret_cast<const uint32_t*>(static_cast<const char*>(vehicle) + kSVehicleFlags);
-}
-
 namespace {
 
 // The local player controller, captured from its own PlayerTick (which fires every frame the
@@ -412,7 +380,7 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
     if (a->IsA(GAME_CLASS(ABioVehicleBase))) {
         ABioVehicleBase* v = static_cast<ABioVehicleBase*>(a);
         e.kind = Kind::Vehicle;
-        const int nameRef = VEHICLE_FIELD(v, ABioVehicleBase, m_sVehicleName);
+        const int nameRef = FIELD_GET(v, ABioVehicleBase, m_sVehicleName); // after VState: SDK offset wrong
         e.name = nameRef ? GameUI::StringRef(nameRef) : std::string();
         out.push_back(std::move(e));
         return;
@@ -581,11 +549,11 @@ bool Player(PlayerView& out)
         auto* v = static_cast<ASVehicle*>(pawn);
         out.throttleIn = v->Throttle;
         out.steeringIn = v->Steering;
-        out.forwardVel = VEHICLE_FIELD(v, ASVehicle, ForwardVel);
+        // Fields after ASVehicle::VState sit 12 bytes off in the SDK build: read the game's offsets.
+        out.forwardVel = FIELD_GET(v, ASVehicle, ForwardVel);
         // The game's own flag, the one its upright action checks (SVehicle.bIsInverted).
-        const uint32_t flags = VehicleFlags(v);
-        out.tilted = (flags & kSVehicleInverted) != 0;
-        out.onGround = (flags & kSVehicleOnGround) != 0;
+        out.tilted = FIELD_BOOL(v, ASVehicle, bIsInverted);
+        out.onGround = FIELD_BOOL(v, ASVehicle, bVehicleOnGround);
         out.pitch = int16_t(pawn->Rotation.Pitch & 0xFFFF) * 360 / 65536;
         out.roll = int16_t(pawn->Rotation.Roll & 0xFFFF) * 360 / 65536;
     }

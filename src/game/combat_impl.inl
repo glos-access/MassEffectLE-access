@@ -192,7 +192,8 @@ int gOnTargetTicks = 0;
 // turret tries to aim, but outside the cone it stops at the edge and shots go wide.
 bool InTurretCone(ABioVehicleBase* vehicle, const World::Vec& point)
 {
-    UBioVehicleBehaviorBase* behavior = VEHICLE_FIELD(vehicle, ABioVehicleBase, m_oBehavior);
+    // After ASVehicle::VState: the SDK's compiled offset is 12 bytes early, read the game's.
+    UBioVehicleBehaviorBase* behavior = FIELD_GET(vehicle, ABioVehicleBase, m_oBehavior);
     if (!behavior)
         return true;
     UBioVehicleBehaviorBase_execIsWorldLocationWithinTurretCone_Parms p{};

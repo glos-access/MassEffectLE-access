@@ -18,6 +18,7 @@ enter the VS Developer shell themselves (`VS_INSTALL_DIR`); game path comes from
 | `just build` | Configure if needed (`build/ninja`, Release, trace + dev server ON), build stub, core, launcher plugin |
 | `just test` | Graph kernel tests (`GraphTests`) + `GraphKernelBoundary` include check via ctest. No game needed |
 | `ctest --test-dir build/ninja -R GraphTests --output-on-failure` | One test (only two exist; the GraphTests binary runs all kernel suites) |
+| `just sdk-audit` | SDK layout audit (`tools/sdk_layout_audit.py`): compiled vs documented offset of every SDK field, direct reads of mis-laid-out fields/`*_Parms` in `src/` (fails), documented vs live offsets (`reference/ghidra/types.tsv`). No game needed |
 | `just go` | Kill game, build + deploy to the game's ASI folders, relaunch through Steam |
 | `just package` | Tester zip in `dist/` (extract into the game folder): separate `build/release` tree, trace + dev server OFF, AD WAVs built, PDBs included, plus `LE1Access-install-loader.cmd` (downloads M3's LEBinkProxy from ME3TweaksCore at a pinned commit + SHA-256; bump both in `packaging/LE1Access-install-loader.ps1`) |
 | `just reload` | Hot-swap a rebuilt `LE1Access.core.dll` into the running game (needs `just arm` before launch) |
@@ -51,6 +52,13 @@ lives in `src/game/*_impl.inl` files that `plugin.cpp` `#include`s after the SDK
 sees the game only through SDK-free interfaces with opaque pointers and STL types
 (`src/game/game_ui.h`, `world.h`, `command.h`). `plugin.cpp` resets `#pragma pack()` after the SDK
 headers — keep that, or our structs get different layouts across TUs.
+
+**Don't trust the SDK's compiled layout.** Its generator packs with `pack(4)`, so ~600 fields
+(FQuat-holding structs such as `ASVehicle::VState` and everything after it, many `*_Parms` with an
+FName after a byte) compile to a different offset than the game uses. Call functions by name
+(`GameUI::Call`) rather than reading fields where you can; read fields of a mis-laid-out type through
+`FIELD_GET` / `FIELD_PTR` / `FIELD_BOOL` (`src/game/fields_impl.inl`, resolved from live reflection);
+never pass a mis-laid-out `*_Parms` to the game; run `just sdk-audit` after touching a new SDK type.
 
 **Threading.** `GameViewportClient.Tick` (seen in the `ProcessEvent` hook) is the once-per-frame
 pump on the game thread; anything that calls ProcessEvent or reads panels must run there. GameUI

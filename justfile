@@ -39,6 +39,12 @@ build: configured
 test: configured
     {{ devshell }} cmake --build {{ build_dir }} --target GraphTests; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; ctest --test-dir {{ build_dir }} --output-on-failure; exit $LASTEXITCODE
 
+# SDK layout audit (tools/sdk_layout_audit.py): every SDK field's compiled offset vs the one the SDK
+# documents, direct reads of mis-laid-out fields / *_Parms in src/ (outside FIELD_*), and (with the
+# reflection dump) documented offsets vs the live game. Fails on a direct read.
+sdk-audit:
+    {{ devshell }} New-Item -ItemType Directory -Force build/sdk-audit | Out-Null; python -I tools/sdk_layout_audit.py gen build/sdk-audit/probe.cpp; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cl /nologo /TP -DNOMINMAX -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -D_CRT_SECURE_NO_WARNINGS -D_SILENCE_ALL_CXX17_DEPRECATION_WARNINGS -D_SILENCE_ALL_CXX20_DEPRECATION_WARNINGS /EHsc /Od -std:c++20 /MT /utf-8 /bigobj /permissive /w /Zc:preprocessor- build/sdk-audit/probe.cpp /Fobuild/sdk-audit/ /Febuild/sdk-audit/probe.exe /link user32.lib | Out-Null; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; build/sdk-audit/probe.exe > build/sdk-audit/mismatches.tsv; python -I tools/sdk_layout_audit.py report build/sdk-audit/mismatches.tsv reference/ghidra/types.tsv; exit $LASTEXITCODE
+
 # Build and copy the ASIs + PDBs into Game/ME1/Binaries/Win64/ASI and Game/Launcher/ASI.
 deploy: configured
     {{ devshell }} cmake --build {{ build_dir }} --target deploy

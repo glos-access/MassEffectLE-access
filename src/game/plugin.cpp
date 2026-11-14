@@ -132,6 +132,7 @@ void ProcessInternal_hook(UObject* Context, FFrame* Stack, void* Result);
 // The SDK-facing half of the GameUI interface (src/game/game_ui.h) — it needs the SDK and
 // ProcessEvent_orig, so it is compiled as part of this translation unit.
 #include "game_ui_impl.inl"
+#include "fields_impl.inl"
 #include "world_impl.inl"
 #include "galaxy_impl.inl"
 #include "dev_host_impl.inl"
