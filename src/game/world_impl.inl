@@ -1231,7 +1231,25 @@ std::vector<StreamGate> GatesToward(const Vec& from, const Vec& p)
         return {};
     // A gate loads missing geometry and spans both heights: a stairwell between two decks, or a
     // corridor's volume on one floor.
-    return RankGates(from, p, true, 1e30f);
+    std::vector<StreamGate> gates = RankGates(from, p, true, 1e30f);
+    // What standing at the point would show: the live chunks of the volume the game applies there
+    // (the highest priority holding it). Only gates that show one of those hidden now lead there;
+    // others show some other area, and walking into one hides what the last one showed (the
+    // Citadel: two volumes either side of a door, walked into in turn). Unknown: keep them all.
+    const StreamGate* there = nullptr;
+    std::vector<StreamGate> all = StreamGates();
+    for (const StreamGate& g : all)
+        if (InGate(g, p) && (!there || g.priority > there->priority) && Encompasses(g.actor, p))
+            there = &g;
+    if (!there || there->missing.empty())
+        return gates;
+    std::vector<StreamGate> leading;
+    for (StreamGate& g : gates)
+        if (std::any_of(g.missing.begin(), g.missing.end(), [&](const std::string& c) {
+                return std::find(there->missing.begin(), there->missing.end(), c) != there->missing.end();
+            }))
+            leading.push_back(std::move(g));
+    return leading;
 }
 
 std::vector<StreamGate> DetourGates(const Vec& from, const Vec& p, float maxCost)

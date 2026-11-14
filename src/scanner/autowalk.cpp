@@ -279,7 +279,12 @@ struct KnownRoute {
     int index = -1;
     std::vector<World::Vec> points; // ends at the goal
     std::vector<World::Vec> deadEnds;
+    // Streaming volumes walked into on the way. Not entered again: two volumes showing different
+    // areas hide each other's, so walking from one to the other and back never ends.
+    std::vector<void*> gates;
+    World::Vec gatesAt; // where the walk stood when it took the first of them
 };
+constexpr float kForgetGatesAway = 3000.f; // a new walk this far from there (30 m) may take them again
 KnownRoute gKnown;
 constexpr float kKnownRouteNear = 600.f; // rejoin the remembered route only from this close (6 m)
 constexpr float kDeadEndNear = 300.f;    // a partial route ending this near (2D) a dead end ends there
@@ -287,7 +292,7 @@ constexpr float kDeadEndNear = 300.f;    // a partial route ending this near (2D
 KnownRoute& Known()
 {
     if (gKnown.actor != gTarget.actor || gKnown.index != gTarget.index)
-        gKnown = {gTarget.actor, gTarget.index, {}, {}};
+        gKnown = {gTarget.actor, gTarget.index, {}, {}, {}, {}};
     return gKnown;
 }
 
@@ -370,6 +375,9 @@ void BeginGate(const World::PlayerView& pv, const World::Vec& goal)
     gGates.erase(gGates.begin());
     gGateWaitAt = 0;
     gDetoured.push_back(gGate.actor);
+    if (Known().gates.empty())
+        Known().gatesAt = pv.pos;
+    Known().gates.push_back(gGate.actor);
     std::string chunks;
     for (const std::string& c : gGate.missing)
         chunks += " " + c;
@@ -392,7 +400,9 @@ bool TryDetour(const World::PlayerView& pv, const World::Vec& goal)
     if (gLift != Lift::None)
         return false;
     for (World::StreamGate& g : World::DetourGates(pv.pos, goal, kDetourGateCost)) {
-        if (std::find(gDetoured.begin(), gDetoured.end(), g.actor) != gDetoured.end())
+        const std::vector<void*>& used = Known().gates;
+        if (std::find(gDetoured.begin(), gDetoured.end(), g.actor) != gDetoured.end() ||
+            std::find(used.begin(), used.end(), g.actor) != used.end())
             continue;
         gDetoured.push_back(g.actor);
         LOG_INFO("AutoWalk: no way to %s yet; showing hidden chunks first", gTarget.name.c_str());
@@ -444,6 +454,10 @@ void Plan(const World::PlayerView& pv, const World::Vec& goal, bool useNodes)
         return;
     }
     gGates = World::GatesToward(pv.pos, goal);
+    const std::vector<void*>& used = Known().gates;
+    std::erase_if(gGates, [&](const World::StreamGate& g) {
+        return std::find(used.begin(), used.end(), g.actor) != used.end();
+    });
     if (!gGates.empty()) {
         // The goal's area is hidden, but its path nodes may be loaded: a complete node route walks
         // there the way a player would, the areas showing as the walk nears them.
@@ -826,6 +840,8 @@ void Start(const Target& target)
         return;
     }
     gAnnounce = true;
+    if (!Known().gates.empty() && Geo::Dist2D(pv.pos, Known().gatesAt) > kForgetGatesAway)
+        Known().gates.clear(); // a walk from elsewhere: those volumes may lead on from here
     PlanJourney(pv, goal);
 }
 
