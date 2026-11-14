@@ -129,6 +129,19 @@ bool CallHandleEvent(void* handler, const char* function, int command);
 /// Text for a TLK string id ("$134501" style labels), or empty when unresolved.
 std::string StringRef(int id);
 
+/// The currency's name, for labels the game shows only as a credits icon (the HUD feed, the
+/// inventory's resource box). 162627: RU "Кредиты", EN 'Credits ("Creds")' — the trailing
+/// translator's note is dropped. Not 169889 / 134503 / 174535: in RU those are the authors
+/// screen ("Авторы").
+inline std::string CreditsLabel()
+{
+    std::string label = StringRef(162627);
+    const size_t note = label.find(" (");
+    if (note != std::string::npos && !label.empty() && label.back() == ')')
+        label.resize(note);
+    return label;
+}
+
 /// Flash text after Scaleform's own translation: a label still reading "$<id>" is resolved
 /// through StringRef. Anything else passes through.
 std::string ResolveLabel(const std::string& text);

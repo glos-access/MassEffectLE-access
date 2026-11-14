@@ -33,7 +33,7 @@ constexpr int kContextName[] = {
     134572, // 4 Experience
     171472, // 5 Medi-gel
     171473, // 6 Omni-gel (salvage)
-    169889, // 7 Credits (the currency; 134503 is the menu's "Credits", the authors)
+    0,      // 7 Credits: GameUI::CreditsLabel() (169889 reads "Авторы", the authors, in RU)
     169892, // 8 Grenades
     156472, // 9 Paragon
     156473, // 10 Renegade
@@ -56,6 +56,8 @@ std::string ContextWord(int context)
 {
     if (context < 0 || context >= static_cast<int>(std::size(kContextName)))
         return {};
+    if (context == 7)
+        return GameUI::CreditsLabel();
     return GameUI::StringRef(kContextName[context]);
 }
 

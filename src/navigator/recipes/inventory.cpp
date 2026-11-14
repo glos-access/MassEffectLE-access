@@ -33,6 +33,8 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace Navigator {
 namespace Recipes {
@@ -50,7 +52,8 @@ constexpr int kSrUninstall = 165760;
 constexpr int kSrConfirmExit = 165762;
 constexpr int kSrSort = 184385;     // "Sort: "
 constexpr int kSrEquipped = 151387; // "Equipped Item"
-constexpr int kSrCredits = 169889, kSrMediGel = 171472, kSrGrenades = 169892, kSrOmniGelRes = 171473;
+// The resource box shows icons, not words; these name them (credits: GameUI::CreditsLabel).
+constexpr int kSrMediGel = 171472, kSrGrenades = 169892, kSrOmniGelRes = 171473;
 
 constexpr const char* kSlots = "ArrowSwitch.sideList.Slot"; // + 1..8
 constexpr const char* kEquipped = "equippedItemObject";
@@ -293,17 +296,44 @@ void AddEquipped(GraphBuilder& b, void* panel)
     b.AddItem(ControlId::Structural("inv/equipped"), std::move(vt));
 }
 
+int SlotCount(void* panel, int mode)
+{
+    return mode == kModeEquipment ? GameUI::FlashInt(panel, "nNumberOfActiveSlots") : GameUI::FlashInt(panel, "numXMods");
+}
+
+const char* SlotTextField(int mode)
+{
+    return mode == kModeEquipment ? ".szFilterText" : ".szModTypeText";
+}
+
+// The selected slot tab (1-based), or 0 while the tabs are not filled yet. The Upgrades button
+// opens ShowMods() without an index, so the movie's SelectIcon leaves nCurrentSlotIndex undefined
+// (NaN after an arrow key) while it shows the first upgrade slot as selected; fall back to the
+// tab whose name the movie shows (sideList.filterName), then to the first.
+int CurrentSlot(void* panel, int mode)
+{
+    const int count = SlotCount(panel, mode);
+    if (count <= 0)
+        return 0;
+    const int slot = GameUI::FlashInt(panel, "nCurrentSlotIndex");
+    if (slot >= 1 && slot <= count && slot <= 8)
+        return slot;
+    const std::string shown = FlashText(panel, "ArrowSwitch.sideList.filterName.text");
+    for (int n = 1; n <= count && n <= 8; n++)
+        if (!shown.empty() && FlashText(panel, kSlots + std::to_string(n) + SlotTextField(mode)) == shown)
+            return n;
+    return 1;
+}
+
 // The slot tabs down the side: item slots (szFilterText) or, in Upgrades, upgrade slots
 // (szModTypeText). Enter = the slot icon's own click (SelectIcon).
-void AddSlots(GraphBuilder& b, void* panel, int mode)
+void AddSlots(GraphBuilder& b, void* panel, int mode, int current)
 {
-    const int count = mode == kModeEquipment ? GameUI::FlashInt(panel, "nNumberOfActiveSlots") : GameUI::FlashInt(panel, "numXMods");
-    const int current = GameUI::FlashInt(panel, "nCurrentSlotIndex");
-    b.BeginStop("slots");
-    b.StartRow();
+    const int count = SlotCount(panel, mode);
+    std::vector<std::pair<int, NodeVtable>> tabs;
     for (int n = 1; n <= count && n <= 8; n++) {
         const std::string clip = kSlots + std::to_string(n);
-        std::string label = FlashText(panel, clip + (mode == kModeEquipment ? ".szFilterText" : ".szModTypeText"));
+        std::string label = FlashText(panel, clip + SlotTextField(mode));
         if (label.empty())
             continue;
         NodeVtable vt = Button(label);
@@ -312,8 +342,15 @@ void AddSlots(GraphBuilder& b, void* panel, int mode)
             vt.Announcements.back().Kind = AnnouncementKinds::Selected;
         }
         vt.OnActivate = [panel, clip]() { GameUI::FlashInvoke(panel, clip + ".onPress"); };
-        b.AddItem(ControlId::Structural("inv/slot/" + std::to_string(mode) + "/" + std::to_string(n)), std::move(vt));
+        tabs.emplace_back(n, std::move(vt));
     }
+    // Mid-switch (ShowMods / CloseMods) the tabs can all be blank for a frame: no empty row.
+    if (tabs.empty())
+        return;
+    b.BeginStop("slots");
+    b.StartRow();
+    for (auto& [n, vt] : tabs)
+        b.AddItem(ControlId::Structural("inv/slot/" + std::to_string(mode) + "/" + std::to_string(n)), std::move(vt));
     b.EndRow();
 }
 
@@ -322,8 +359,7 @@ void AddSquad(GraphBuilder& b, void* panel)
     if (!FlashVisible(panel, "switchTeam"))
         return;
     const int current = GameUI::FlashInt(panel, "CurrentSelectedChar");
-    b.BeginStop("squad");
-    b.StartRow();
+    std::vector<std::pair<int, NodeVtable>> members;
     for (int n = 0; n < 3; n++) {
         const std::string clip = "switchTeam.subSelector" + std::to_string(n + 1);
         std::string name = FlashText(panel, clip + ".switchChar.switchChar.text");
@@ -337,8 +373,14 @@ void AddSquad(GraphBuilder& b, void* panel)
         // SwitchToChar: InvSetSelectecChar → ChangeTargetCharacter (ChangeCharacter sound).
         const std::string fn = "selectChar" + std::to_string(n) + "OnPress";
         vt.OnActivate = [panel, fn]() { GameUI::FlashInvoke(panel, fn); };
-        b.AddItem(ControlId::Structural("inv/squad" + std::to_string(n)), std::move(vt));
+        members.emplace_back(n, std::move(vt));
     }
+    if (members.empty())
+        return;
+    b.BeginStop("squad");
+    b.StartRow();
+    for (auto& [n, vt] : members)
+        b.AddItem(ControlId::Structural("inv/squad" + std::to_string(n)), std::move(vt));
     b.EndRow();
 }
 
@@ -379,22 +421,22 @@ void AddButtons(GraphBuilder& b, void* panel, int mode)
     }
 
     // The resources box (SetResourceValues; medi-gel and grenades show "N / max").
-    auto resource = [&](const char* key, int label, const char* field, const char* maxField) {
+    auto resource = [&](const char* key, const std::string& label, const char* field, const char* maxField) {
         const std::string value = FlashText(panel, std::string(kResources) + field + ".text");
         if (value.empty())
             return;
-        std::string text = GameUI::StringRef(label) + " " + value;
+        std::string text = label + " " + value;
         if (maxField) {
             const std::string max = FlashText(panel, std::string(kResources) + maxField + ".text");
             if (!max.empty())
-                text = GameUI::StringRef(label) + " " + Vocab::OfMax(std::atoi(value.c_str()), std::atoi(max.c_str()));
+                text = label + " " + Vocab::OfMax(std::atoi(value.c_str()), std::atoi(max.c_str()));
         }
         b.AddLabel(ControlId::Structural(std::string("inv/res/") + key), [text]() { return text; });
     };
-    resource("credits", kSrCredits, "creditsText", nullptr);
-    resource("medigel", kSrMediGel, "medigelsText", "medigelsMaxText");
-    resource("grenades", kSrGrenades, "grenadesText", "grenadesMaxText");
-    resource("omnigel", kSrOmniGelRes, "salvageText", nullptr);
+    resource("credits", GameUI::CreditsLabel(), "creditsText", nullptr);
+    resource("medigel", GameUI::StringRef(kSrMediGel), "medigelsText", "medigelsMaxText");
+    resource("grenades", GameUI::StringRef(kSrGrenades), "grenadesText", "grenadesMaxText");
+    resource("omnigel", GameUI::StringRef(kSrOmniGelRes), "salvageText", nullptr);
 }
 
 // ---- build ----
@@ -403,15 +445,14 @@ std::unique_ptr<GraphRender> BuildInventory()
 {
     void* panel = gScreen;
     const int mode = GameUI::FlashInt(panel, "guiMode");
-    const int slot = GameUI::FlashInt(panel, "nCurrentSlotIndex");
     // RefreshIcons (equipment) / createPCXModList (upgrades) have filled the slot tabs.
-    const int slots = mode == kModeEquipment ? GameUI::FlashInt(panel, "nNumberOfActiveSlots") : GameUI::FlashInt(panel, "numXMods");
-    if (slots <= 0 || slot <= 0)
+    const int slot = CurrentSlot(panel, mode);
+    if (slot <= 0)
         return nullptr;
 
     const int character = GameUI::FlashInt(panel, "CurrentSelectedChar");
     const std::string slotClip = kSlots + std::to_string(slot);
-    const std::string slotName = FlashText(panel, slotClip + (mode == kModeEquipment ? ".szFilterText" : ".szModTypeText"));
+    const std::string slotName = FlashText(panel, slotClip + SlotTextField(mode));
     const std::string prefix = "inv/list/" + std::to_string(mode) + "/" + std::to_string(character) + "/" +
         std::to_string(GameUI::FlashInt(panel, slotClip + (mode == kModeEquipment ? ".FilterID" : ".ModTypeID"))) + "/";
     const int total = GameUI::FlashInt(panel, "itemSlider.totalBlocks");
@@ -459,7 +500,7 @@ std::unique_ptr<GraphRender> BuildInventory()
     AddList(b, panel, mode, prefix, context);
     if (mode == kModeEquipment)
         AddEquipped(b, panel);
-    AddSlots(b, panel, mode);
+    AddSlots(b, panel, mode, slot);
     if (mode == kModeEquipment)
         AddSquad(b, panel);
     AddButtons(b, panel, mode);
@@ -490,9 +531,19 @@ void InventoryEdge(GraphDir dir)
     const std::string& key = gState.CurKey.StructuralKey;
     if (key.rfind("inv/list/", 0) != 0)
         return;
-    if (dir == GraphDir::Left || dir == GraphDir::Right)
-        InputArbiter::InjectKey(dir == GraphDir::Left ? VK_LEFT : VK_RIGHT);
-    else if (key.size() < 5 || key.compare(key.size() - 5, 5, "empty") != 0)
+    if (dir == GraphDir::Left || dir == GraphDir::Right) {
+        const int mode = GameUI::FlashInt(gScreen, "guiMode");
+        if (mode == kModeUpgrades) {
+            // MoveSelectedSlot does nCurrentSlotIndex + 1, which is NaN after ShowMods() (see
+            // CurrentSlot); click the neighbouring tab instead (same SelectIcon, same sound).
+            // Silent at the ends, as MoveSelectedSlot is.
+            const int target = CurrentSlot(gScreen, mode) + (dir == GraphDir::Left ? -1 : 1);
+            if (target >= 1 && target <= SlotCount(gScreen, mode) && target <= 8)
+                GameUI::FlashInvoke(gScreen, kSlots + std::to_string(target) + ".onPress");
+        } else {
+            InputArbiter::InjectKey(dir == GraphDir::Left ? VK_LEFT : VK_RIGHT);
+        }
+    } else if (key.size() < 5 || key.compare(key.size() - 5, 5, "empty") != 0)
         GameList::OnEdge(dir);
 }
 

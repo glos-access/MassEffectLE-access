@@ -22,7 +22,8 @@ Recipe: `src/navigator/recipes/inventory.cpp` (`kInventoryRecipe`).
 | stats display | first number one decimal, others whole; a list row's bar is coloured greater / lesser against the equipped absolute (`SetItemCompareColor`) |
 | squad tabs | `switchTeam` (visible with >1 member), `switchTeam.subSelectorN.switchChar.switchChar.text`, `CurrentSelectedChar` |
 | buttons | `ArrowSwitch.{equipBtn, salvageBtn, modsBtn, uninstallBtn, confirmBtn}`, `ExitBtn`; frame 31 (`nDisabledFrame`) = disabled; sort `ArrowSwitch.Filter.textMC.textBox.text` ("Sort: Level ▼") |
-| resources | `ArrowSwitch.resourceMC.subResourceMC.{creditsText, medigelsText, medigelsMaxText, grenadesText, grenadesMaxText, salvageText}` |
+| resources | `ArrowSwitch.resourceMC.subResourceMC.{creditsText, medigelsText, medigelsMaxText, grenadesText, grenadesMaxText, salvageText}`; icons, no words, under "$135200" Resources. Credits name = 162627 (RU "Кредиты"; EN 'Credits ("Creds")'). Not 169889 / 134503 / 174535: those are the authors screen in RU ("Авторы") |
+| upgrades slot | `ShowMods()` from the PC button has no index, so `SelectIcon(undefined, undefined)` leaves `nCurrentSlotIndex` undefined (NaN after an arrow key, so `MoveSelectedSlot` breaks); `sideList.filterName.text` still names the shown slot. The recipe resolves the slot from it and moves with `SlotN.onPress` |
 
 ## Input (PC key listener)
 
