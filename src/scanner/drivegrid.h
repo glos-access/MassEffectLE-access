@@ -42,6 +42,9 @@ int Expansions();
 /// out of its expansion budget.
 bool Exhausted();
 
+/// After a finished search: how far (2D) its route's end, the reached cell nearest the goal, is from it.
+float EndDistance();
+
 /// Did the last finished search reach a cell within `margin` of this box (2D)? A closed gate on the
 /// edge of the reachable area.
 bool Touches(const World::Vec& centre, const World::Vec& extent, float margin);

@@ -139,6 +139,11 @@ inline std::string DriveNoRoute(const std::string& name, int m, const char* dir)
 {
     return "No route found, auto drive stopped. " + name + ", " + Meters(m) + ", " + dir;
 }
+// No drivable way on, but the target is near (up a slope too steep even with the jets): walk the rest.
+inline std::string DriveAsCloseAsCan(const std::string& name, int m, const char* dir)
+{
+    return "As close as the Mako can get, continue on foot. " + name + ", " + Meters(m) + ", " + dir;
+}
 // Auto drive found the goal walled off by a gate its panel would open; the scanner now points at the panel.
 // A code minigame's green / red flash after a button press (the code starts over on red).
 inline std::string MinigameRight(int step)

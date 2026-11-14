@@ -94,6 +94,7 @@ long long Key(int x, int y, int zb)
 enum Mark : uint8_t { kUnknown, kReached, kSteep, kWall, kLava, kNoGround };
 std::unordered_map<long long, uint8_t> gMarks;
 std::unordered_set<long long> gReachedCells; // the last finished search's drivable cells (Touches)
+float gEndDist = 0;                           // the finished search's best cell to the goal
 bool gExhausted = false;                      // ... and it ran out of cells, not of time
 Mark gLastWhy = kUnknown;
 World::Vec gStartPos;
@@ -359,6 +360,7 @@ void Finish(bool reached)
     else
         gStatus = gPath.empty() ? Status::Failed : Status::Partial;
     const World::Vec& end = gNodes[gBest].p;
+    gEndDist = Heuristic(end);
     LOG_INFO("DriveGrid: %s after %d expansions (%d traces), %zu cells, %zu legs, ending %.0f m from the goal at "
              "(%.0f, %.0f, %.0f); rejected steps: no ground %d, steep %d, wall %d, lava %d",
              reached ? "found" : (gPath.empty() ? "failed" : "partial"), gExpansions, gTraces, raw.size(),
@@ -498,6 +500,8 @@ const std::vector<World::Vec>& Path() { return gPath; }
 float MaxGrade() { return kMaxGrade; }
 
 int Expansions() { return gExpansions; }
+
+float EndDistance() { return gEndDist; }
 
 bool Exhausted() { return gStatus == Status::Partial || gStatus == Status::Failed ? gExhausted : false; }
 

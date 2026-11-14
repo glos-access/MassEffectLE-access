@@ -69,6 +69,8 @@ constexpr ULONGLONG kJetsMs = 800;         // beached: jump jets this long while
 constexpr float kBoostGrade = 0.35f;       // an uphill leg steeper than this (about 20 degrees): boosters on
 constexpr float kPrePlan = 4000.f;         // a partial route's next stretch is planned this far before its end
 constexpr float kPrePlanLift = 150.f;      // ...from just over its end point (the search traces down from there)
+constexpr float kClimbNearMiss = 6000.f;   // a search ending this near the goal (60 m) tries a climb...
+constexpr float kNearestStop = 6000.f;     // ...and giving up this near says it is as close as the Mako gets
 constexpr int kMaxReplans = 4;             // partial routes in a row without getting closer: give up
 constexpr float kStallGain = 2000.f;       // getting this much closer (20 m) forgives stalls and replans
 constexpr float kBrakeSpeed = 150.f;       // arrived: brake until slower than this
@@ -272,6 +274,8 @@ void StopWithWhere(const World::PlayerView& pv, const World::Vec& goal, bool noR
     std::string say;
     if (HazardAhead(pv.pos, Geo::YawTo(pv.pos, goal)))
         say = Vocab::DriveHazardStop(name, Geo::Meters(d), dir);
+    else if (noRoute && d < kNearestStop)
+        say = Vocab::DriveAsCloseAsCan(name, Geo::Meters(d), dir);
     else if (noRoute)
         say = Vocab::DriveNoRoute(name, Geo::Meters(d), dir);
     else
@@ -722,8 +726,12 @@ void OnTick(bool scannerActive)
         gPlanning = false; // Plan() below may start the next one
     // Walled in by slopes the normal search refuses (and no closed gate to blame): look for the
     // gentlest way up instead, as a sighted driver charges the slope with the jump jets.
-    auto climbInstead = [&]() {
-        if (gClimbPlan || !DriveGrid::Exhausted())
+    // Also when the search ran out of time rather than ground but stopped close by: a target on a
+    // hilltop ringed by steep slopes, in open country the search floods before giving up (a uranium
+    // deposit 21 m up a 50 degree rise, BIOA_UNC90, 2026-11-15).
+    // A partial route that gets that near is driven first: the search from its end decides.
+    auto climbInstead = [&](bool nearMiss) {
+        if (gClimbPlan || !(DriveGrid::Exhausted() || (nearMiss && DriveGrid::EndDistance() < kClimbNearMiss)))
             return false;
         World::PlayerView pv;
         World::Vec goal;
@@ -731,7 +739,9 @@ void OnTick(bool scannerActive)
             return false;
         if (StopForGate(pv, goal))
             return true; // a closed gate is the wall: the drive stopped at it
-        LOG_INFO("AutoDrive: walled in by steep ground, looking for a way to climb out");
+        LOG_INFO("AutoDrive: %s, looking for a way to climb", DriveGrid::Exhausted()
+                                                                ? "walled in by steep ground"
+                                                                : "the search stopped short of the goal");
         Plan(pv.pos, true, gPhase == Phase::Plan);
         return true;
     };
@@ -739,7 +749,7 @@ void OnTick(bool scannerActive)
     case DriveGrid::Status::Found:
     case DriveGrid::Status::Partial: {
         if (st == DriveGrid::Status::Partial) {
-            if (climbInstead())
+            if (climbInstead(false))
                 break;
             World::PlayerView pv;
             World::Vec goal;
@@ -786,7 +796,7 @@ void OnTick(bool scannerActive)
             gRetryAt = now + kRetryMs;
             break;
         }
-        if (climbInstead())
+        if (climbInstead(true))
             break;
         if (gPhase != Phase::Plan && gNext < gRoute.size()) {
             // A search behind the driving found nothing: keep the route; its end plans again.
