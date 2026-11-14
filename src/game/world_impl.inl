@@ -153,14 +153,16 @@ bool PlaceableTargetable(UBioArtPlaceableBehavior* behavior)
 // IsSelectable, native 0x140c758a0): the behavior is active and alive, then its virtual
 // GetPlayerSelectable(pc) (vtable +0x3a8, player state 0x7f = any). Level scripts and plot
 // conditions switch a placeable off through this, beyond GetTargetable.
-bool PlaceableSelectable(UBioArtPlaceableBehavior* behavior, ABioPlayerController* pc)
+// For a person the default (0x140aab340) is explore-selectable (GetTargetable, 0x140bf8b60) or
+// combat-selectable; Barla Von reads m_bTargetable 0 but his type makes him targetable.
+bool ActorSelectable(UBioActorBehavior* behavior, ABioPlayerController* pc)
 {
     if (!behavior->bActive || behavior->m_bIsDead || !pc)
         return false;
     UBioActorBehavior_execGetPlayerSelectable_Parms p{};
     p.pPlayerController = pc;
     p.ePlayerState = 0x7f;
-    return GameUI::Call(behavior, "Function SFXGame.BioArtPlaceableBehavior.GetPlayerSelectable", &p) && p.ReturnValue;
+    return GameUI::Call(behavior, "Function SFXGame.BioActorBehavior.GetPlayerSelectable", &p) && p.ReturnValue;
 }
 
 bool PlaceableHasTreasure(UBioArtPlaceableBehavior* behavior)
@@ -460,8 +462,17 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
             e.kind = Kind::Enemy;
         else
             e.kind = Kind::Person;
-        if (e.kind == Kind::Person)
+        if (e.kind == Kind::Person) {
             e.usable = HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_OnPlayerActivate));
+            // The reticle must also be able to land on them (same test as for placeables): Keepers
+            // the player cannot scan yet, Avina before her scripts switch her on.
+            if (e.usable && !ActorSelectable(b, pc)) {
+                e.usable = false;
+                static std::unordered_set<int> sLogged;
+                if (sLogged.insert(a->ObjectInternalInteger).second)
+                    LOG_INFO("World: %s '%s' not selectable now", a->GetFullName(false), e.name.c_str());
+            }
+        }
         out.push_back(std::move(e));
         return;
     }
@@ -480,7 +491,7 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
             return;
         e.state = PlaceableState(p, b);
         LogStateOnce(e.state, a);
-        const bool selectable = PlaceableSelectable(b, pc);
+        const bool selectable = ActorSelectable(b, pc);
         {
             // Diagnostics: each placeable the reticle refuses although GetTargetable allows it
             // (Presidium 2026-11-15: both Signal Sources, the rogue-VI terminal and the "Welcome
@@ -781,7 +792,7 @@ std::vector<Entity> Census()
     constexpr float kProxyReach = 250.f;
     for (AActor* proxy : proxies) {
         UBioArtPlaceableBehavior* pb = static_cast<ABioArtPlaceable*>(proxy)->m_oBehavior;
-        if (!pb)
+        if (!pb || !ActorSelectable(pb, pc))
             continue;
         const std::string proxyName = GameName(pb);
         Vec at = ToVec(proxy->Location);
@@ -860,7 +871,7 @@ bool Locate(void* actor, int index, Vec& out)
         if (!a->IsA(GAME_CLASS(ABioArtPlaceable)))
             return false;
         UBioArtPlaceableBehavior* b = static_cast<ABioArtPlaceable*>(a)->m_oBehavior;
-        if (!b || !PlaceableSelectable(b, LivePC()))
+        if (!b || !ActorSelectable(b, LivePC()))
             return false;
     }
     out = ToVec(a->Location);

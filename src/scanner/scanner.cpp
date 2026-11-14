@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cmath>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -124,9 +125,37 @@ std::string StateWord(const World::Entity& e)
 // actor order so the numbers do not shuffle as the player moves), nearest first.
 std::vector<Item> Collect(Category c, const World::Vec& from)
 {
+    // A map marker on someone or something the census lists too ("Avina" over the Avina kiosk,
+    // "Rex" over Wrex) is the same place twice: outside the marker category only the actor is
+    // listed, carrying the marker's objective. The marker alone stays when the actor is not loaded.
+    constexpr float kMarkerReach = 3000.f; // markers sit up to a few metres off their actor
+    auto markedActor = [](const World::Entity& note) -> const World::Entity* {
+        const World::Entity* best = nullptr;
+        float bestD = kMarkerReach;
+        for (const World::Entity& e : gCensus) {
+            if (e.kind == Kind::MapNote || e.name.empty() || _stricmp(e.name.c_str(), note.name.c_str()) != 0)
+                continue;
+            const float d = Geo::Dist3D(e.pos, note.pos);
+            if (d < bestD) {
+                bestD = d;
+                best = &e;
+            }
+        }
+        return best;
+    };
+    std::map<const World::Entity*, std::string> objectiveOf;
+    std::set<const World::Entity*> onActor;
+    if (c != CatMapNotes)
+        for (const World::Entity& e : gCensus)
+            if (e.kind == Kind::MapNote)
+                if (const World::Entity* actor = markedActor(e)) {
+                    onActor.insert(&e);
+                    if (!e.objective.empty())
+                        objectiveOf[actor] = e.objective;
+                }
     std::vector<const World::Entity*> picked;
     for (const World::Entity& e : gCensus)
-        if (InCategory(c, e.kind))
+        if (InCategory(c, e.kind) && !onActor.count(&e))
             picked.push_back(&e);
     std::sort(picked.begin(), picked.end(), [](auto* a, auto* b) { return a->index < b->index; });
 
@@ -149,6 +178,8 @@ std::vector<Item> Collect(Category c, const World::Vec& from)
         it.state = StateWord(*e);
         it.tip = e->tip;
         it.objective = e->objective;
+        if (auto o = objectiveOf.find(e); it.objective.empty() && o != objectiveOf.end())
+            it.objective = o->second;
         it.pos = e->pos;
         items.push_back(std::move(it));
     }
