@@ -1,7 +1,6 @@
 # Codex
 
-Recipe: `src/navigator/recipes/ingame_menu.cpp` (`kCodexRecipe`). Built from the movie script;
-not yet verified live.
+Recipe: `src/navigator/recipes/ingame_menu.cpp` (`kCodexRecipe`). Verified live 2026-11-14 (first version).
 
 - Opened from the pause wheel (`lstPages[5]`, TLK 126260) or the Codex key (`PC_ShowCodex`) → panel
   tag `Codex`, handler `SFXGame.BioSFHandler_DataCodex` (id 16, mostly native), movie
@@ -37,8 +36,23 @@ not yet verified live.
 
 ## Recipe
 
-Arrows replayed through `GameList`; edges go to the movie (Left/Right switch tabs), never from the
-button stop. Enter on a section = `CodexOnPress`, deferred until the game's cursor is on the spoken
-section. On a page Enter and Space read the details pane (title + text); Backspace collapses.
-Space is claimed by the navigator, so the game's Space → Mark All Viewed never fires; the button is
-its own stop.
+No keys are replayed: selecting a row (`setActive`) shows its entry, starts the voice-over and
+marks a page read, so arrows only move our focus. The focus write-back HOVERS the row through the
+block's own mouse handler (`blocks.N.onRollOver`: hover highlight + the slider's hover sound
+`MainMenuChangeOption`; the previous hover gets `onRollOut`). The slider ignores mouse handlers
+unless `bUseMouseInput`, so the recipe sets that flag directly (`useMouseInput(true)` would also
+hover whatever is under the real mouse; the movie's key listener clears it again).
+
+- Enter on a section: `blocks.N.onPress` (setActive, click sound `MainMenuSelect`, shows the
+  section text), then `CodexOnPress` (expand, QuestExpand) with mouse mode off — `expandCollapseItem`
+  bails while the real mouse is on the row's toggle. Skipped when the click was already a double
+  click (`bZoomed`). `bDoNotExpand` / the empty-tab row: no Enter.
+- Enter on a page: `subSlider.blocks.N.onPress` (select: text, voice-over, read mark).
+- Backspace on a page: `CodexOnPress` (collapse). The game's own Esc also collapses / exits.
+- Left/Right off a section row: `SwitchToPrimary` / `SwitchToSecondary`. Up/Down at an end: silent.
+- Text stop (Tab): `detailMC.Title` then `detailMC.Subject.Subject` split on `\r` into paragraphs,
+  one node each, keyed on the title (a newly selected entry = new nodes).
+- Space is the navigator's, so the game's Space → Mark All Viewed never fires; the button is a stop.
+
+Open: hovering a block scrolled out of the 9-row view does not scroll the list (only `setActive`
+calls `showIndex`), so a sighted helper may not see the highlight on long lists.

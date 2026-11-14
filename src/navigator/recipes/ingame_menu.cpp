@@ -568,41 +568,84 @@ void JournalEdge(GraphDir dir)
 // ---- codex (BioSFHandler_DataCodex on GUI_SF_Journal.PC_Codex) ----
 //
 // docs/surfaces/codex.md. The journal's twin: two tabs (Primary / Secondary, bInPrimary), each a
-// PCItemSlider of sections (itemSlider; AddSection gives blocks sectionID, sectionUpdated). The key
-// listener is the journal's: Up/Down = itemSlider.moveActive (subSlider's while a section is
-// expanded), Left/Right = SwitchToPrimary / SwitchToSecondary, Esc = collapse or exit. Selecting a
-// row shows its text in detailMC (ShowItem / ShowSubItem; viewing a page marks it read). Enter on
-// a section = CodexOnPress (expand/collapse the ACTIVE section, QuestExpand / QuestContract),
-// deferred until the game's cursor is on the spoken row. Expanded, the section's pages (subSlider,
-// SetCodexPages: entryID, pageUpdated, ChapterText from the main menu's manual) are the list.
-// The game binds Space to Mark All Viewed; Space is ours (the details), the button stays a stop.
+// PCItemSlider of sections (itemSlider; AddSection gives blocks sectionID, sectionUpdated). An
+// expanded section's pages are its subSlider (SetCodexPages: entryID, pageUpdated, ChapterText
+// from the main menu's manual). Selecting a row (setActive) shows its text in detailMC, starts the
+// entry's voice-over and marks a page read — so arrows must NOT select. Unlike the journal no keys
+// are replayed: arrows only HOVER the row, through the block's own mouse handler (onRollOver: the
+// slider's hover highlight and hover sound), and Enter clicks it (onPress: setActive, click sound);
+// on a section Enter then opens it (CodexOnPress: QuestExpand). Backspace folds a section back.
+// The text the pane shows is its own Tab stop, one node per paragraph — far too long for Space.
+// The game binds Space to Mark All Viewed; Space is the navigator's, the button stays a stop.
 
-constexpr int kSrCodex = 126260;        // the pause wheel's "Codex" (lstPages[5].srLabel)
+constexpr int kSrCodex = 126260;         // the pause wheel's "Codex" (lstPages[5].srLabel)
 constexpr int kSrMarkAllViewed = 163677; // the gamepad legend's X: "Mark All Entries Viewed"
 constexpr int kSrBack = 103236;
 
-// Space / Enter on a page: the details pane's title and text.
-std::string CodexDetails(void* panel)
+// The slider's mouse handlers return early unless it is in mouse mode (the movie's onMouseMove
+// sets that; its key listener clears it). Set the flag itself: useMouseInput(true) would also
+// hover whatever block happens to be under the real mouse.
+void CodexMouseMode(void* panel, const std::string& slider, bool on)
 {
-    std::string title = FlashText(panel, "detailMC.Title.text");
-    std::string text = FlashText(panel, "detailMC.Subject.Subject.text");
-    if (title.empty())
-        return text;
-    return text.empty() ? title : title + ". " + text;
+    GameUI::FlashSetBool(panel, slider + ".bUseMouseInput", on);
 }
 
-std::function<void()> CodexTooltip(void* panel)
+// Focus write-back: hover row i (the previous hover rolls out). Hovering the active row is silent.
+void CodexHover(void* panel, const std::string& slider, int i)
 {
-    return [panel]() {
-        if (!GameList::St().expectKey.empty())
-            return; // the pane still describes the previous row
-        std::string text = CodexDetails(panel);
-        if (!text.empty())
-            Speech::Speak(text, /*interrupt*/ true);
+    CodexMouseMode(panel, slider, true);
+    const int hovered = GameUI::FlashInt(panel, slider + ".hoverIndex");
+    if (hovered >= 0 && hovered != i)
+        GameUI::FlashInvoke(panel, FlashElement(panel, slider + ".blocks", hovered) + ".onRollOut");
+    GameUI::FlashInvoke(panel, FlashElement(panel, slider + ".blocks", i) + ".onRollOver");
+}
+
+// Enter: click row i — the slider makes it active, which shows it in the details pane.
+void CodexClick(void* panel, const std::string& slider, int i)
+{
+    if (GameUI::FlashInt(panel, slider + ".activeIndex") == i)
+        return;
+    CodexMouseMode(panel, slider, true);
+    GameUI::FlashInvoke(panel, FlashElement(panel, slider + ".blocks", i) + ".onPress");
+}
+
+// Expand / collapse the active section. Out of mouse mode first: expandCollapseItem ignores the
+// call while the real mouse sits on the row's toggle.
+void CodexToggleSection(void* panel)
+{
+    CodexMouseMode(panel, "itemSlider", false);
+    GameUI::FlashInvoke(panel, "CodexOnPress");
+}
+
+// The details pane as paragraphs (Flash breaks lines with \r).
+std::vector<std::string> CodexParagraphs(const std::string& text)
+{
+    std::vector<std::string> out;
+    std::string cur;
+    auto flush = [&]() {
+        const size_t a = cur.find_first_not_of(" \t");
+        if (a != std::string::npos)
+            out.push_back(cur.substr(a, cur.find_last_not_of(" \t") - a + 1));
+        cur.clear();
     };
+    for (char c : text) {
+        if (c == '\r' || c == '\n')
+            flush();
+        else
+            cur += c;
+    }
+    flush();
+    return out;
 }
 
-PendingPress gCodexPress;
+NodeVtable CodexRow(const std::string& label)
+{
+    NodeVtable vt;
+    vt.Type = &ButtonType();
+    vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+    vt.Announcements.back().Kind = AnnouncementKinds::Label;
+    return vt;
+}
 
 std::unique_ptr<GraphRender> BuildCodex()
 {
@@ -624,23 +667,11 @@ std::unique_ptr<GraphRender> BuildCodex()
     const std::string view = prefix + std::to_string(total) + (zoomed ? "/zoomed" : "");
     if (view != sLastView) {
         sLastView = view;
-        gCodexPress = {};
         LOG_INFO("Codex: %s, %d sections, active %d, zoomed %d, block 0 %s", prefix.c_str(), total, active, zoomed,
             GameUI::FlashAvailable(panel, QuestBlock(panel, 0)) ? "readable" : "NOT readable");
     }
 
-    if (!gCodexPress.key.empty()) {
-        if (GetTickCount64() > gCodexPress.until) {
-            LOG_WARN("Codex: cursor never reached section %d (at %d) - Enter dropped", gCodexPress.index, active);
-            gCodexPress = {};
-        } else if (active == gCodexPress.index && GameList::St().expectKey.empty()) {
-            gCodexPress = {};
-            GameUI::FlashInvoke(panel, "CodexOnPress");
-        }
-    }
-
     GraphBuilder b(&gState.Expanded);
-    GameList::Begin();
     if (!zoomed) {
         b.PushContext(category);
         b.BeginStop("sections");
@@ -650,18 +681,23 @@ std::unique_ptr<GraphRender> BuildCodex()
             if (label.empty())
                 label = Vocab::UnnamedItem(i);
             const std::string key = prefix + (noEntries ? std::string("none") : "s" + std::to_string(GameUI::FlashInt(panel, block + ".sectionID")));
-
-            NodeVtable vt;
-            vt.Type = &ButtonType();
-            vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
-            vt.Announcements.back().Kind = AnnouncementKinds::Label;
+            NodeVtable vt = CodexRow(label);
             if (!noEntries) {
                 if (GameUI::FlashBool(panel, block + ".sectionUpdated"))
                     vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::NewContent));
-                vt.OnActivate = [key, i]() { gCodexPress = {key, i, GetTickCount64() + 2000}; };
-                vt.OnTooltip = CodexTooltip(panel);
+                if (!GameUI::FlashBool(panel, block + ".bDoNotExpand")) {
+                    vt.OnActivate = [panel, i]() {
+                        CodexClick(panel, "itemSlider", i);
+                        // A fast second Enter is a double click, which already expanded it.
+                        if (!GameUI::FlashBool(panel, "itemSlider.bZoomed"))
+                            CodexToggleSection(panel);
+                    };
+                }
+                gWriteBack[key] = [panel, i]() { CodexHover(panel, "itemSlider", i); };
             }
-            GameList::AddRow(b, key, std::move(vt), i == active, 0);
+            if (i == active)
+                b.SetStart(ControlId::Structural(key));
+            b.AddItem(ControlId::Structural(key), std::move(vt));
         }
         b.PopContext();
     } else {
@@ -679,22 +715,37 @@ std::unique_ptr<GraphRender> BuildCodex()
             std::string label = FlashText(panel, block + ".ItemName.ItemText.text");
             if (label.empty())
                 label = Vocab::UnnamedItem(j);
-            NodeVtable vt;
-            vt.Type = &ButtonType();
-            vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
-            vt.Announcements.back().Kind = AnnouncementKinds::Label;
+            NodeVtable vt = CodexRow(label);
             const std::string chapter = FlashText(panel, block + ".ItemName.ChapterText.text"); // the manual only
             if (!chapter.empty())
                 vt.Announcements.emplace_back(NodeAnnouncement::Static(chapter));
             if (GameUI::FlashBool(panel, block + ".pageUpdated"))
                 vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::NewContent));
-            vt.OnTooltip = CodexTooltip(panel);
-            vt.OnActivate = CodexTooltip(panel); // a page has no press of its own: Enter reads it
-            vt.OnSecondary = [panel]() { GameUI::FlashInvoke(panel, "CodexOnPress"); };
+            vt.OnActivate = [panel, j]() { CodexClick(panel, "subSlider", j); };
+            vt.OnSecondary = [panel]() { CodexToggleSection(panel); };
             const std::string key = sectionKey + "/p" + std::to_string(GameUI::FlashInt(panel, block + ".entryID"));
-            GameList::AddRow(b, key, std::move(vt), j == pageActive, 0);
+            gWriteBack[key] = [panel, j]() { CodexHover(panel, "subSlider", j); };
+            if (j == pageActive)
+                b.SetStart(ControlId::Structural(key));
+            b.AddItem(ControlId::Structural(key), std::move(vt));
         }
         b.PopContext();
+    }
+
+    // What the details pane shows (the active section's or page's entry): title, then paragraphs.
+    // Keyed on the title, so a newly selected entry is new nodes, and Up/Down walk it paragraph
+    // by paragraph.
+    if (!noEntries) {
+        const std::string title = FlashText(panel, "detailMC.Title.text");
+        const std::vector<std::string> paragraphs = CodexParagraphs(FlashText(panel, "detailMC.Subject.Subject.text"));
+        if (!title.empty() || !paragraphs.empty()) {
+            const std::string base = "codex/text/" + title + "/";
+            b.BeginStop("text");
+            if (!title.empty())
+                b.AddLabel(ControlId::Structural(base + "title"), [title]() { return title; });
+            for (size_t n = 0; n < paragraphs.size(); n++)
+                b.AddLabel(ControlId::Structural(base + std::to_string(n)), [p = paragraphs[n]]() { return p; });
+        }
     }
 
     b.BeginStop("buttons");
@@ -703,10 +754,7 @@ std::unique_ptr<GraphRender> BuildCodex()
         std::string label = ButtonText(panel, "markReadMC");
         if (label.empty())
             label = GameUI::StringRef(kSrMarkAllViewed);
-        NodeVtable vt;
-        vt.Type = &ButtonType();
-        vt.Announcements.emplace_back(NodeAnnouncement::Static(label.empty() ? std::string("markReadMC") : label));
-        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        NodeVtable vt = CodexRow(label.empty() ? std::string("markReadMC") : label);
         if (!enabled)
             vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Unavailable));
         else
@@ -717,10 +765,7 @@ std::unique_ptr<GraphRender> BuildCodex()
         std::string label = ButtonText(panel, "ExitBtn");
         if (label.empty())
             label = GameUI::StringRef(kSrBack);
-        NodeVtable vt;
-        vt.Type = &ButtonType();
-        vt.Announcements.emplace_back(NodeAnnouncement::Static(label.empty() ? std::string(Vocab::Back) : label));
-        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        NodeVtable vt = CodexRow(label.empty() ? std::string(Vocab::Back) : label);
         vt.OnActivate = [panel]() { GameUI::FlashInvoke(panel, "exitOnPress"); };
         b.AddItem(ControlId::Structural("codex/btn/exit"), std::move(vt));
     }
@@ -741,13 +786,18 @@ std::string CodexName()
     return name.empty() ? Vocab::ScreenCodex : name;
 }
 
-// As the journal: arrows past the list's edge go to the movie (Left/Right switch tabs), never from
-// the buttons.
+// Left/Right off a section row switch Primary / Secondary through the movie's own functions
+// (SwapMissionAssignment sound; they do nothing while a section is open). Up/Down at a list's end
+// stay silent, as the slider does.
 void CodexEdge(GraphDir dir)
 {
-    if (gState.CurKey.StructuralKey.rfind("codex/btn/", 0) == 0)
+    const std::string& key = gState.CurKey.StructuralKey;
+    if (key.rfind("codex/primary/", 0) != 0 && key.rfind("codex/secondary/", 0) != 0)
         return;
-    GameList::OnEdge(dir);
+    if (dir == GraphDir::Left)
+        GameUI::FlashInvoke(gScreen, "SwitchToPrimary");
+    else if (dir == GraphDir::Right)
+        GameUI::FlashInvoke(gScreen, "SwitchToSecondary");
 }
 
 // ---- loot (BioSFHandler_Loot on GUI_SF_Loot.PC_Loot) ----
