@@ -103,16 +103,24 @@ void SafePoll() {
 // the same wParam/lParam. While the game runs the launcher's thread sits in a wait and pumps nothing,
 // so thousands pile up (up to the 10,000-message queue limit); afterwards the launcher's loop takes
 // one message per frame, and keys, our poll timer and the screen reader wait minutes behind them.
-// Vanilla bug, not ours. Identical copies carry nothing new: deliver one, drop the rest.
+// Vanilla bug, not ours. The overlay's own subclass consumes these, so our WindowProc never sees
+// them: drain the backlog from the host's first call after the game exits (same thread as the
+// queue). Identical copies carry nothing new, so one is put back and the rest dropped.
 constexpr UINT kSteamOverlayMsg = 0x14FD;
 
-LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == kSteamOverlayMsg) {
-        MSG dup;
-        unsigned dropped = 0;
-        while (PeekMessageW(&dup, hwnd, kSteamOverlayMsg, kSteamOverlayMsg, PM_REMOVE | PM_NOYIELD)) ++dropped;
-        if (dropped > 100) LOG_INFO("Dropped %u queued Steam overlay messages", dropped);
+void DrainSteamOverlayBacklog() {
+    MSG m{}, last{};
+    unsigned n = 0;
+    while (PeekMessageW(&m, nullptr, kSteamOverlayMsg, kSteamOverlayMsg, PM_REMOVE | PM_NOYIELD)) {
+        last = m;
+        ++n;
     }
+    if (n == 0) return;
+    PostMessageW(last.hwnd, last.message, last.wParam, last.lParam);
+    if (n > 1) LOG_INFO("Dropped %u queued Steam overlay messages", n - 1);
+}
+
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_TIMER:
         if (wp == kPollTimer) {
@@ -209,6 +217,8 @@ void ExtCallback_hook(void* self, void* view, const char* method, const Gfx::Val
 }
 
 bool HostInvoke_hook(void* wrapper, const char* path, Gfx::Value* result, const Gfx::Value* args, unsigned argc) {
+    // The host's first call after the game exits (also sent at startup and on resize; harmless).
+    if (path && strcmp(path, "theScreen.DisplayWideAspectRatio") == 0) DrainSteamOverlayBacklog();
     try {
         LauncherUI::OnHostInvoke(path, args, argc);
     } catch (...) {
