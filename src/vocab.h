@@ -58,6 +58,8 @@ inline constexpr const char* NewContent = "new";
 // Journal (recipes/ingame_menu.cpp): fallbacks and state words the movie shows as icons.
 inline constexpr const char* ScreenJournal = "Journal";
 inline constexpr const char* ScreenCodex = "Codex";
+inline constexpr const char* Collapsed = "collapsed"; // a row's expand toggle (codex sections)
+inline constexpr const char* Expanded = "expanded";
 inline constexpr const char* Completed = "completed";
 inline constexpr const char* Selected = "selected";
 // Squad selection (recipes/party_select.cpp): states the movie shows as portrait art.

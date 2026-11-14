@@ -43,15 +43,28 @@ block's own mouse handler (`blocks.N.onRollOver`: hover highlight + the slider's
 unless `bUseMouseInput`, so the recipe sets that flag directly (`useMouseInput(true)` would also
 hover whatever is under the real mouse; the movie's key listener clears it again).
 
-- Enter on a section: `blocks.N.onPress` (setActive, click sound `MainMenuSelect`, shows the
-  section text), then `CodexOnPress` (expand, QuestExpand) with mouse mode off — `expandCollapseItem`
-  bails while the real mouse is on the row's toggle. Skipped when the click was already a double
-  click (`bZoomed`). `bDoNotExpand` / the empty-tab row: no Enter.
+- Enter on a section, two steps as a sighted player sees them: on an unselected one
+  `blocks.N.onPress` (setActive, click sound `MainMenuSelect`; its one-line summary `sectionDesc`
+  fills the text area); on the selected one `CodexOnPress` (expand, QuestExpand) with mouse mode
+  off — `expandCollapseItem` bails while the real mouse is on the row's toggle. Opening selects
+  page 0, whose text replaces the summary. `bDoNotExpand` / the empty-tab row: no Enter.
+- One list, as drawn: an open section's pages (`subSlider`, in `itemSlider.zoomHolder` below
+  block `zoomIndex`) push the sections under it down; every other section stays visible (verified
+  live: `_visible`, `_alpha` 100, `_y` shifted one row per page). Rows: section "collapsed" /
+  "expanded", its pages nested (context = section name). The keyboard only moves among pages while
+  a section is open; the mouse can still click any section — the path the recipe uses.
 - Enter on a page: `subSlider.blocks.N.onPress` (select: text, voice-over, read mark).
-- Backspace on a page: `CodexOnPress` (collapse). The game's own Esc also collapses / exits.
+- Enter on the open header, or Backspace anywhere while one is open: collapse. `CodexOnPress` acts
+  on the ACTIVE section, so the open one is clicked first (Enter may have selected another);
+  focus moves to its header. Enter-Enter on another section while one is open: the game closes
+  the old one and opens the new (`doExpandCollapseItem` with a different index).
+- Hover write-back also rolls out the other slider's hover (section ↔ page).
 - Left/Right off a section row: `SwitchToPrimary` / `SwitchToSecondary`. Up/Down at an end: silent.
-- Text stop (Tab): `detailMC.Title` then `detailMC.Subject.Subject` split on `\r` into paragraphs,
-  one node each, keyed on the title (a newly selected entry = new nodes).
+- Text stop (Tab): `detailMC.Subject.Subject` split on `\r` into paragraphs, one node each,
+  keyed on a hash of the whole text (a newly selected entry = new nodes, Tab lands on its first
+  paragraph). No title: the script writes `detailMC.Title`, which the LE movie lacks (unavailable).
+- Rows: every section shows an expand toggle (`ItemName.toggleShow`, frame 1 closed / 11 open);
+  pages have none. Sections always hold pages; pages are plain text entries.
 - Space is the navigator's, so the game's Space → Mark All Viewed never fires; the button is a stop.
 
 Open: hovering a block scrolled out of the 9-row view does not scroll the list (only `setActive`
