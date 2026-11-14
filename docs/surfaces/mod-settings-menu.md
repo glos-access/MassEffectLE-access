@@ -141,4 +141,17 @@ sighted helpers see our settings in the same place as other mods'.
    `SliderMods01`, count 1 (`MasterItemsList[7].length`, the button offsets follow it).
 3. Done: pause wheel off-ring button `PC_ModSettings` → `modSettingsPress` (hidden in vanilla).
 4. Done: `kModSettingsRecipe` (`recipes/ingame_menu.cpp`), probed right after the splash.
-5. Settings registry, then MSM injection (+ fallback screen).
+5. Done: settings registry (`src/settings.{h,cpp}`: `Settings::Id`, one `kDefs` row +
+   one `Vocab::Setting` label/description each, atomic in-memory values, `Set`/`Step`/`ValueText`,
+   `OnChange` listeners). Every reader migrated and live: combat/command read per tick, AD per
+   mix buffer, skill game per game, sound-cue volume through a listener.
+6. MSM injection (option 1 above) — `src/game/mod_settings{.h,_impl.inl}`, not yet verified
+   in game. Root gets an "LE1Access" entry (`sCenterText`, `sortPriority` 1000 = last,
+   `SubmenuClass` = the plain `ModSettingsMenu.ModSettingsSubmenu`; the instance the menu creates is
+   ours, known by pointer); our submenu lists every `Settings::Id` (left = label, right =
+   `ValueText`, action "Change", comment `LE1A:<id>`); `ApplyItem` on a tagged row steps it with wrap
+   (mouse / menu Enter); `RenderMenu` post retitles via `FlashSetString(TitleTxt/SubtitleTxt)`.
+   Functions and offsets are resolved per menu instance from the handler class's `Children`
+   chains (the package may unload between openings), then one forced `RefreshMenu`.
+   The recipe gives our rows Enter = step round, Left/Right = step down/up (`ModSettings::SettingAtRow`).
+7. Fallback screen when LE1CP is absent.

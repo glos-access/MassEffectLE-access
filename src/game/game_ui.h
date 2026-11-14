@@ -65,6 +65,7 @@ void FlashInvokeInts(void* panel, const std::string& method, std::initializer_li
 // Writes: a movie variable, as its own script would set it (no setter runs, no event fires).
 void FlashSetBool(void* panel, const std::string& path, bool value);
 void FlashSetFloat(void* panel, const std::string& path, float value);
+void FlashSetString(void* panel, const std::string& path, const std::string& value);
 
 // ---- subtitles ----
 

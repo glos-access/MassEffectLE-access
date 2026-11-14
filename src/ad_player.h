@@ -15,16 +15,10 @@
 
 namespace AdPlayer {
 
-struct Settings {
-    bool enabled = true;
-    bool ducking = true;
-    float duckLevel = 0.5f;  // the game's level while a passage speaks, 0..1
-    float volume = 1.0f;     // narration level, 0..2
-};
-
+// Options: Settings::Id::AdEnabled / AdDucking / AdDuckLevel (the game's level while a passage
+// speaks) / AdVolume (narration level), read live — a change applies mid-clip.
 void Init();
 void Shutdown();
-const Settings& Current();
 
 /// Start `<asi dir>/LE1Access/AD/<clip>.wav` from its beginning. False if missing or disabled.
 bool Start(const std::string& clip);

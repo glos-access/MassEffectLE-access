@@ -30,6 +30,7 @@
 #include "stub/stub_api.h"
 #include "subtitles.h"
 #include "hud_feed.h"
+#include "mod_settings.h"
 #include "vocab.h"
 
 #include <mutex>
@@ -104,6 +105,7 @@ void GameTick()
         Combat::ResolveFunctions();
         Combat::Tick();
         SquadCommand::Tick();
+        ModSettings::Tick();
     } catch (const std::exception& e) {
         LOG_ERROR("Game tick exception: %s", e.what());
     } catch (...) {
@@ -138,6 +140,7 @@ void ProcessInternal_hook(UObject* Context, FFrame* Stack, void* Result);
 #include "audio_description_impl.inl"
 #include "combat_impl.inl"
 #include "command_impl.inl"
+#include "mod_settings_impl.inl"
 
 namespace {
 
@@ -151,6 +154,12 @@ void ProcessInternal_hook(UObject* Context, FFrame* Stack, void* Result)
         const Combat::Before before = Combat::Pre(Context, Stack);
         ProcessInternal_orig(Context, Stack, Result);
         Combat::Post(Context, Stack, before);
+        return;
+    }
+    if (ModSettings::Watches(node)) {
+        ModSettings::Pre(Context, Stack);
+        ProcessInternal_orig(Context, Stack, Result);
+        ModSettings::Post(Context, Stack);
         return;
     }
     ProcessInternal_orig(Context, Stack, Result);
@@ -222,6 +231,7 @@ extern "C" __declspec(dllexport) bool le1a_core_start(const Stub::Api* api)
 
     INIT_CHECK_SDK()
     LOG_INFO("SDK initialised (name pools and GObjects found)");
+    Settings::Load(); // LE1Access.ini, logged once; every subsystem reads it from memory
 
     // Claims go in before the hook can deliver a single tick (the arbiter's registry is not
     // locked against the window procedure).

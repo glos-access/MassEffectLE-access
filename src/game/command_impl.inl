@@ -6,7 +6,7 @@
 // Vanilla: Shift down = SFXGameModeDefault.EnterCommandMenu (pauses, the ActivateSquadCommand
 // sound; out of combat it only draws the weapon), Shift UP = SFXGameModeCommand.ExitCommandMenu
 // (unpauses and runs the queued orders, ApplyTacticalOrders). Holding a key while working a menu
-// by keyboard is no way to play, so by default (LE1Access.ini [Combat] CommandToggle=1) the mod
+// by keyboard is no way to play, so by default (Settings::Id::CommandToggle, [Combat] CommandToggle) the mod
 // takes the left Shift: a TAP enters, the next tap leaves. A Shift used as a modifier (Shift+Tab)
 // is no tap. The mode is entered and left through the same two exec functions, so every vanilla
 // precondition, sound and the order application stay the game's. CommandToggle=0 leaves Shift
@@ -26,6 +26,7 @@
 #include "command.h"
 #include "input_arbiter.h"
 #include "scanner/scanner.h"
+#include "settings.h"
 
 namespace SquadCommand {
 
@@ -33,27 +34,10 @@ namespace {
 
 constexpr uint8_t kModeCommand = 4;  // EGameModes.GameMode_Command
 
-bool gToggle = true;
 std::atomic<bool> gClaimShift{false};  // the claim's predicate (window procedure)
 std::atomic<bool> gShiftDown{false};
 std::atomic<bool> gChorded{false};     // another key went down while Shift was held
 std::atomic<bool> gTapped{false};      // a Shift tap is waiting for the tick
-
-void ReadSettings()
-{
-    HMODULE self = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&ReadSettings), &self);
-    wchar_t path[MAX_PATH] = {};
-    GetModuleFileNameW(self, path, MAX_PATH);
-    std::wstring ini(path);
-    ini = ini.substr(0, ini.find_last_of(L"\\/")) + L"\\LE1Access.ini";
-    wchar_t probe[8] = {};
-    if (!GetPrivateProfileStringW(L"Combat", L"CommandToggle", L"", probe, 8, ini.c_str()))
-        WritePrivateProfileStringW(L"Combat", L"CommandToggle", L"1", ini.c_str());
-    gToggle = GetPrivateProfileIntW(L"Combat", L"CommandToggle", 1, ini.c_str()) != 0;
-    LOG_INFO("SquadCommand: Shift %s", gToggle ? "toggles the command mode" : "is the game's (hold)");
-}
 
 USFXGameModeManager* Manager(ABioPlayerController* pc)
 {
@@ -190,7 +174,6 @@ void AfterEvent(UObject* context, UFunction* function, void* parms)
 
 void Init()
 {
-    ReadSettings();
     using namespace InputArbiter;
     // The left Shift itself, press and release, so the game neither enters on the press nor
     // leaves on the release. A tap (no other key while it was down) toggles, from the tick.
@@ -223,7 +206,8 @@ void Tick()
 {
     ABioPlayerController* pc = World::LivePC();
     const bool world = pc && World::PlayerPawn() && !pc->bCinematicMode;
-    gClaimShift = gToggle && world && (!Navigator::IsAttached() || Navigator::AttachedAllowsScanner());
+    // Read every tick: switching the option off hands Shift back to the game at once.
+    gClaimShift = Settings::On(Settings::Id::CommandToggle) && world &&(!Navigator::IsAttached() || Navigator::AttachedAllowsScanner());
     if (gTapped.exchange(false) && world)
         OnShiftTap();
 }

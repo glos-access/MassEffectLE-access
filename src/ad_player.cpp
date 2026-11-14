@@ -2,6 +2,7 @@
 
 #include "exit_safe_thread.h"
 #include "log.h"
+#include "settings.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -37,7 +38,6 @@ constexpr int kSpeechHangWindows = 20;     // 400 ms: no ducking pumps between w
 // Our own session: the game's audio sessions are everything else in this process.
 constexpr GUID kSession = {0x6c45a1d7, 0x3b2e, 0x4c8e, {0x9a, 0x1f, 0x4e, 0x31, 0x4c, 0x45, 0x41, 0x44}};
 
-Settings gSettings;
 std::filesystem::path gDir;
 
 struct Clip {
@@ -76,22 +76,9 @@ std::filesystem::path ModuleDir()
     return std::filesystem::path(path).parent_path();
 }
 
-void ReadSettings()
+bool Ducking()
 {
-    const std::wstring ini = (gDir / L"LE1Access.ini").wstring();
-    if (!std::filesystem::exists(ini)) {
-        // Written once with the defaults, so the player can find and change them.
-        WritePrivateProfileStringW(L"AudioDescription", L"Enabled", L"1", ini.c_str());
-        WritePrivateProfileStringW(L"AudioDescription", L"Ducking", L"1", ini.c_str());
-        WritePrivateProfileStringW(L"AudioDescription", L"DuckLevel", L"50", ini.c_str());
-        WritePrivateProfileStringW(L"AudioDescription", L"Volume", L"100", ini.c_str());
-    }
-    gSettings.enabled = GetPrivateProfileIntW(L"AudioDescription", L"Enabled", 1, ini.c_str()) != 0;
-    gSettings.ducking = GetPrivateProfileIntW(L"AudioDescription", L"Ducking", 1, ini.c_str()) != 0;
-    gSettings.duckLevel = std::clamp(int(GetPrivateProfileIntW(L"AudioDescription", L"DuckLevel", 50, ini.c_str())), 0, 100) / 100.0f;
-    gSettings.volume = std::clamp(int(GetPrivateProfileIntW(L"AudioDescription", L"Volume", 100, ini.c_str())), 0, 200) / 100.0f;
-    LOG_INFO("AD: enabled=%d ducking=%d duckLevel=%.2f volume=%.2f", gSettings.enabled, gSettings.ducking,
-             gSettings.duckLevel, gSettings.volume);
+    return Settings::On(Settings::Id::AdDucking);
 }
 
 // 16-bit PCM WAV, 48 kHz, mono or stereo (tools/build_ad.py writes mono).
@@ -321,7 +308,7 @@ void Run()
         }
         if (c2)
             c2->Release();
-        if (gSettings.ducking)
+        if (Ducking())
             game.Open(device, ourId);
         client->Start();
         return true;
@@ -402,8 +389,9 @@ void Run()
         if (stalled) {
             memset(dst, 0, frames * 8);  // hold: the scene's clock is not moving
         } else {
+            const float volume = Settings::Fraction(Settings::Id::AdVolume);
             for (UINT32 i = 0; i < frames; i++) {
-                float s = pos + i < clip->samples.size() ? clip->samples[pos + i] * gSettings.volume : 0.0f;
+                float s = pos + i < clip->samples.size() ? clip->samples[pos + i] * volume : 0.0f;
                 dst[2 * i] = dst[2 * i + 1] = s;
             }
             pos += frames;
@@ -411,12 +399,16 @@ void Run()
         render->ReleaseBuffer(frames, 0);
 
         // Ducking follows what is being heard now, faded.
-        if (gSettings.ducking) {
+        if (Ducking()) {
+            const float duckLevel = Settings::Fraction(Settings::Id::AdDuckLevel);
             size_t w = size_t(std::max(0.0, heard) * kRate) / kSpeechWindow;
             bool speaking = !stalled && w < clip->speaking.size() && clip->speaking[w];
-            float target = speaking ? gSettings.duckLevel : 1.0f;
-            float step = float(frames / (kDuckFadeSeconds * kRate)) * (1.0f - gSettings.duckLevel);
+            float target = speaking ? duckLevel : 1.0f;
+            float step = float(frames / (kDuckFadeSeconds * kRate)) * std::max(0.05f, 1.0f - duckLevel);
             duck = target < duck ? std::max(target, duck - step) : std::min(target, duck + step);
+            game.Apply(duck);
+        } else if (duck != 1.0f) {
+            duck = 1.0f; // ducking switched off mid-clip: give the game its level back
             game.Apply(duck);
         }
         if (heard * kRate >= double(clip->samples.size())) {
@@ -439,7 +431,6 @@ void Run()
 void Init()
 {
     gDir = ModuleDir();
-    ReadSettings();
     gWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     gThread = std::thread(Run);
 }
@@ -454,11 +445,9 @@ void Shutdown()
     CloseHandle(gWake);
 }
 
-const Settings& Current() { return gSettings; }
-
 bool Start(const std::string& name)
 {
-    if (!gSettings.enabled || !gThread.joinable())
+    if (!Settings::On(Settings::Id::AdEnabled) || !gThread.joinable())
         return false;
     auto clip = LoadClip(name);
     if (!clip)

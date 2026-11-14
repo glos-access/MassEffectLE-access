@@ -249,4 +249,32 @@ inline std::string GalaxyPlace(int row, int col)
     return std::string(GalaxyRow[row]) + " " + GalaxyColumn[col];
 }
 
+// ---- the mod's own settings (src/settings.cpp: one entry per Settings::Id, same order) ----
+inline constexpr const char* SettingsTitle = "LE1Access";
+inline constexpr const char* SettingsSubtitle = "Accessibility mod settings";
+inline constexpr const char* SettingsDescription =
+    "Settings of the LE1Access screen reader mod. Changes apply at once and are saved to LE1Access.ini.";
+inline constexpr const char* SettingChange = "Change"; // the menu's action button on our rows
+inline constexpr const char* SettingOn = "On";
+inline constexpr const char* SettingOff = "Off";
+struct SettingText {
+    const char* group; // the settings section a sighted player sees as a heading
+    const char* label;
+    const char* description;
+};
+inline constexpr SettingText Setting[] = {
+    {"Combat", "Auto-aim",
+        "While aiming (zoomed, or holding the right mouse button), the aim locks onto a hostile, with an aim tone."},
+    {"Combat", "Shift toggles squad command",
+        "On: tap Shift to open or close the squad command menu. Off: hold Shift, as in the game."},
+    {"Sounds", "Sound cue volume", "Volume of the mod's sound cues: aim tone, hits, kills, scanner."},
+    {"Audio description", "Audio description", "Narrated descriptions of cutscenes."},
+    {"Audio description", "Duck game audio", "Lower the game's volume while a description is spoken."},
+    {"Audio description", "Ducked game volume", "How loud the game stays while a description is spoken."},
+    {"Audio description", "Description volume", "Volume of the cutscene descriptions."},
+    {"Bypass", "Bypass timer", "On: the bypass mini-game keeps the game's time limit. Off: no time limit."},
+    {"Bypass", "Bypass block speed", "Speed of the moving blocks, as a share of the game's speed."},
+    {"Bypass", "Bypass moving blocks", "How many of the game's moving blocks remain, as a share."},
+};
+
 } // namespace Vocab

@@ -114,6 +114,7 @@ add_library(LE1Access SHARED
     src/subtitles.cpp
     src/ad_player.cpp
     src/sfx.cpp
+    src/settings.cpp
     src/miniaudio_impl.c
     src/crash_log.cpp
     src/navigator/navigator.cpp

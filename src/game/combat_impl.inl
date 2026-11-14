@@ -10,6 +10,7 @@
 //
 // GAME THREAD ONLY.
 
+#include "settings.h"
 #include "sfx.h"
 
 namespace Combat {
@@ -160,8 +161,6 @@ constexpr float kUnrPerRad = 32768.0f / kPi;
 enum AimNode : uint8_t { NodeCover, NodeHead, NodeLShoulder, NodeRShoulder, NodeChest, NodeGroin, NodeLKnee, NodeRKnee };
 constexpr AimNode kNodeOrder[] = {NodeChest, NodeHead, NodeGroin, NodeLShoulder, NodeRShoulder, NodeLKnee, NodeRKnee};
 
-bool gEnabled = true;
-bool gSettingsRead = false;
 bool gArmed = false;
 bool gToneOn = false;
 bool gSaidNoTargets = false;
@@ -172,23 +171,6 @@ int gHiddenTicks = 0;
 int gSettledLogged = 0;
 int gSearchCooldown = 0;  // ticks until the next search while nothing is locked
 constexpr int kSearchTicks = 30;
-
-void ReadSettings()
-{
-    gSettingsRead = true;
-    HMODULE self = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&ReadSettings), &self);
-    wchar_t path[MAX_PATH] = {};
-    GetModuleFileNameW(self, path, MAX_PATH);
-    std::wstring ini(path);
-    ini = ini.substr(0, ini.find_last_of(L"\\/")) + L"\\LE1Access.ini";
-    wchar_t probe[8] = {};
-    if (!GetPrivateProfileStringW(L"Combat", L"AutoAim", L"", probe, 8, ini.c_str()))
-        WritePrivateProfileStringW(L"Combat", L"AutoAim", L"1", ini.c_str());
-    gEnabled = GetPrivateProfileIntW(L"Combat", L"AutoAim", 1, ini.c_str()) != 0;
-    LOG_INFO("Combat: auto-aim %s", gEnabled ? "on" : "off");
-}
 
 bool Zoomed(ABioPlayerController* pc)
 {
@@ -464,8 +446,6 @@ void Tick()
 {
     FlushHit();
     WatchWeapon(World::PlayerPawn());
-    if (!gSettingsRead)
-        ReadSettings();
     ABioPlayerController* pc = World::LivePC();
     ABioPawn* player = World::PlayerPawn();
     // The game's aim state drops for a moment about every 1.5 s while right mouse stays held
@@ -474,7 +454,7 @@ void Tick()
     DWORD fgPid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &fgPid);
     const bool rmbHeld = fgPid == GetCurrentProcessId() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
-    const bool aiming = gEnabled && pc && player && !pc->bCinematicMode && (Zoomed(pc) || (gArmed && rmbHeld));
+    const bool aiming = Settings::On(Settings::Id::AutoAim) && pc && player && !pc->bCinematicMode && (Zoomed(pc) || (gArmed && rmbHeld));
     if (!aiming) {
         if (gArmed) {
             LOG_DEBUG("Combat: released (%s)", !pc ? "no controller" : !player ? "no pawn" : pc->bCinematicMode ? "cinematic" : "not aiming");

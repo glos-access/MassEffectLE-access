@@ -5,8 +5,11 @@
 #include "navigator/recipes/flash_util.h"
 
 #include "game/game_ui.h"
+#include "game/mod_settings.h"
 #include "input_arbiter.h"
 #include "log.h"
+#include "settings.h"
+#include "speech.h"
 #include "vocab.h"
 
 #include <cstdint>
@@ -1022,7 +1025,20 @@ std::unique_ptr<GraphRender> BuildModSettings()
             vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Submenu));
         if (GameUI::FlashInt(panel, block + ".state") == 1)
             vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Unavailable));
-        vt.OnActivate = [key, i]() { gMsmPress = {key, i, GetTickCount64() + 2000}; };
+        if (const int sid = ModSettings::SettingAtRow(i); sid >= 0) {
+            // One of LE1Access's own rows (src/game/mod_settings_impl.inl): Enter steps it round,
+            // Left/Right step it down/up; the menu re-renders with the new value.
+            const auto id = Settings::Id(sid);
+            auto change = [id](int dir, bool wrap) {
+                Settings::Step(id, dir, wrap);
+                ModSettings::Refresh();
+                Speech::Speak(Settings::ValueText(id), /*interrupt*/ true);
+            };
+            vt.OnActivate = [change]() { change(+1, true); };
+            vt.OnAdjust = [change](int sign, bool) { change(sign > 0 ? +1 : -1, false); };
+        } else {
+            vt.OnActivate = [key, i]() { gMsmPress = {key, i, GetTickCount64() + 2000}; };
+        }
         vt.OnTooltip = [panel]() {
             if (!GameList::St().expectKey.empty())
                 return; // the right pane still describes the previous row

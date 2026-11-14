@@ -282,8 +282,16 @@ void Init()
         return;
     }
     state->rate = ma_engine_get_sample_rate(&state->engine);
-    const float volume = Settings::Int(L"Sounds", L"Volume", 100, 0, 200) / 100.0f;
+    const float volume = Settings::Fraction(Settings::Id::SoundsVolume);
     ma_engine_set_volume(&state->engine, volume);
+    static bool sListening = false; // one listener per module load; it follows g across Shutdown
+    if (!sListening) {
+        sListening = true;
+        Settings::OnChange([](Settings::Id id) {
+            if (id == Settings::Id::SoundsVolume && g)
+                ma_engine_set_volume(&g->engine, Settings::Fraction(id));
+        });
+    }
 
     int loaded = 0;
     for (size_t i = 0; i < kFiles.size(); i++) {

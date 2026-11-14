@@ -261,6 +261,16 @@ void FlashSetFloat(void* panel, const std::string& path, float value)
     Call(panel, "Function Engine.BioSFPanel.SetVariableFloat", &p);
 }
 
+void FlashSetString(void* panel, const std::string& path, const std::string& value)
+{
+    BorrowedFString arg(path);
+    BorrowedFString val(value);
+    UBioSFPanel_execSetVariableString_Parms p{};
+    p.sPath = arg.value;
+    p.sVar = val.value;
+    Call(panel, "Function Engine.BioSFPanel.SetVariableString", &p);
+}
+
 void FlashInvoke(void* panel, const std::string& method)
 {
     BorrowedFString arg(method);

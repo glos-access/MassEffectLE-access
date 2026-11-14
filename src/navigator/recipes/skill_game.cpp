@@ -189,9 +189,9 @@ struct Options {
 Options LoadOptions()
 {
     Options o;
-    o.timer = Settings::Bool(L"SkillGame", L"Timer", false);
-    o.speedPct = Settings::Int(L"SkillGame", L"BlockSpeed", 50, 10, 100);
-    o.blocksPct = Settings::Int(L"SkillGame", L"MovingBlocks", 100, 0, 100);
+    o.timer = Settings::On(Settings::Id::SkillTimer);
+    o.speedPct = Settings::Get(Settings::Id::SkillBlockSpeed);
+    o.blocksPct = Settings::Get(Settings::Id::SkillMovingBlocks);
     return o;
 }
 
@@ -401,7 +401,6 @@ void PlayRadar(Radar& r, void* panel)
 
 void SkillGameTick()
 {
-    static const Options sOptions = LoadOptions();
     Radar& r = R();
     GameUI::PanelInfo info = GameUI::FindPanelByHandler(kHandler);
     if (!info.panel || !info.visible) {
@@ -422,7 +421,7 @@ void SkillGameTick()
     if (state != r.lastState) {
         r.lastState = state;
         if (state == kGameStart)
-            Tune(panel, sOptions);
+            Tune(panel, LoadOptions()); // read per game: a settings change applies to the next one
         if (state == 1) {
             r.discovered = false;
             r.discoverUntil = GetTickCount64() + 2000;
