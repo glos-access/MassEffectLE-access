@@ -190,7 +190,11 @@ if(MSVC)
     # Symbols in every config: a Release .asi without a PDB is a crash dump nobody can read.
     # /DEBUG flips the linker to /OPT:NOREF,NOICF, so restore them outside Debug.
     target_compile_options(LE1Access PRIVATE /Zi)
-    target_link_options(LE1Access PRIVATE /DEBUG
+    # /PDBALTPATH: record only the PDB's file name, not its build-tree path. The engine's own stack
+    # walker (UE3 appInitStackWalking: SymInitialize with deferred loads, then a lookup on some
+    # engine callstack) otherwise opens build/ninja/bin/LE1Access.core.pdb for the core loaded at
+    # that moment and keeps it open for the session, and the next link fails with LNK1201.
+    target_link_options(LE1Access PRIVATE /DEBUG /PDBALTPATH:%_PDB%
         $<$<NOT:$<CONFIG:Debug>>:/OPT:REF>
         $<$<NOT:$<CONFIG:Debug>>:/OPT:ICF>)
 endif()
