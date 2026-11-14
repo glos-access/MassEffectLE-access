@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <vector>
 
@@ -42,7 +43,8 @@ constexpr float kDoorNear = 350.f;         // a closed door this close to a stal
 constexpr float kControlNear = 1500.f;     // its control panel is within 15 m of it
 constexpr int kTurnPerFrame = 1100;        // view turn cap, Unreal yaw units (~6 degrees)
 constexpr float kInputDeadzone = 0.1f;
-constexpr int kGridTracesPerTick = 300;
+constexpr int kGridTracesPerStep = 100;
+constexpr auto kPlanBudget = std::chrono::milliseconds(8); // planning time per frame (the player waits)
 constexpr ULONGLONG kGateWaitMs = 6000;    // inside a streaming volume: how long to wait for its chunks
 constexpr ULONGLONG kGateCheckMs = 200;
 
@@ -559,7 +561,13 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
 
 void PumpPlanner()
 {
-    NavGrid::Status st = NavGrid::Step(kGridTracesPerTick);
+    // The player stands still while this runs: spend a few milliseconds of each frame on it rather
+    // than a fixed trace count (a cheap trace count made a long search take seconds).
+    auto until = std::chrono::steady_clock::now() + kPlanBudget;
+    NavGrid::Status st;
+    do
+        st = NavGrid::Step(kGridTracesPerStep);
+    while (st == NavGrid::Status::Running && std::chrono::steady_clock::now() < until);
     if (st == NavGrid::Status::Running)
         return;
     World::PlayerView pv;

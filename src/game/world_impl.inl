@@ -581,19 +581,6 @@ bool LeaveCoverIfIn(Vec& away)
     ABioPawn_execIsInAnimatedTransition_Parms t{};
     if (!GameUI::Call(pawn, "Function SFXGame.BioPawn.IsInAnimatedTransition", &t))
         return true;
-    {   // DIAG: why a cover exit waits (count, pending vs mesh tick, lean states)
-        static ULONGLONG last = 0;
-        ULONGLONG now = GetTickCount64();
-        if (now - last > 500) {
-            last = now;
-            LOG_INFO("World: cover diag trans=%d count=%d pending=%d meshTick=%d lean=%d desiredLean=%d "
-                     "coverType=%d action=%d normal=(%.2f,%.2f)",
-                     (int)t.ReturnValue, pawn->AnimationTransitionCount, pawn->AnimationTransitionPending,
-                     pawn->Mesh ? pawn->Mesh->TickTag : -1, (int)pawn->eLeanAnimationState,
-                     (int)pawn->eDesiredLeanAnimationState, (int)pawn->CoverType, (int)pawn->CoverAction,
-                     pawn->CoverNormal.X, pawn->CoverNormal.Y);
-        }
-    }
     if (!t.ReturnValue) {
         ABioPlayerController_execPushOffCover_Parms p{};
         GameUI::Call(pc, "Function SFXGame.BioPlayerController.PushOffCover", &p);

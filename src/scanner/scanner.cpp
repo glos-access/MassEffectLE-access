@@ -56,7 +56,7 @@ struct Item {
 };
 
 constexpr ULONGLONG kCensusMaxAgeMs = 1000;
-constexpr ULONGLONG kHoldMs = 500;
+constexpr ULONGLONG kHoldMs = 300; // Home held this long: auto-walk (shorter is a tap: face)
 constexpr float kDirectionMinUnits = 200.f; // closer than 2 m: no direction word
 constexpr float kElevationMinUnits = 250.f; // height difference worth saying
 
