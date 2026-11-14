@@ -43,6 +43,10 @@ int gHoverAge = 0;
 bool gHoverSpoken = true;
 std::string gPendingTag; // our crosshair move, waiting for the camera to pick it
 int gPendingTicks = 0;
+// A click on an undiscovered object scans it: the same object then shows its real name, which no
+// hover change announces. Watched for a while after the click.
+void* gScanActor = nullptr;
+int gScanTicks = 0;
 bool gPendingInterrupt = true;
 std::string gPendingPrefix; // said before the object (the category name)
 
@@ -250,7 +254,33 @@ void SelectHovered()
         return;
     }
     LOG_INFO("GalaxyMap: select (movie click) at level %d", s.level);
+    std::vector<Galaxy::Object> list = Galaxy::Objects();
+    const Galaxy::Object* o = Find(list, s.hovered);
+    if (o && o->undiscovered) {
+        gScanActor = s.hovered;
+        gScanTicks = 60;
+    }
     Galaxy::Click(s.panel);
+}
+
+// The scanned object's reveal: once it is no longer undiscovered, say what it turned out to be.
+void WatchScan(const Galaxy::State& s)
+{
+    if (!gScanActor)
+        return;
+    if (--gScanTicks <= 0 || s.hovered != gScanActor) {
+        gScanActor = nullptr;
+        return;
+    }
+    if (gScanTicks % 5)
+        return;
+    std::vector<Galaxy::Object> list = Galaxy::Objects();
+    const Galaxy::Object* o = Find(list, gScanActor);
+    if (!o || o->undiscovered)
+        return;
+    gScanActor = nullptr;
+    LOG_INFO("GalaxyMap: scanned %s -> %s", o->tag.c_str(), o->name.c_str());
+    Speech::Speak(Describe(*o, true, false), false);
 }
 
 // The map levels own the keys while the map's own panel has focus and no navigator screen (the
@@ -342,6 +372,15 @@ void Init()
     RegisterClaim({VK_UP, ModNone, active, onPress([] { StepItem(-1); }), "galaxy map: previous object"});
     RegisterClaim({VK_NEXT, ModAlt, active, onPress([] { StepCategory(1); }), "galaxy map: next category"});
     RegisterClaim({VK_PRIOR, ModAlt, active, onPress([] { StepCategory(-1); }), "galaxy map: previous category"});
+    // Enter = a left click on the hovered object, not the movie's own Enter: that one always sends
+    // Select, which the game refuses on an undiscovered object (error sound), while the click turns
+    // into Scan whenever the game offers it. Keyboard-only vanilla has no way to scan at all.
+    RegisterClaim({VK_RETURN, ModNone, active,
+                   [](const KeyEvent& e) {
+                       if (e.down && !e.repeat)
+                           SelectHovered();
+                   },
+                   "galaxy map: select / scan (left click)"});
     RegisterClaim({VK_END, ModNone, active, onPress(AnnounceAgain), "galaxy map: announce again"});
     RegisterClaim({VK_END, ModAlt, active, onPress(JumpToQuestMarker), "galaxy map: quest marker"});
     RegisterClaim({VK_HOME, ModNone, active,
@@ -392,6 +431,7 @@ void OnTick()
         return;
     WatchLevel(s);
     WatchHover(s);
+    WatchScan(s);
     if (gHomeHeld && !gHomeFired && GetTickCount64() - gHomeDownAt >= kHoldMs) {
         gHomeFired = true;
         SelectHovered();

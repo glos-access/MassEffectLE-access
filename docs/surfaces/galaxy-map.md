@@ -37,6 +37,10 @@ same Kismet), incoming transmissions on cluster/system/planet transitions (Hacke
   one tick later; the level title + object count on each settled zoom.
 - `recipes/galaxy.cpp`: planet panel recipe (title, description, action `landOnPress`, Back
   `backOnPress` labelled with TLK 136914).
+- Scanning: the movie's Enter always sends Select (refused with GuiError on an undiscovered
+  object). On PC the left click scans (`leftClickAction` = ScanGalaxy while the Y label is set),
+  gamepad Y scans; keyboard-only vanilla cannot scan. So Enter is claimed and sends the click;
+  the revealed name is spoken once the object stops being undiscovered (verified live 2026-11-14).
 - Dev: `/galaxy` dumps the camera and objects, `/galaxy?hover=Cluster07` moves the crosshair.
 
 Live (2026-11-14, Knossos system): a crosshair move is picked on the next frame (hover sound, tag,
@@ -59,7 +63,8 @@ navigator screen is attached) **and** the arrows:
 | End | repeat: name, markers, action (Travel/Scan), rough screen position, relay route (galaxy level) |
 | Alt+End | jump to the quest highlight on this level (galaxy analogue of the objective marker) |
 | Home tap / hold | say position / Select (zoom in, travel confirm, open planet panel) |
-| Enter, Esc | vanilla Select / Back (zoom out) |
+| Enter | the movie's left click (`selectHighlightedGalaxy`): Select, or Scan when the object is undiscovered |
+| Esc | vanilla Back (zoom out / exit) |
 
 Item text = name + visible markers + action; undiscovered = "Unknown, Scan". No "landable/survey"
 category: the action label is only visible on the planet panel. Level title spoken on each zoom.

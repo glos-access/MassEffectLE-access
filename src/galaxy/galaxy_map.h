@@ -11,8 +11,9 @@
 //   End                               the object again, with its place on the level
 //   Alt+End                           the quest marker on this level
 //   Home (tap)                        place in the list and on the level
-//   Home (hold half a second)         select it (the movie's own click: zoom in, travel, scan)
-// Enter and Escape stay the game's (select, zoom out / exit).
+//   Home (hold half a second), Enter  the movie's own left click on it: zoom in, travel, or Scan
+//                                     when undiscovered (the movie's Enter only ever selects)
+// Escape stays the game's (zoom out / exit).
 
 namespace GalaxyMap {
 
