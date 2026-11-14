@@ -140,6 +140,12 @@ inline std::string DriveNoRoute(const std::string& name, int m, const char* dir)
     return "No route found, auto drive stopped. " + name + ", " + Meters(m) + ", " + dir;
 }
 // Auto drive found the goal walled off by a gate its panel would open; the scanner now points at the panel.
+// A code minigame's green / red flash after a button press (the code starts over on red).
+inline std::string MinigameRight(int step)
+{
+    return "Correct, " + std::to_string(step);
+}
+inline constexpr const char* MinigameWrong = "Wrong, start again";
 inline std::string DriveGateClosed(const std::string& panel, int m, const char* dir)
 {
     return "A closed gate blocks the way, auto drive stopped. It opens from " + panel + ", " + Meters(m) + ", " +

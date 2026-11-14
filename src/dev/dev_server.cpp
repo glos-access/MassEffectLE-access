@@ -553,12 +553,12 @@ std::string FloorProbe(const World::Vec& a, const World::Vec& b, int n, float up
 }
 
 // Run the walk planner's grid search from the player to a pawn-centre point, all in one frame.
-std::string GridPlan(const World::Vec& goal, float reach)
+std::string GridPlan(const World::Vec& goal, float reach, bool wide)
 {
     World::PlayerView pv;
     if (!World::Player(pv))
         return "no player pawn\n";
-    NavGrid::Begin(pv.pos, goal, reach);
+    NavGrid::Begin(pv.pos, goal, reach, wide ? NavGrid::kWideExpansions : NavGrid::kUsualExpansions);
     NavGrid::Status st = NavGrid::Step(1 << 30);
     static const char* kNames[] = {"idle", "running", "found", "partial", "failed"};
     char line[160];
@@ -603,6 +603,21 @@ std::string DrivePlan(bool haveFrom, World::Vec from, const World::Vec& goal, fl
     }
     DriveGrid::Cancel();
     return out;
+}
+
+// What the scanner sees: every census entity with kind, name, state, position.
+std::string CensusText()
+{
+    static const char* kKinds[] = {"squad", "person", "enemy", "body", "door", "container", "interactive", "mapnote", "vehicle"};
+    std::string out;
+    char line[400];
+    for (const World::Entity& e : World::Census()) {
+        snprintf(line, sizeof line, "%-11s (%.0f, %.0f, %.0f) %s%s%s%s%s\n", kKinds[static_cast<int>(e.kind)], e.pos.x,
+                 e.pos.y, e.pos.z, e.name.c_str(), e.state.empty() ? "" : " [", e.state.c_str(),
+                 e.state.empty() ? "" : "]", e.objective.empty() ? "" : " OBJECTIVE");
+        out += line;
+    }
+    return out.empty() ? "nothing\n" : out;
 }
 
 // Every surface a vertical line at (x, y) passes from z+up down to z-down (each trace restarts just
@@ -690,6 +705,7 @@ const char* kUsage =
     "  GET  /driveplan?x=&y=&z=[&fx=&fy=&fz=&reach=1500]  Mako drive planner (from the player or fx..),\n"
     "                               route + closed gates; map in drivegrid-N.ppm\n"
     "  GET  /column?x=&y=&z=[&up=2000&down=2000]  every surface on a vertical line (floors under arches)\n"
+    "  GET  /census                what the scanner sees: kind, position, name, state, objective\n"
     "  GET  /gates[?range=4000]     streaming volumes near the player: box, states, chunks (* = not visible)\n"
     "  GET  /gates?x=&y=&z=         the volume the walker would enter first to reach that point\n"
     "  GET  /elevators              every elevator read from its Kismet prefab: panel, stops, labels\n"
@@ -876,8 +892,11 @@ std::string Route(const Request& req, int& status)
         };
         const World::Vec goal{f("x", 0), f("y", 0), f("z", 0)};
         const float reach = f("reach", 120);
-        return OnGameThread([goal, reach] { return GridPlan(goal, reach); });
+        const bool wide = !QueryParam(req.query, "wide").empty();
+        return OnGameThread([goal, reach, wide] { return GridPlan(goal, reach, wide); });
     }
+    if (req.path == "/census")
+        return OnGameThread(CensusText);
     if (req.path == "/driveplan" || req.path == "/column") {
         auto f = [&](const char* k, float d) {
             const std::string v = QueryParam(req.query, k);

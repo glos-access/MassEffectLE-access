@@ -17,6 +17,8 @@ constexpr float kCell = 50.f;          // grid spacing, Unreal units (0.5 m)
 constexpr float kZBucket = 60.f;       // floors closer than this in height are the same cell
 constexpr float kGoalHeight = 250.f;   // goal counts as reached within this height of the pawn centre
 constexpr int kSmoothSpan = 16;        // furthest raw point a straightened leg may skip to
+constexpr float kWideWeight = 2.f;     // wide searches: weighted A*
+float gWeight = 1.f;
 
 struct Node {
     World::Vec p; // floor point
@@ -230,6 +232,9 @@ void Begin(const World::Vec& from, const World::Vec& goal, float reach, int maxE
 {
     Cancel();
     gMaxExpansions = maxExpansions;
+    // A wide search crosses open, rocky ground (a hillside of boulders): plain A* spends its cells
+    // filling every hollow near the start. Weighted toward the goal it gets far, a little less short.
+    gWeight = maxExpansions >= kWideExpansions ? kWideWeight : 1.f;
     World::Shape(gShape);
     gGoal = goal;
     gReach = reach;
@@ -318,7 +323,7 @@ Status Step(int traceBudget)
                 gNodes[idx].g = g;
                 gNodes[idx].parent = i;
             }
-            gOpen.push({g + Heuristic(np), idx});
+            gOpen.push({g + gWeight * Heuristic(np), idx});
         }
     }
     return gStatus;

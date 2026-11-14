@@ -249,5 +249,9 @@ void ObserveEventPre(void* object, void* function);
 /// The player used the game's action (PC_Action tap: use, enter the Mako...) since the last call.
 /// Bound to whatever key the player chose: never watch a key for this.
 bool TakeUseAction();
+/// A Kismet code minigame's verdict on the last button press since the previous call: +1 right (the
+/// panel flashes green), -1 wrong (red: the code starts over), 0 none. `step`: right presses in a
+/// row so far (the mining laser lights one ring per right press).
+int TakeMinigameFeedback(int& step);
 
 } // namespace World

@@ -20,7 +20,7 @@ enum class Status { Idle, Running, Found, Partial, Failed };
 /// Cells a search may expand: the usual (a room or a few connected ones), and a wide one for a long
 /// detour (round a balcony to the ramp up to it), taken only once the usual one has failed.
 inline constexpr int kUsualExpansions = 6000;
-inline constexpr int kWideExpansions = 50000;
+inline constexpr int kWideExpansions = 100000;
 
 /// Begin a search from the pawn (its centre, as World::Player reports) to within `reach` (2D) of goal.
 void Begin(const World::Vec& from, const World::Vec& goal, float reach, int maxExpansions = kUsualExpansions);

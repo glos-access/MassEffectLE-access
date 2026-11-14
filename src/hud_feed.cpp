@@ -328,6 +328,11 @@ void OnTick()
     if (now - gPolledAt < kPollMs)
         return;
     gPolledAt = now;
+    int step = 0;
+    if (const int verdict = World::TakeMinigameFeedback(step)) {
+        LOG_INFO("HudFeed: code minigame press %s (step %d)", verdict > 0 ? "right" : "wrong", step);
+        Speech::Speak(verdict > 0 ? Vocab::MinigameRight(step) : std::string(Vocab::MinigameWrong), true);
+    }
     PollTutorial();
     PollTimedMessage();
     PollDesignerUI();

@@ -446,6 +446,10 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
 // The use action (SFXGameModeDefault.TapAction: PC_Action's tap, whatever key the player bound it
 // to). Seen here as the input layer runs the exec function.
 UFunction* gTapAction = nullptr;
+UFunction* gDuiColor = nullptr;
+int gMinigameFeedback = 0; // +1 a code minigame press was right, -1 wrong
+UFunction* gDuiLaser = nullptr;
+int gMinigameStep = 0;     // right presses in a row (the laser ring reached)
 int gTapResolveAttempts = 0;
 bool gUseAction = false;
 
@@ -456,6 +460,27 @@ void ObserveEventPre(void* object, void* function)
         gTapAction = UObject::FindObject<UFunction>(const_cast<char*>("Function SFXGame.SFXGameModeDefault.TapAction"));
     if (function && function == gTapAction)
         gUseAction = true;
+    // Kismet code minigames (Therum's mining laser) flash the panel green or red per button press:
+    // a DUISetElementColor op inside the CheckInput sequence's Success or Failure subsequence.
+    static int sDuiResolveAttempts = 0;
+    if (!gDuiColor && (++sDuiResolveAttempts % 2000) == 1)
+        gDuiColor = UObject::FindObject<UFunction>(
+            const_cast<char*>("Function SFXGame.BioSeqAct_DUISetElementColor.Activated"));
+    if (!gDuiLaser && sDuiResolveAttempts % 2000 == 1)
+        gDuiLaser = UObject::FindObject<UFunction>(
+            const_cast<char*>("Function SFXGame.BioSeqAct_DUISetLaserLayout.Activated"));
+    if (function && function == gDuiLaser)
+        gMinigameStep = 0; // the laser rings shown (a new game) or hidden
+    if (function && function == gDuiColor && object) {
+        const std::string path = static_cast<UObject*>(object)->GetFullName(false);
+        if (path.find("CheckInput.Success.") != std::string::npos) {
+            gMinigameFeedback = 1;
+            gMinigameStep++;
+        } else if (path.find("CheckInput.Failure.") != std::string::npos) {
+            gMinigameFeedback = -1;
+            gMinigameStep = 0;
+        }
+    }
     if (!gNameResolved || !object || !function)
         return;
     UFunction* fn = static_cast<UFunction*>(function);
@@ -486,6 +511,14 @@ void ObserveEventPre(void* object, void* function)
 }
 
 void SetMoveHook(MoveHook hook) { gMoveHook = std::move(hook); }
+
+int TakeMinigameFeedback(int& step)
+{
+    const int r = gMinigameFeedback;
+    gMinigameFeedback = 0;
+    step = gMinigameStep;
+    return r;
+}
 
 bool TakeUseAction()
 {
