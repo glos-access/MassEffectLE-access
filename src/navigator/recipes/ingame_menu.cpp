@@ -170,7 +170,8 @@ std::string PauseMenuName()
 // movie's Up/Down (moveActive) move it with the SaveLoadMove sound — replayed through GameList.
 // Enter calls the movie's saveLoadOnPress, which acts on the ACTIVE slot, so it waits (checked
 // every build) until the game's cursor is on the slot that was spoken: a save or load must never
-// land on a neighbour because our keys were still in flight. The four buttons call the movie's
+// land on a neighbour because our keys were still in flight. If the cursors disagree with nothing in
+// flight, it walks the game's cursor to the spoken slot first. The four buttons call the movie's
 // own press functions; confirmations come up as message boxes.
 
 std::string BlockPath(int index)
@@ -226,6 +227,7 @@ struct PendingPress {
     std::string key;
     int index = -1;
     uint64_t until = 0;
+    bool resynced = false; // the game's cursor was already walked to the slot once
 };
 PendingPress gPendingPress;
 
@@ -264,9 +266,20 @@ std::unique_ptr<GraphRender> BuildSaveLoad()
         if (GetTickCount64() > gPendingPress.until) {
             LOG_WARN("SaveLoad: cursor never reached slot %d (at %d) — Enter dropped", gPendingPress.index, active);
             gPendingPress = {};
-        } else if (active == gPendingPress.index && GameList::St().expectKey.empty()) {
-            gPendingPress = {};
-            GameUI::FlashInvoke(panel, "saveLoadOnPress");
+        } else if (GameList::St().expectKey.empty()) {
+            if (active == gPendingPress.index) {
+                gPendingPress = {};
+                GameUI::FlashInvoke(panel, "saveLoadOnPress");
+            } else if (active >= 0 && !gPendingPress.resynced) {
+                // The game's cursor is on another slot and none of our presses are in flight: walk
+                // it to the spoken slot (vanilla Up/Down) instead of waiting for it to come by
+                // itself. Rows are AddRow'd in slot order, so the slot index is the row ordinal.
+                LOG_INFO("SaveLoad: game cursor at %d, Enter on %d — moving it", active, gPendingPress.index);
+                gPendingPress.resynced = true;
+                GameList::St().haveGame = true;
+                GameList::St().gameOrdinal = active;
+                GameList::StepTo(gPendingPress.index, gPendingPress.key);
+            }
         }
     }
 

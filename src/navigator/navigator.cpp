@@ -1,6 +1,7 @@
 #include "navigator/navigator.h"
 #include "navigator/recipe.h"
 #include "navigator/recipes.h"
+#include "navigator/recipes/flash_util.h"
 
 #include "game/game_ui.h"
 #include "input_arbiter.h"
@@ -192,6 +193,7 @@ void Detach()
 void Attach()
 {
     gState = GraphState{};
+    Recipes::GameList::Reset();
     gLastSpoken = {};
     gLiveBase.clear();
     // The write-back map is reset HERE, the single entry into Build(): it holds actions bound to

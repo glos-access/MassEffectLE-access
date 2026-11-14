@@ -129,6 +129,13 @@ inline State& St()
     return s;
 }
 
+// A fresh screen: forget the previous screen's cursor and any presses still "landing" on it.
+// Stale state here re-sent old presses into the new list (moving the game's cursor away from ours).
+inline void Reset()
+{
+    St() = State{};
+}
+
 // Call at the start of every build that uses AddRow.
 inline void Begin()
 {
