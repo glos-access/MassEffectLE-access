@@ -4,12 +4,16 @@
 #include "navigator/recipes.h"
 
 #include "game/game_ui.h"
+#include "input_arbiter.h"
 #include "log.h"
 #include "vocab.h"
 
 #include <cstdio>
+#include <iterator>
 #include <memory>
 #include <string>
+
+#include <windows.h>
 
 namespace Navigator {
 namespace Recipes {
@@ -251,8 +255,113 @@ std::string MessageBoxName()
     return MessageText(gScreen);
 }
 
+// ---- death screen: "CRITICAL MISSION FAILURE" (BioSFHandler_GameOver on GUI_SF_GameOver.GameOver) ----
+//
+// docs/surfaces/game-over.md. The title is SetGameOverString's text (TLK 157152); the PC frame
+// (_root frame 2, PCGameOver) has three PCActionButtonManager buttons whose labels are static
+// text in unnamed clips, so they are read from the same TLK ids the movie shows. The gamepad
+// frame (GameOver) has only the A/X/B legend. Activation calls the movie's own press functions
+// (the fscommands to the handler, which plays the GameOver* sounds); focus write-back hovers the
+// button through its own onRollOver/onRollOut (highlight + PCMouseHover, as with the mouse).
+
+struct DeathButton {
+    const char* key;
+    const char* clip;   // under PCGameOver.deathButtons.btnGroup
+    int pcLabel;        // the PC button's text
+    int padLabel;       // the gamepad legend's text
+    const char* press;  // root function
+};
+
+constexpr DeathButton kDeathButtons[] = {
+    {"resume", "resumeLast", 174530, 157151, "resumeOnPress"}, // Resume Last Save
+    {"load", "showLoad", 174531, 157150, "loadOnPress"},       // Show Load Screen
+    {"exit", "exitTo", 174529, 157149, "exitOnPress"},         // Exit to Main Menu
+};
+
+constexpr const char* kDeathButtonGroup = "PCGameOver.deathButtons.btnGroup.";
+
+std::string GameOverText(void* panel)
+{
+    std::string text = GameUI::FlashString(panel, "PCGameOver.deathButtons.GameOverMsg.text");
+    if (text.empty())
+        text = GameUI::FlashString(panel, "GameOver.deathButtons.GameOverMsg.text");
+    text = GameUI::ResolveLabel(text);
+    return text.empty() ? GameUI::StringRef(157152) : text;
+}
+
+void* gDeathPanel = nullptr; // the panel gDeathHovered belongs to
+int gDeathHovered = -1;      // the button our write-back last hovered
+
+void HoverDeathButton(void* panel, int index)
+{
+    if (gDeathPanel != panel) {
+        gDeathPanel = panel;
+        gDeathHovered = -1;
+    }
+    if (gDeathHovered == index || GameUI::FlashBool(panel, "bUsingGamepad"))
+        return;
+    if (gDeathHovered >= 0)
+        GameUI::FlashInvoke(panel, std::string(kDeathButtonGroup) + kDeathButtons[gDeathHovered].clip + ".onRollOut");
+    GameUI::FlashInvoke(panel, std::string(kDeathButtonGroup) + kDeathButtons[index].clip + ".onRollOver");
+    gDeathHovered = index;
+}
+
+std::unique_ptr<GraphRender> BuildGameOver()
+{
+    void* panel = gScreen;
+    const bool gamepad = GameUI::FlashBool(panel, "bUsingGamepad");
+
+    GraphBuilder b(&gState.Expanded);
+    for (int i = 0; i < static_cast<int>(std::size(kDeathButtons)); i++) {
+        const DeathButton& btn = kDeathButtons[i];
+        std::string label = GameUI::StringRef(gamepad ? btn.padLabel : btn.pcLabel);
+        if (label.empty())
+            label = Vocab::UnnamedItem(i);
+
+        ControlId id = ControlId::Structural(std::string("gameover/") + btn.key);
+        gWriteBack[id.StructuralKey] = [panel, i]() { HoverDeathButton(panel, i); };
+
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        vt.OnActivate = [panel, press = btn.press]() {
+            LOG_INFO("GameOver: %s", press);
+            GameUI::FlashInvoke(panel, press);
+        };
+        b.AddItem(std::move(id), std::move(vt));
+    }
+    return b.Build();
+}
+
+void* ProbeGameOver()
+{
+    // Input is disabled while "Resume Last Save" loads; nothing to drive then.
+    GameUI::PanelInfo info = GameUI::FindPanelByHandler("BioSFHandler_GameOver");
+    if (!info.panel || !info.focus || !info.visible || info.inputDisabled)
+        return nullptr;
+    return info.panel;
+}
+
+std::string GameOverName()
+{
+    return GameOverText(gScreen);
+}
+
+// The movie's key listener answers every key it does not use with `guierror`: hand it the arrow.
+void GameOverEdge(GraphDir dir)
+{
+    switch (dir) {
+    case GraphDir::Up: InputArbiter::InjectKey(VK_UP); break;
+    case GraphDir::Down: InputArbiter::InjectKey(VK_DOWN); break;
+    case GraphDir::Left: InputArbiter::InjectKey(VK_LEFT); break;
+    case GraphDir::Right: InputArbiter::InjectKey(VK_RIGHT); break;
+    }
+}
+
 } // namespace
 
+const Recipe kGameOverRecipe{"game over", ProbeGameOver, BuildGameOver, GameOverName, GameOverEdge};
 const Recipe kMainMenuRecipe{"main menu", ProbeMainMenu, BuildMainMenu, MainMenuName, MainMenuEdge};
 const Recipe kSplashRecipe{"splash", ProbeSplash, BuildSplash, NoName, nullptr, /*readAll*/ true};
 const Recipe kMessageBoxRecipe{"message box", ProbeMessageBox, BuildMessageBox, MessageBoxName};

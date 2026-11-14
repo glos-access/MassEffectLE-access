@@ -76,6 +76,8 @@ const Recipe* const kRecipes[] = {
     // The message box is its own panel and takes input focus over whatever raised it.
     &kMessageBoxRecipe,
     &kSplashRecipe,
+    // The death screen; "no save found" after Resume Last Save is a message box above it.
+    &kGameOverRecipe,
     // LE1 Community Patch's Mod Settings Menu (ZOrder 356, over everything; its prologue exit
     // confirmation is a message box above).
     &kModSettingsRecipe,

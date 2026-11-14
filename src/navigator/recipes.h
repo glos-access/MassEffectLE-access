@@ -16,6 +16,7 @@ namespace Recipes {
 extern const Recipe kMainMenuRecipe;
 extern const Recipe kSplashRecipe;     // "PRESS ANY KEY" + legal blurb (BioSFHandler_PCSplash)
 extern const Recipe kMessageBoxRecipe; // gui_sf_utility.WindowPop (BioSFHandler_MessageBox)
+extern const Recipe kGameOverRecipe;   // death screen, GUI_SF_GameOver.GameOver — docs/surfaces/game-over.md
 
 // ---- settings (recipes/options.cpp) — docs/surfaces/options.md ----
 extern const Recipe kOptionsRecipe; // BioSFHandler_PCOptions, also the gameplay page in a new career
@@ -58,7 +59,7 @@ extern const Recipe kInventoryRecipe; // GUI_SF_Inventory.PCInventory (BioSFHand
 // ---- galaxy map (recipes/galaxy.cpp) — docs/surfaces/galaxy-map.md ----
 extern const Recipe kPlanetPanelRecipe; // GUI_SF_GalaxyMap planet panel (the map levels: src/galaxy/)
 
-constexpr std::size_t kRecipeCount = 20;
+constexpr std::size_t kRecipeCount = 21;
 
 } // namespace Recipes
 } // namespace Navigator
