@@ -148,7 +148,8 @@ void FlushHit()
 //   to it is clear ("fire now"); silence otherwise. No pan, pitch or rate coding.
 // LE1 aims along the camera (Pawn.GetBaseAimRotation = the view): turning the camera is aiming.
 // But the shot does NOT start at the camera: BioWeaponRanged fires from
-// Pawn.GetWeaponStartTraceLocation (native, near Shepard) along that rotation. So on foot the aim,
+// Pawn.GetWeaponStartTraceLocation (native, near Shepard; the Mako has its own) along that rotation.
+// So on foot and in the Mako the aim,
 // the line-of-sight trace and the on-target check all work from that shot origin, not the camera
 // (2026-11-14: measured from the camera, cover right in front of the lens muted the tone while shots
 // landed, and the over-the-shoulder offset sent shots past small targets while the tone played).
@@ -162,7 +163,6 @@ namespace {
 constexpr float kMaxRange = 6000;         // 60 m, when the weapon's own range is unknown
 constexpr float kVehicleRange = 10000;    // 100 m from the Mako: armatures and turrets fire from afar
 constexpr int kVehicleSettleTicks = 8;    // the turrets swing after the camera: on target this long first
-constexpr float kOnTargetDegrees = 2.5f;  // Mako: crosshair this close to the aim point = on target
 constexpr float kOnTargetMinMiss = 8.0f;  // on foot: the aim line passes this close to the point (or
 constexpr float kOnTargetFrac = 0.4f;     // this share of the target's collision radius, if larger)
 constexpr int kLosGraceTicks = 30;        // ~0.5 s hidden before the lock looks again
@@ -181,6 +181,8 @@ AimNode gNode = NodeChest;
 int gHiddenTicks = 0;
 int gSettledLogged = 0;
 int gSearchCooldown = 0;  // ticks until the next search while nothing is locked
+int gNodeBlockedTicks = 0;  // the current aim point has been blocked this many ticks in a row
+constexpr int kNodeStickTicks = 6;  // ~0.1 s: then the next clear point is taken
 constexpr int kSearchTicks = 30;
 
 // In the Mako both mouse buttons fire (machine gun, cannon), so zoom cannot arm the lock: E (unbound
@@ -253,6 +255,24 @@ bool ShotOrigin(ABioPawn* player, World::Vec& out)
     ABioPawn_execGetWeaponStartTraceLocation_Parms p{};
     p.CurrentWeapon = player->Weapon;
     if (!GameUI::Call(player, "Function SFXGame.BioPawn.GetWeaponStartTraceLocation", &p))
+        return false;
+    const FVector& v = p.ReturnValue;
+    if (v.X == 0 && v.Y == 0 && v.Z == 0)
+        return false;
+    out = World::ToVec(v);
+    return true;
+}
+
+// Where the Mako's shots start: its own native GetWeaponStartTraceLocation (BioVehicleWheeled). Weapon
+// fire traces from here along the camera's rotation (Pawn.GetBaseAimRotation = the view); the cannon's
+// shell then flies from the muzzle to whatever that trace hit (Weapon.ProjectileFire).
+bool VehicleShotOrigin(ABioVehicleBase* vehicle, World::Vec& out)
+{
+    if (!vehicle->IsA(GAME_CLASS(ABioVehicleWheeled)))
+        return false;
+    ABioVehicleWheeled_execGetWeaponStartTraceLocation_Parms p{};
+    p.CurrentWeapon = vehicle->Weapon;
+    if (!GameUI::Call(vehicle, "Function SFXGame.BioVehicleWheeled.GetWeaponStartTraceLocation", &p))
         return false;
     const FVector& v = p.ReturnValue;
     if (v.X == 0 && v.Y == 0 && v.Z == 0)
@@ -486,6 +506,7 @@ void Lock(ABioPawn* pawn)
     gTargetIndex = pawn->ObjectInternalInteger;
     gHiddenTicks = 0;
     gSettledLogged = 0;
+    gNodeBlockedTicks = 0;
     gSearchCooldown = 0;  // when this one dies, the next is looked for at once
     static ABioPawn* lastSpoken = nullptr;
     static ULONGLONG lastSpokenAt = 0;
@@ -657,10 +678,13 @@ void Tick()
     if (!ours || !CameraView(pc, cam, rot))
         return;
     gArmed = true;
-    // On foot everything is measured from the shot's real origin; the Mako keeps the camera (its
-    // turrets converge on the camera's aim, GetAdjustedAimFor).
+    // Everything is measured from the shot's real origin (both fire along the camera's rotation from
+    // there), not the camera: the Mako's chase camera sits low behind it and terrain right in front of
+    // the lens made every enemy look hidden (2026-11-14: "shot blocked at 104 of 3799 by Terrain").
     World::Vec eye = cam;
-    if (!vehicle)
+    if (vehicle)
+        VehicleShotOrigin(vehicle, eye);
+    else
         ShotOrigin(player, eye);
 
     if (!TargetValid(ours)) {
@@ -685,8 +709,32 @@ void Tick()
         }
     }
 
+    // Stay on the current aim point while it is clear, and through a few blocked frames: each aim
+    // move shifts the shot origin, and two points that each looked blocked from the other one flipped
+    // the aim every frame and held the tone back (Mako, 2026-11-14).
     World::Vec point;
-    const bool clear = PickNode(self, eye, gTarget, gNode, point);
+    bool clear = false, sticky = false;
+    {
+        AimNode nodes[16];
+        World::Vec points[16];
+        const int n = AimPoints(gTarget, nodes, points, 16);
+        for (int i = 0; i < n; i++) {
+            if (nodes[i] != gNode)
+                continue;
+            point = points[i];
+            if (ClearShot(self, eye, point, gTarget)) {
+                clear = true;
+                gNodeBlockedTicks = 0;
+            } else {
+                sticky = ++gNodeBlockedTicks <= kNodeStickTicks;
+            }
+            break;
+        }
+    }
+    if (!clear && !sticky) {
+        clear = PickNode(self, eye, gTarget, gNode, point);
+        gNodeBlockedTicks = 0;
+    }
     if (!clear && ++gHiddenTicks > kLosGraceTicks) {
         // Hidden for a while: is another enemy in the open now? Keep this one if not.
         gHiddenTicks = 0;
@@ -701,34 +749,37 @@ void Tick()
 
     AimAt(pc, eye, point);
     const float err = ErrorDegrees(eye, rot, point);
+    // Fire now = a bullet along the current aim hits the target (a fixed angle let shots slip past a
+    // small drone at range while the tone played). When the trace finds nothing it can tell (the
+    // target has no bullet collision), how close the aim line passes decides.
+    const float pointDist = Dist(eye, point);
+    const Ray ray =
+        (clear || sticky) && err < 90 ? AimRay(self, eye, rot, pointDist, gTarget, range + 500) : Ray::Blocked;
     bool onTarget;
+    if (ray == Ray::Past) {
+        const float radius = gTarget->CylinderComponent ? gTarget->CylinderComponent->CollisionRadius : 30.0f;
+        const float miss = pointDist * std::sin(err * kPi / 180.0f);
+        onTarget = miss <= std::max(kOnTargetMinMiss, radius * kOnTargetFrac);
+    } else {
+        onTarget = ray == Ray::Target;
+    }
+    static Ray lastRay = Ray::Blocked;
+    static int rayLogs = 0;
+    if (ray != lastRay && rayLogs < 200) {
+        rayLogs++;
+        LOG_DEBUG("Combat: aim ray %s (err %.2f deg, node %d)",
+                  ray == Ray::Target ? "hits target" : ray == Ray::Blocked ? "blocked" : "passes target", err,
+                  int(gNode));
+    }
+    lastRay = ray;
+    bool inCone = true;
     if (vehicle) {
-        onTarget = clear && err <= kOnTargetDegrees;
-        onTarget = onTarget && InTurretCone(vehicle, point);
+        // The turrets swing after the camera and stop at the edge of their cone: on target only once
+        // the point is inside the cone and the aim has held for a moment.
+        inCone = InTurretCone(vehicle, point);
+        onTarget = onTarget && inCone;
         gOnTargetTicks = onTarget ? gOnTargetTicks + 1 : 0;
         onTarget = gOnTargetTicks >= kVehicleSettleTicks;
-    } else {
-        // Fire now = a bullet along the current aim hits the target (a fixed angle let shots slip
-        // past a small drone at range while the tone played). When the trace finds nothing it can
-        // tell (the target has no bullet collision), how close the aim line passes decides.
-        const float pointDist = Dist(eye, point);
-        const Ray ray = clear && err < 90 ? AimRay(self, eye, rot, pointDist, gTarget, range + 500) : Ray::Blocked;
-        if (ray == Ray::Past) {
-            const float radius = gTarget->CylinderComponent ? gTarget->CylinderComponent->CollisionRadius : 30.0f;
-            const float miss = pointDist * std::sin(err * kPi / 180.0f);
-            onTarget = miss <= std::max(kOnTargetMinMiss, radius * kOnTargetFrac);
-        } else {
-            onTarget = ray == Ray::Target;
-        }
-        static Ray lastRay = Ray::Blocked;
-        static int rayLogs = 0;
-        if (ray != lastRay && rayLogs < 200) {
-            rayLogs++;
-            LOG_DEBUG("Combat: aim ray %s (err %.2f deg, node %d)",
-                      ray == Ray::Target ? "hits target" : ray == Ray::Blocked ? "blocked" : "passes target", err,
-                      int(gNode));
-        }
-        lastRay = ray;
     }
     // Diagnostics: does the camera actually come onto the target? (The player cannot see it.)
     static int aimLogTick = 0;
@@ -741,6 +792,17 @@ void Tick()
         }
         LOG_DEBUG("Combat: aim error %.1f deg, %s, node %d, %.0f m, camera %s, shot origin %.0f from camera", err,
                   clear ? "clear" : "blocked", int(gNode), Dist(eye, point) / 100.0f, mode.c_str(), Dist(cam, eye));
+        if (vehicle) {
+            // The game's own Mako lock (BioPlayerController.GetAdjustedAimFor: with a current target in
+            // the cone, shots go straight at its target zone). Who sets it is not known yet.
+            UBioVehicleBehaviorBase* behavior = FIELD_GET(vehicle, ABioVehicleBase, m_oBehavior);
+            AActor* gameTarget = behavior ? FIELD_GET(behavior, UBioActorBehavior, m_oCurrentTarget) : nullptr;
+            const World::Vec vloc = World::ToVec(vehicle->Location);
+            LOG_DEBUG("Combat: Mako origin %.0f from vehicle, %.0f above it; cone %d; game target %s%s",
+                      Dist(vloc, eye), eye.z - vloc.z, int(inCone),
+                      gameTarget ? gameTarget->GetFullName(false) : "none",
+                      gameTarget == gTarget ? " (ours)" : "");
+        }
     }
     if (onTarget && gSettledLogged++ == 0)
         LOG_DEBUG("Combat: on target (%.1f deg, node %d)", err, int(gNode));
