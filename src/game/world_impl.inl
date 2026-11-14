@@ -149,20 +149,24 @@ bool PlaceableTargetable(UBioArtPlaceableBehavior* behavior)
     return GameUI::Call(behavior, "Function SFXGame.BioActorBehavior.GetTargetable", &p) && p.ReturnValue;
 }
 
-// What the selection reticle itself asks before it lands on an object (BioPlayerSelection.
-// IsSelectable, native 0x140c758a0): the behavior is active and alive, then its virtual
-// GetPlayerSelectable(pc) (vtable +0x3a8, player state 0x7f = any). Level scripts and plot
-// conditions switch a placeable off through this, beyond GetTargetable.
-// For a person the default (0x140aab340) is explore-selectable (GetTargetable, 0x140bf8b60) or
-// combat-selectable; Barla Von reads m_bTargetable 0 but his type makes him targetable.
+// Whether the selection reticle could land on it with the weapon holstered (BioPlayerSelection.
+// IsSelectable, native 0x140c758a0): the behavior is active and alive, then GetPlayerSelectable
+// (0x140aab340), which is explore-selectable (GetTargetable, 0x140bf8b60, and for a person not
+// in a conversation) or combat-selectable. With a weapon drawn (0x140c75920) it demands
+// combat-selectable, which crates and panels never are: the scanner asks both itself, so drawing
+// a weapon (after leaving the Mako) does not empty the list. Level scripts switch things off
+// through bActive and the targetable flags: Signal Sources and Keepers before their quests.
 bool ActorSelectable(UBioActorBehavior* behavior, ABioPlayerController* pc)
 {
     if (!behavior->bActive || behavior->m_bIsDead || !pc)
         return false;
-    UBioActorBehavior_execGetPlayerSelectable_Parms p{};
-    p.pPlayerController = pc;
-    p.ePlayerState = 0x7f;
-    return GameUI::Call(behavior, "Function SFXGame.BioActorBehavior.GetPlayerSelectable", &p) && p.ReturnValue;
+    UBioActorBehavior_execIsExploreSelectable_Parms ex{};
+    ex.pPlayerController = pc;
+    if (GameUI::Call(behavior, "Function SFXGame.BioActorBehavior.IsExploreSelectable", &ex) && ex.ReturnValue)
+        return true;
+    UBioActorBehavior_execIsCombatSelectable_Parms co{};
+    co.pPlayerController = pc;
+    return GameUI::Call(behavior, "Function SFXGame.BioActorBehavior.IsCombatSelectable", &co) && co.ReturnValue;
 }
 
 bool PlaceableHasTreasure(UBioArtPlaceableBehavior* behavior)
