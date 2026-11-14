@@ -225,6 +225,32 @@ bool FlashBool(void* panel, const std::string& path)
     return Call(panel, "Function Engine.BioSFPanel.GetVariableBool", &p) && p.ReturnValue;
 }
 
+float FlashFloat(void* panel, const std::string& path)
+{
+    BorrowedFString arg(path);
+    UBioSFPanel_execGetVariableFloat_Parms p{};
+    p.sPath = arg.value;
+    return Call(panel, "Function Engine.BioSFPanel.GetVariableFloat", &p) ? p.ReturnValue : 0.0f;
+}
+
+void FlashSetBool(void* panel, const std::string& path, bool value)
+{
+    BorrowedFString arg(path);
+    UBioSFPanel_execSetVariableBool_Parms p{};
+    p.sPath = arg.value;
+    p.bVar = value ? 1 : 0;
+    Call(panel, "Function Engine.BioSFPanel.SetVariableBool", &p);
+}
+
+void FlashSetFloat(void* panel, const std::string& path, float value)
+{
+    BorrowedFString arg(path);
+    UBioSFPanel_execSetVariableFloat_Parms p{};
+    p.sPath = arg.value;
+    p.fVar = value;
+    Call(panel, "Function Engine.BioSFPanel.SetVariableFloat", &p);
+}
+
 void FlashInvoke(void* panel, const std::string& method)
 {
     BorrowedFString arg(method);

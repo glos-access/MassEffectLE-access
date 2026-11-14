@@ -57,9 +57,14 @@ bool FlashAvailable(void* panel, const std::string& path);
 std::string FlashString(void* panel, const std::string& path);
 int FlashInt(void* panel, const std::string& path);
 bool FlashBool(void* panel, const std::string& path);
+float FlashFloat(void* panel, const std::string& path);
 void FlashInvoke(void* panel, const std::string& method);
 /// The same with integer arguments (BioSFPanel.InvokeMethodArgs), e.g. the HUD's activatePower(i).
 void FlashInvokeInts(void* panel, const std::string& method, std::initializer_list<int> args);
+
+// Writes: a movie variable, as its own script would set it (no setter runs, no event fires).
+void FlashSetBool(void* panel, const std::string& path, bool value);
+void FlashSetFloat(void* panel, const std::string& path, float value);
 
 // ---- subtitles ----
 
