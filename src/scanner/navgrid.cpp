@@ -15,7 +15,6 @@ namespace {
 
 constexpr float kCell = 50.f;          // grid spacing, Unreal units (0.5 m)
 constexpr float kZBucket = 60.f;       // floors closer than this in height are the same cell
-constexpr int kMaxExpansions = 6000;   // ~1500 m^2 of floor: a room or a few connected ones
 constexpr float kGoalHeight = 250.f;   // goal counts as reached within this height of the pawn centre
 constexpr int kSmoothSpan = 16;        // furthest raw point a straightened leg may skip to
 
@@ -36,6 +35,7 @@ std::unordered_map<long long, float> gProbe; // floor probe results (NAN = no fl
 using QE = std::pair<float, int>;
 std::priority_queue<QE, std::vector<QE>, std::greater<QE>> gOpen;
 int gExpansions = 0;
+int gMaxExpansions = kUsualExpansions;
 int gBest = 0;
 float gBestH = 0;
 int gTraces = 0;
@@ -109,10 +109,43 @@ bool ProbeCached(int cx, int cy, float wx, float wy, float fromFloor, float& out
     return ok;
 }
 
+// Characters to route round (Avoid): pawn centres. A way passing closer than kAvoidClear (the two
+// cylinders' radii and a margin) to one, at about its height, is blocked.
+std::vector<World::Vec> gAvoid;
+constexpr float kAvoidClear = 85.f;
+constexpr float kAvoidHeight = 200.f;
+
+float SegmentDist2D(const World::Vec& a, const World::Vec& b, const World::Vec& p)
+{
+    float vx = b.x - a.x, vy = b.y - a.y;
+    float len2 = vx * vx + vy * vy;
+    float t = len2 > 0 ? std::clamp(((p.x - a.x) * vx + (p.y - a.y) * vy) / len2, 0.f, 1.f) : 0.f;
+    float dx = a.x + vx * t - p.x, dy = a.y + vy * t - p.y;
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+// a, b: floor points.
+bool NearAvoided(const World::Vec& a, const World::Vec& b)
+{
+    for (const World::Vec& o : gAvoid) {
+        float feet = o.z - gShape.halfHeight; // roughly the character's floor
+        if (std::fabs(feet - a.z) > kAvoidHeight && std::fabs(feet - b.z) > kAvoidHeight)
+            continue;
+        // Already touching it (the start): only moving away is allowed, never closer on the way.
+        float da = Geo::Dist2D(a, o);
+        if (SegmentDist2D(a, b, o) < std::min(kAvoidClear, da - 1.f))
+            return true;
+    }
+    return false;
+}
+
 // A pawn-sized box (its bottom lifted by one step, so stairs pass) slides from floor a to floor b
-// without hitting anything solid. Doors and characters count as passable: they move.
+// without hitting anything solid. Doors and characters count as passable (they move), except those
+// set to be routed round (Avoid).
 bool Clear(const World::Vec& a, const World::Vec& b)
 {
+    if (!gAvoid.empty() && NearAvoided(a, b))
+        return false;
     gTraces++;
     float lift = gShape.maxStep + 2.f;
     float ez = std::max(10.f, gShape.halfHeight - lift * 0.5f - 2.f);
@@ -193,9 +226,10 @@ void BeginBox(const World::Vec& from, const World::Vec& centre, const World::Vec
     gOpen.push({gBestH, 0});
 }
 
-void Begin(const World::Vec& from, const World::Vec& goal, float reach)
+void Begin(const World::Vec& from, const World::Vec& goal, float reach, int maxExpansions)
 {
     Cancel();
+    gMaxExpansions = maxExpansions;
     World::Shape(gShape);
     gGoal = goal;
     gReach = reach;
@@ -226,7 +260,7 @@ Status Step(int traceBudget)
     static const int kDirs[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
     gTraces = 0;
     while (gTraces < traceBudget) {
-        if (gOpen.empty() || gExpansions >= kMaxExpansions) {
+        if (gOpen.empty() || gExpansions >= gMaxExpansions) {
             Finish(false);
             return gStatus;
         }
@@ -291,6 +325,8 @@ Status Step(int traceBudget)
 }
 
 const std::vector<World::Vec>& Path() { return gPath; }
+
+void Avoid(std::vector<World::Vec> pawns) { gAvoid = std::move(pawns); }
 
 bool ClearBetween(const World::Vec& fromCentre, const World::Vec& toCentre)
 {

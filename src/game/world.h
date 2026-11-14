@@ -55,6 +55,11 @@ bool Player(PlayerView& out);
 /// True when the player is in normal walking control: a pawn, walking state, not cinematic.
 bool PlayerHasControl();
 
+/// Walking along a waist-high wall snaps Shepard into cover, where the move axes slide along the
+/// wall instead of leaving it. True when the player was in cover: then it leaves it the way the
+/// game's own exit-cover action does (push off, leave), unless mid cover transition (try later).
+bool LeaveCoverIfIn();
+
 /// What the selection reticle is on: the actor the use key acts on, its name, and the target tip
 /// the HUD shows under it ("Open", "Talk", "Decryption: Skill Too Low"...), in the game's language.
 /// `combat` = the reticle is a combat target lock, not a use selection.
@@ -70,6 +75,10 @@ bool CurrentSelection(Selection& out);
 
 /// Every scannable actor in the visible levels (persistent + streamed-in and visible).
 std::vector<Entity> Census();
+
+/// Where every live, visible character other than the player stands within `radius` (2D, and a
+/// floor's height) of `at`: background crowd included, which Census leaves out.
+std::vector<Vec> PawnsNear(const Vec& at, float radius);
 
 /// Re-read a previously listed actor's position. False when it is gone, hidden or deleted.
 bool Locate(void* actor, int index, Vec& out);
@@ -143,6 +152,10 @@ std::vector<StreamGate> StreamGates();
 /// in before all). The nearest by straight line can sit behind a wall, so the walker tries them in
 /// order. Empty when `p` is not streamed out or no such volume exists.
 std::vector<StreamGate> GatesToward(const Vec& from, const Vec& p);
+/// For a target in view whose way there is not: volumes near the player (spanning its height, at
+/// most `maxCost` of straight-line detour toward `p`) that stream in chunks hidden now. The ramp up
+/// to a visible balcony can sit in such a chunk, without collision until it is shown.
+std::vector<StreamGate> DetourGates(const Vec& from, const Vec& p, float maxCost);
 /// The first of GatesToward. False when there is none.
 bool GateToward(const Vec& from, const Vec& p, StreamGate& out);
 

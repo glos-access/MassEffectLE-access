@@ -32,6 +32,7 @@ constexpr float kStallProgress = 40.f;     // must move this far...
 constexpr ULONGLONG kStallWindowMs = 1500; // ...within this long, or the walk is stalled
 constexpr ULONGLONG kReplanGapMs = 1000;
 constexpr int kMaxReplans = 3;
+constexpr float kAvoidPawnsNear = 600.f;   // a stall re-plan routes round characters this near (6 m)
 constexpr float kPartialGain = 1000.f;     // a partial node route must end this much closer (10 m)
 constexpr int kMaxLegs = 8;                // partial node routes walked one after another...
 constexpr float kLegGain = 200.f;          // ...each ending at least this much closer (2 m)
@@ -76,6 +77,12 @@ World::Vec gProgressPos;
 bool gGating = false;
 World::StreamGate gGate;
 std::vector<World::StreamGate> gGates; // candidates after gGate, best first
+
+// Before giving up on a target whose way is not found: walk into a nearby volume that shows chunks
+// hidden now (each once), then search once more, wide (the way can lead far round).
+constexpr float kDetourGateCost = 2500.f; // a detour volume within this straight-line detour (25 m)
+std::vector<void*> gDetoured;             // volumes already walked into for that, this journey
+bool gWideTried = false;
 ULONGLONG gGateWaitAt = 0;  // 0 = still walking to the gate
 ULONGLONG gGateCheckAt = 0;
 
@@ -287,11 +294,12 @@ void BeginGate(const World::PlayerView& pv, const World::Vec& goal)
     gGate = std::move(gGates.front());
     gGates.erase(gGates.begin());
     gGateWaitAt = 0;
+    gDetoured.push_back(gGate.actor);
     std::string chunks;
     for (const std::string& c : gGate.missing)
         chunks += " " + c;
-    LOG_INFO("AutoWalk: %s is streamed out (%s ); via the streaming volume at (%.0f, %.0f, %.0f), %zu more to try",
-             gTarget.name.c_str(), chunks.c_str(), gGate.centre.x, gGate.centre.y, gGate.centre.z, gGates.size());
+    LOG_INFO("AutoWalk: to %s via the streaming volume at (%.0f, %.0f, %.0f) to show%s; %zu more to try",
+             gTarget.name.c_str(), gGate.centre.x, gGate.centre.y, gGate.centre.z, chunks.c_str(), gGates.size());
     if (World::InGate(gGate, pv.pos)) {
         gRoute.clear();
         gRoute.push_back(pv.pos); // already inside: just wait for the chunks
@@ -302,11 +310,44 @@ void BeginGate(const World::PlayerView& pv, const World::Vec& goal)
     gPhase = Phase::Planning;
 }
 
+// The way found so far does not reach the goal. Show hidden chunks nearby (a ramp without collision
+// until its chunk is shown), else search wide once. False when both are spent: give up.
+bool TryDetour(const World::PlayerView& pv, const World::Vec& goal)
+{
+    if (gLift != Lift::None)
+        return false;
+    for (World::StreamGate& g : World::DetourGates(pv.pos, goal, kDetourGateCost)) {
+        if (std::find(gDetoured.begin(), gDetoured.end(), g.actor) != gDetoured.end())
+            continue;
+        gDetoured.push_back(g.actor);
+        LOG_INFO("AutoWalk: no way to %s yet; showing hidden chunks first", gTarget.name.c_str());
+        gRoute.clear();
+        gPartial = false;
+        gGates.clear();
+        gGates.push_back(std::move(g));
+        BeginGate(pv, goal);
+        return true;
+    }
+    if (gWideTried)
+        return false;
+    gWideTried = true;
+    gGating = false;
+    gRoute.clear();
+    LOG_INFO("AutoWalk: no way to %s yet; wide grid search", gTarget.name.c_str());
+    Speech::Speak(Vocab::WalkSearchingFurther, true);
+    NavGrid::Begin(pv.pos, goal, kArriveReach - 40.f, NavGrid::kWideExpansions);
+    gPhase = Phase::Planning;
+    return true;
+}
+
 void BeginGrid(const World::PlayerView& pv, const World::Vec& goal)
 {
-    NavGrid::Begin(pv.pos, goal, kArriveReach - 40.f);
+    // Once the way turned out to lead far round, re-plans (a stall, the next leg) search as wide:
+    // the usual search ends at the dead end nearest the goal and walks back to it.
+    NavGrid::Begin(pv.pos, goal, kArriveReach - 40.f,
+                   gWideTried ? NavGrid::kWideExpansions : NavGrid::kUsualExpansions);
     gPhase = Phase::Planning;
-    LOG_INFO("AutoWalk: grid planning to %s", gTarget.name.c_str());
+    LOG_INFO("AutoWalk: grid planning to %s%s", gTarget.name.c_str(), gWideTried ? " (wide)" : "");
 }
 
 // Plan from scratch. `useNodes` = try the AI route before the grid (first plans); re-plans after a
@@ -377,6 +418,12 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     World::PlayerView pv;
     if (!World::Player(pv))
         return false;
+    // Brushing a low wall snaps Shepard into cover, which holds the walk against the wall. No
+    // progress reset: one that snaps back again and again still ends as a stall.
+    if (World::LeaveCoverIfIn()) {
+        LOG_INFO("AutoWalk: snapped into cover at (%.0f, %.0f), leaving it", pv.pos.x, pv.pos.y);
+        return false;
+    }
     World::Vec goal;
     if (!Goal(goal)) {
         Stop(Vocab::WalkTargetGone);
@@ -408,7 +455,8 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
             ResetProgress(pv.pos);
             if (now - gGateWaitAt > kGateWaitMs) {
                 LOG_INFO("AutoWalk: the streaming volume did not stream the chunks in");
-                GiveUp(pv, goal, false);
+                if (!TryDetour(pv, goal))
+                    GiveUp(pv, goal, false);
             }
             return false;
         }
@@ -446,7 +494,8 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
             Plan(pv, goal, true);
             return false;
         }
-        GiveUp(pv, goal, true);
+        if (!TryDetour(pv, goal))
+            GiveUp(pv, goal, true);
         return false;
     }
 
@@ -458,7 +507,12 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
             return false;
         if (gReplans < kMaxReplans) {
             gReplans++;
-            LOG_INFO("AutoWalk: stalled at point %zu of %zu, grid re-plan %d", gNext, gRoute.size(), gReplans);
+            // A character standing in the way (traces let characters through) is the usual cause:
+            // route round everyone standing near, for the rest of this walk.
+            std::vector<World::Vec> pawns = World::PawnsNear(pv.pos, kAvoidPawnsNear);
+            LOG_INFO("AutoWalk: stalled at point %zu of %zu, grid re-plan %d, round %zu characters near", gNext,
+                     gRoute.size(), gReplans, pawns.size());
+            NavGrid::Avoid(std::move(pawns));
             ResetProgress(pv.pos);
             Plan(pv, goal, false);
             return false;
@@ -492,11 +546,15 @@ void PumpPlanner()
         return;
     }
     // This gate is out of reach (the search ran out inside walls before its box): try the next.
-    if (gGating && st != NavGrid::Status::Found && !gGates.empty()) {
-        LOG_INFO("AutoWalk: the streaming volume at (%.0f, %.0f, %.0f) is out of reach, trying the next",
-                 gGate.centre.x, gGate.centre.y, gGate.centre.z);
-        BeginGate(pv, goal);
-        return;
+    if (gGating && st != NavGrid::Status::Found) {
+        LOG_INFO("AutoWalk: the streaming volume at (%.0f, %.0f, %.0f) is out of reach", gGate.centre.x,
+                 gGate.centre.y, gGate.centre.z);
+        if (!gGates.empty()) {
+            BeginGate(pv, goal);
+            return;
+        }
+        if (TryDetour(pv, goal))
+            return;
     }
     if (st == NavGrid::Status::Found || st == NavGrid::Status::Partial) {
         gRoute = NavGrid::Path();
@@ -510,6 +568,11 @@ void PumpPlanner()
             BeginWalking(pv, goal);
             return;
         }
+        // A partial grid route that ends hardly nearer (a dead end by the goal, a balcony below it)
+        // is not worth walking: search wide first (the way up can lead far round).
+        if (gPartial && !gGating && !gWideTried && !gRoute.empty() &&
+            Geo::Dist2D(gRoute.back(), goal) > Geo::Dist2D(pv.pos, goal) - kPartialGain && TryDetour(pv, goal))
+            return;
         if (!gRoute.empty()) {
             BeginWalking(pv, goal);
             return;
@@ -519,7 +582,8 @@ void PumpPlanner()
         BeginWalking(pv, goal);
         return;
     }
-    GiveUp(pv, goal, false);
+    if (!TryDetour(pv, goal))
+        GiveUp(pv, goal, false);
 }
 
 // A fresh plan to the target (walk start, and after an elevator ride): by elevator when the target
@@ -529,6 +593,9 @@ void PlanJourney(const World::PlayerView& pv, const World::Vec& target)
     gReplans = 0;
     gLegs = 0;
     gTriedNodes = false;
+    gDetoured.clear();
+    gWideTried = false;
+    NavGrid::Avoid({});
     gLift = Lift::None;
     if (ChooseElevator(pv, target))
         BeginLift();
@@ -632,6 +699,7 @@ void Stop(const char* say)
     gLift = Lift::None;
     gRoute.clear();
     NavGrid::Cancel();
+    NavGrid::Avoid({});
     if (was)
         LOG_INFO("AutoWalk: stopped%s%s", say ? ": " : "", say ? say : "");
     if (was && say)

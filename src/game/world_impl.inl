@@ -343,6 +343,20 @@ bool PlayerHasControl()
     return pc && PlayerPawn() && !pc->bCinematicMode;
 }
 
+bool LeaveCoverIfIn()
+{
+    ABioPlayerController* pc = LivePC();
+    ABioPawn* pawn = PlayerPawn();
+    if (!pc || !pawn || !pawn->bInCover)
+        return false;
+    // SFXGameModeDefault.TryExitCover, the exit-cover key.
+    if (!pawn->IsInAnimatedTransition()) {
+        pc->PushOffCover();
+        pawn->eventLeaveCover();
+    }
+    return true;
+}
+
 bool CurrentSelection(Selection& out)
 {
     out = Selection{};
@@ -424,6 +438,32 @@ std::vector<Entity> Census()
     out.erase(std::remove_if(out.begin(), out.end(),
                              [](const Entity& e) { return e.kind == Kind::Person && !e.usable; }),
               out.end());
+    return out;
+}
+
+std::vector<Vec> PawnsNear(const Vec& at, float radius)
+{
+    std::vector<Vec> out;
+    ABioPlayerController* pc = LivePC();
+    if (!pc)
+        return out;
+    ABioPawn* player = PlayerPawn();
+    std::vector<ULevelBase*> levels;
+    CollectLevels(pc, levels);
+    for (ULevelBase* level : levels)
+        for (int i = 0; i < level->Actors.Count; i++) {
+            AActor* a = level->Actors.Data[i];
+            if (!a || !a->Class || a->bDeleteMe || a->bHidden || a == player || ::IsDefaultObject(a) ||
+                !a->IsA(ABioPawn::StaticClass()))
+                continue;
+            auto* pawn = static_cast<ABioPawn*>(a);
+            if (pawn->m_oBehavior && pawn->m_oBehavior->m_bIsDead)
+                continue;
+            Vec p = ToVec(a->Location);
+            if (std::sqrt((p.x - at.x) * (p.x - at.x) + (p.y - at.y) * (p.y - at.y)) <= radius &&
+                std::fabs(p.z - at.z) < 300.f)
+                out.push_back(p);
+        }
     return out;
 }
 
@@ -720,26 +760,39 @@ float BoxDistance(const StreamGate& g, const Vec& p)
 
 } // namespace
 
-std::vector<StreamGate> GatesToward(const Vec& from, const Vec& p)
+// Volumes that stream in missing chunks and span the height of `from` (and of `p` when `spanTarget`),
+// least straight-line detour first; one the player stands in, before all. None costing over maxCost.
+std::vector<StreamGate> RankGates(const Vec& from, const Vec& p, bool spanTarget, float maxCost)
 {
-    std::vector<StreamGate> out;
-    // Streamed out = no solid floor under the point (its chunk has no collision while hidden).
-    if (Trace({p.x, p.y, p.z + kFloorAbove}, {p.x, p.y, p.z - kFloorBelow}, {0, 0, 0}, false).blocked)
-        return out;
-    // A gate loads missing geometry and spans both heights: a stairwell between two decks, or a
-    // corridor's volume on one floor. Least detour first; one the player stands in, before all.
     auto spans = [](const StreamGate& g, float z) { return std::fabs(z - g.centre.z) <= g.extent.z + kGateZSlack; };
     std::vector<std::pair<float, StreamGate>> ranked;
     for (StreamGate& g : StreamGates()) {
-        if (g.missing.empty() || !spans(g, from.z) || !spans(g, p.z))
+        if (g.missing.empty() || !spans(g, from.z) || (spanTarget && !spans(g, p.z)))
             continue;
         float cost = InGate(g, from) ? -1.f : BoxDistance(g, from) + BoxDistance(g, p);
-        ranked.emplace_back(cost, std::move(g));
+        if (cost <= maxCost)
+            ranked.emplace_back(cost, std::move(g));
     }
     std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<StreamGate> out;
     for (auto& r : ranked)
         out.push_back(std::move(r.second));
     return out;
+}
+
+std::vector<StreamGate> GatesToward(const Vec& from, const Vec& p)
+{
+    // Streamed out = no solid floor under the point (its chunk has no collision while hidden).
+    if (Trace({p.x, p.y, p.z + kFloorAbove}, {p.x, p.y, p.z - kFloorBelow}, {0, 0, 0}, false).blocked)
+        return {};
+    // A gate loads missing geometry and spans both heights: a stairwell between two decks, or a
+    // corridor's volume on one floor.
+    return RankGates(from, p, true, 1e30f);
+}
+
+std::vector<StreamGate> DetourGates(const Vec& from, const Vec& p, float maxCost)
+{
+    return RankGates(from, p, false, maxCost);
 }
 
 bool GateToward(const Vec& from, const Vec& p, StreamGate& out)

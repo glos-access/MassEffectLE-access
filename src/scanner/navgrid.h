@@ -17,12 +17,21 @@ namespace NavGrid {
 
 enum class Status { Idle, Running, Found, Partial, Failed };
 
+/// Cells a search may expand: the usual (a room or a few connected ones), and a wide one for a long
+/// detour (round a balcony to the ramp up to it), taken only once the usual one has failed.
+inline constexpr int kUsualExpansions = 6000;
+inline constexpr int kWideExpansions = 50000;
+
 /// Begin a search from the pawn (its centre, as World::Player reports) to within `reach` (2D) of goal.
-void Begin(const World::Vec& from, const World::Vec& goal, float reach);
+void Begin(const World::Vec& from, const World::Vec& goal, float reach, int maxExpansions = kUsualExpansions);
 
 /// The same, to anywhere inside a box (a streaming volume: half size `extent`), a little in from
 /// its sides so the pawn surely touches it.
 void BeginBox(const World::Vec& from, const World::Vec& centre, const World::Vec& extent);
+
+/// Characters (pawn centres) to route round from now on, until set again (empty = none). Traces
+/// let characters pass, as they usually move aside; one standing still in a narrow way does not.
+void Avoid(std::vector<World::Vec> pawns);
 
 /// Spend up to `traceBudget` raycasts on the search. Found/Partial/Failed are final.
 Status Step(int traceBudget);

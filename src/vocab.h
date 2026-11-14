@@ -121,6 +121,7 @@ inline constexpr const char* WalkCancelled = "Auto walk cancelled";
 inline constexpr const char* WalkStoppedNoControl = "Auto walk stopped";
 inline constexpr const char* WalkCannotNow = "Cannot walk now";
 inline constexpr const char* WalkTargetGone = "Target no longer there, auto walk stopped";
+inline constexpr const char* WalkSearchingFurther = "Searching for a longer way";
 inline std::string WalkingTo(const std::string& name, int m) { return "Walking to " + name + ", " + Meters(m); }
 inline std::string WalkingPartWay(const std::string& name, int m)
 {
