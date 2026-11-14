@@ -14,6 +14,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 SPI_PLUGINSIDE_SUPPORT(L"LE1Access", L"alex19EP", L"" LE1ACCESS_VERSION, SPI_GAME_LE1, SPI_VERSION_ANY);
 // After DRM decryption (the core's pattern scans need the real code), on the proxy's own thread.
@@ -129,6 +130,72 @@ bool RouteProcessInternal(void* target, void* handler, void** original)
     return true;
 }
 
+// ---- other hooks (Api::routeHook) -------------------------------------------------------------
+//
+// Same scheme again, for the core's other hooks (the recorder's Present and Present1). Installed
+// once and never removed (why: stub_api.h). One detour per slot, each forwarding four
+// register-sized arguments: x64 passes the first four integer/pointer arguments in registers, so
+// this is exact for any such function of up to four arguments, whatever its real types.
+
+using tHook4 = uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+constexpr int kHookSlots = 4;
+
+struct HookSlot {
+    void* target = nullptr;
+    tHook4 original = nullptr;
+    std::atomic<tHook4> handler{nullptr};
+};
+HookSlot gSlots[kHookSlots];
+
+template <int I>
+uintptr_t HookSlot_stub(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
+{
+    gInCore.fetch_add(1);
+    if (tHook4 handler = gSlots[I].handler.load()) {
+        const uintptr_t r = handler(a, b, c, d);
+        gInCore.fetch_sub(1);
+        return r;
+    }
+    gInCore.fetch_sub(1);
+    return gSlots[I].original(a, b, c, d);
+}
+
+template <int... I>
+void* SlotDetour(int i, std::integer_sequence<int, I...>)
+{
+    static void* const detours[] = {reinterpret_cast<void*>(&HookSlot_stub<I>)...};
+    return detours[i];
+}
+
+bool RouteHook(const char* name, void* target, void* handler, void** original)
+{
+    HookSlot* slot = nullptr;
+    int index = -1;
+    for (int i = 0; i < kHookSlots && !slot; i++)
+        if (gSlots[i].target == target)
+            slot = &gSlots[i], index = i;
+    if (!slot) {
+        for (int i = 0; i < kHookSlots && !slot; i++)
+            if (!gSlots[i].target)
+                slot = &gSlots[i], index = i;
+        if (!slot) {
+            Logf("%s: no free hook slot (kHookSlots = %d)", name, kHookSlots);
+            return false;
+        }
+        void* detour = SlotDetour(index, std::make_integer_sequence<int, kHookSlots>{});
+        if (auto rc = gSpi->InstallHook(name, target, detour, reinterpret_cast<void**>(&slot->original));
+            rc != SPIReturn::Success) {
+            Logf("%s hook FAILED: %ls", name, SPIReturnToString(rc));
+            return false;
+        }
+        slot->target = target;
+        Logf("%s hooked at %p (slot %d)", name, target, index);
+    }
+    *original = reinterpret_cast<void*>(slot->original);
+    slot->handler.store(reinterpret_cast<tHook4>(handler));
+    return true;
+}
+
 // ---- core lifetime ----------------------------------------------------------------------------
 
 struct Core {
@@ -158,7 +225,7 @@ bool Load(const std::wstring& path)
         return false;
     }
     Stub::Api api{Stub::kApiVersion, gDir.c_str(), gGeneration, gSpi, &RouteProcessEvent, &gPersist,
-                  &RouteProcessInternal};
+                  &RouteProcessInternal, &RouteHook};
     const bool ok = c.start(&api);
     Logf("core generation %u %s (%ls)", gGeneration, ok ? "started" : "STOOD DOWN", path.c_str());
     gCore = c;  // kept even when it stood down: stop still runs before an unload
@@ -176,6 +243,9 @@ bool Unload(bool exiting)
     // while, hence the generous wait.
     const tProcessEvent handler = gHandler.exchange(nullptr);
     const tProcessInternal internalHandler = gInternalHandler.exchange(nullptr);
+    tHook4 slotHandlers[kHookSlots];
+    for (int i = 0; i < kHookSlots; i++)
+        slotHandlers[i] = gSlots[i].handler.exchange(nullptr);
     if (exiting) {
         // Process exit: every other thread is already gone.
         gCore.stop(true);
@@ -189,6 +259,8 @@ bool Unload(bool exiting)
                  gInCore.load());
             gHandler.store(handler);
             gInternalHandler.store(internalHandler);
+            for (int i = 0; i < kHookSlots; i++)
+                gSlots[i].handler.store(slotHandlers[i]);
             return false;
         }
         Sleep(1);

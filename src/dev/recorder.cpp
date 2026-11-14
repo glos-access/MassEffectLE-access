@@ -647,11 +647,9 @@ bool Init(HookInstaller install)
     return ok;
 }
 
-void Shutdown(HookRemover remove)
+void Shutdown()
 {
     if (gRecording.load()) LOG_INFO("Recorder: stopping the recording for the unload\n%s", Stop().c_str());
-    if (gPresentOrig) remove("LE1Access_Present");
-    if (gPresent1Orig) remove("LE1Access_Present1");
 }
 
 bool Active() { return gRecording.load(); }

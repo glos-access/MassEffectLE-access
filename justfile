@@ -67,7 +67,7 @@ reload: build
     $log = "$asi/LE1Access.stub.log"; \
     $count = { @(Select-String -Path $log -Pattern 'reload took|reload FAILED|reload ABORTED' -ErrorAction SilentlyContinue).Count }; \
     $before = & $count; \
-    Copy-Item "{{ build_dir }}/bin/LE1Access.core.pdb" "$asi/" -Force; \
+    try { Copy-Item "{{ build_dir }}/bin/LE1Access.core.pdb" "$asi/" -Force } catch { Write-Warning '[reload] LE1Access.core.pdb is in use (the game keeps it open): crash symbols stay those of the previous build' }; \
     Copy-Item "{{ build_dir }}/bin/LE1Access.core.dll" "$asi/" -Force; \
     $deadline = (Get-Date).AddSeconds(45); \
     while ((& $count) -eq $before) { \

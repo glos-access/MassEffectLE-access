@@ -51,8 +51,12 @@ The game reaches the core five ways; each must be gone before the unload.
   older than the core makes the core refuse to start, so a stub change needs a game restart.
 - **The window procedure subclass** (`InputArbiter`) — restored by `InputArbiter::Shutdown`. If
   someone subclassed on top of us it cannot be removed: the core reports "stay mapped".
-- **The recorder's Present hooks** (dev builds) — `Recorder::Shutdown` finishes a running
-  recording, then `UninstallHook`s them.
+- **The recorder's Present hooks** (dev builds) — owned by the stub (`Api::routeHook`) like
+  ProcessEvent, on the same `gInCore` count; `Recorder::Shutdown` only finishes a running
+  recording. Never `UninstallHook` anything while the game runs: LEBinkProxy (2.0.0.17) takes any
+  jump at the target for its own hook chain and calls through it, and the Steam and EA overlays
+  jump from Present. The first reload with the recorder's hooks in died that way (2026-11-14,
+  execute at 0 under `UninstallHook`). Added in API version 4.
 - **The crash handler** (VEH) — `CrashLog::Uninstall`.
 
 Calls already inside the window procedure or Present hold a `CoreCalls::Scope`

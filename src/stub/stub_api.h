@@ -16,7 +16,7 @@
 namespace Stub {
 
 // Bump when Api or Persist changes shape; the core refuses a stub that speaks another one.
-inline constexpr uint32_t kApiVersion = 3;
+inline constexpr uint32_t kApiVersion = 4;
 
 // Values a reload hands from one core to the next. Owned by the stub; the core reads them in
 // start and writes them back in stop.
@@ -42,6 +42,14 @@ struct Api {
     // The same for UObject::ProcessInternal (Context, FFrame* Stack, Result), which runs every
     // UnrealScript function body, including the script-to-script calls ProcessEvent never sees.
     bool (*routeProcessInternal)(void* target, void* handler, void** original);
+    // Any other hook the core needs (the recorder's Present/Present1): the same routing, for a
+    // function of at most four integer or pointer arguments returning an integer, pointer or void.
+    // The stub installs the hook on the first call for `target` and NEVER removes it: LEBinkProxy's
+    // UninstallHook follows any jump at the target as if it were its own hook chain, and the Steam
+    // and EA overlays jump from Present (2026-11-14: call through a null pointer, the game died on
+    // the first reload with the recorder's hooks in). Calls go to `handler` until the core is
+    // stopped, then straight to the original. A few slots only (kHookSlots in stub.cpp).
+    bool (*routeHook)(const char* name, void* target, void* handler, void** original);
 };
 
 }  // namespace Stub

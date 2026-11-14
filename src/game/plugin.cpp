@@ -188,6 +188,7 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 namespace {
 ISharedProxyInterface* gSpi = nullptr;  // a capture-less lambda converts to a fn pointer
 Stub::Persist* gPersist = nullptr;
+bool (*gRouteHook)(const char*, void*, void*, void**) = nullptr;  // Stub::Api::routeHook
 } // namespace
 
 extern "C" __declspec(dllexport) bool le1a_core_start(const Stub::Api* api)
@@ -270,8 +271,10 @@ extern "C" __declspec(dllexport) bool le1a_core_start(const Stub::Api* api)
         std::string dir(path);
         DevServer::Start(dir.substr(0, dir.find_last_of("\\/")));
     }
+    // Through the stub, which never removes them (stub_api.h, routeHook).
+    gRouteHook = api->routeHook;
     Recorder::Init([](const char* name, void* target, void* detour, void** original) {
-        return gSpi->InstallHook(name, target, detour, original) == SPIReturn::Success;
+        return gRouteHook(name, target, detour, original);
     });
 #endif
 
@@ -286,7 +289,7 @@ extern "C" __declspec(dllexport) bool le1a_core_stop(bool exiting)
     LOG_INFO("LE1Access %s", exiting ? "detaching" : "unloading for a reload");
 #ifdef LE1ACCESS_DEVSERVER
     DevServer::Stop(exiting);
-    Recorder::Shutdown([](const char* name) { return gSpi->UninstallHook(name) == SPIReturn::Success; });
+    Recorder::Shutdown();
 #endif
     bool unloadable = InputArbiter::Shutdown();
     if (!exiting) {
