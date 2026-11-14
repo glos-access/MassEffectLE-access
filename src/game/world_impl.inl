@@ -149,6 +149,20 @@ bool PlaceableTargetable(UBioArtPlaceableBehavior* behavior)
     return GameUI::Call(behavior, "Function SFXGame.BioActorBehavior.GetTargetable", &p) && p.ReturnValue;
 }
 
+// What the selection reticle itself asks before it lands on an object (BioPlayerSelection.
+// IsSelectable, native 0x140c758a0): the behavior is active and alive, then its virtual
+// GetPlayerSelectable(pc) (vtable +0x3a8, player state 0x7f = any). Level scripts and plot
+// conditions switch a placeable off through this, beyond GetTargetable.
+bool PlaceableSelectable(UBioArtPlaceableBehavior* behavior, ABioPlayerController* pc)
+{
+    if (!behavior->bActive || behavior->m_bIsDead || !pc)
+        return false;
+    UBioActorBehavior_execGetPlayerSelectable_Parms p{};
+    p.pPlayerController = pc;
+    p.ePlayerState = 0x7f;
+    return GameUI::Call(behavior, "Function SFXGame.BioArtPlaceableBehavior.GetPlayerSelectable", &p) && p.ReturnValue;
+}
+
 bool PlaceableHasTreasure(UBioArtPlaceableBehavior* behavior)
 {
     UBioArtPlaceableBehavior_eventContainsTreasure_Parms p{};
@@ -466,9 +480,22 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
             return;
         e.state = PlaceableState(p, b);
         LogStateOnce(e.state, a);
+        const bool selectable = PlaceableSelectable(b, pc);
+        {
+            // Diagnostics: each placeable the reticle refuses although GetTargetable allows it
+            // (Presidium 2026-11-15: both Signal Sources, the rogue-VI terminal and the "Welcome
+            // to the Presidium" terminal, all bActive 0 until their quest scripts switch them on).
+            static std::set<std::string> sLogged;
+            const bool targetable = PlaceableTargetable(b);
+            const std::string line = std::string(a->GetFullName(false)) + " '" + GameName(b) + "' targetable " +
+                                     std::to_string(targetable) + " active " + std::to_string(b->bActive != 0) +
+                                     " selectable " + std::to_string(selectable);
+            if (targetable != selectable && sLogged.insert(line).second)
+                LOG_INFO("World: selection %s", line.c_str());
+        }
         if (a->IsA(GAME_CLASS(ABioDoor))) {
             e.kind = Kind::Door;
-        } else if (!PlaceableTargetable(b)) {
+        } else if (!selectable) {
             return; // the reticle never lands on it: nothing the player can use (yet)
         } else if (a->IsA(GAME_CLASS(ABioContainer)) || PlaceableHasTreasure(b)) {
             e.kind = Kind::Container;
@@ -833,7 +860,7 @@ bool Locate(void* actor, int index, Vec& out)
         if (!a->IsA(GAME_CLASS(ABioArtPlaceable)))
             return false;
         UBioArtPlaceableBehavior* b = static_cast<ABioArtPlaceable*>(a)->m_oBehavior;
-        if (!b || !PlaceableTargetable(b))
+        if (!b || !PlaceableSelectable(b, LivePC()))
             return false;
     }
     out = ToVec(a->Location);
