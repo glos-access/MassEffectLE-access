@@ -565,6 +565,191 @@ void JournalEdge(GraphDir dir)
     GameList::OnEdge(dir);
 }
 
+// ---- codex (BioSFHandler_DataCodex on GUI_SF_Journal.PC_Codex) ----
+//
+// docs/surfaces/codex.md. The journal's twin: two tabs (Primary / Secondary, bInPrimary), each a
+// PCItemSlider of sections (itemSlider; AddSection gives blocks sectionID, sectionUpdated). The key
+// listener is the journal's: Up/Down = itemSlider.moveActive (subSlider's while a section is
+// expanded), Left/Right = SwitchToPrimary / SwitchToSecondary, Esc = collapse or exit. Selecting a
+// row shows its text in detailMC (ShowItem / ShowSubItem; viewing a page marks it read). Enter on
+// a section = CodexOnPress (expand/collapse the ACTIVE section, QuestExpand / QuestContract),
+// deferred until the game's cursor is on the spoken row. Expanded, the section's pages (subSlider,
+// SetCodexPages: entryID, pageUpdated, ChapterText from the main menu's manual) are the list.
+// The game binds Space to Mark All Viewed; Space is ours (the details), the button stays a stop.
+
+constexpr int kSrCodex = 126260;        // the pause wheel's "Codex" (lstPages[5].srLabel)
+constexpr int kSrMarkAllViewed = 163677; // the gamepad legend's X: "Mark All Entries Viewed"
+constexpr int kSrBack = 103236;
+
+// Space / Enter on a page: the details pane's title and text.
+std::string CodexDetails(void* panel)
+{
+    std::string title = FlashText(panel, "detailMC.Title.text");
+    std::string text = FlashText(panel, "detailMC.Subject.Subject.text");
+    if (title.empty())
+        return text;
+    return text.empty() ? title : title + ". " + text;
+}
+
+std::function<void()> CodexTooltip(void* panel)
+{
+    return [panel]() {
+        if (!GameList::St().expectKey.empty())
+            return; // the pane still describes the previous row
+        std::string text = CodexDetails(panel);
+        if (!text.empty())
+            Speech::Speak(text, /*interrupt*/ true);
+    };
+}
+
+PendingPress gCodexPress;
+
+std::unique_ptr<GraphRender> BuildCodex()
+{
+    void* panel = gScreen;
+    const int total = GameUI::FlashInt(panel, "itemSlider.totalBlocks");
+    if (total <= 0)
+        return nullptr; // StartCodexList not run yet (it always makes at least one block)
+
+    const bool primary = GameUI::FlashBool(panel, "bInPrimary");
+    const bool zoomed = GameUI::FlashBool(panel, "itemSlider.bZoomed");
+    const bool noEntries = GameUI::FlashBool(panel, "bNoRealEntries");
+    const int active = GameUI::FlashInt(panel, "itemSlider.activeIndex");
+    std::string category = GameUI::StringRef(GameUI::FlashInt(panel, primary ? "srPrimary" : "srSecondary"));
+    if (category.empty())
+        category = Vocab::ScreenCodex;
+    const std::string prefix = std::string("codex/") + (primary ? "primary/" : "secondary/");
+
+    static std::string sLastView;
+    const std::string view = prefix + std::to_string(total) + (zoomed ? "/zoomed" : "");
+    if (view != sLastView) {
+        sLastView = view;
+        gCodexPress = {};
+        LOG_INFO("Codex: %s, %d sections, active %d, zoomed %d, block 0 %s", prefix.c_str(), total, active, zoomed,
+            GameUI::FlashAvailable(panel, QuestBlock(panel, 0)) ? "readable" : "NOT readable");
+    }
+
+    if (!gCodexPress.key.empty()) {
+        if (GetTickCount64() > gCodexPress.until) {
+            LOG_WARN("Codex: cursor never reached section %d (at %d) - Enter dropped", gCodexPress.index, active);
+            gCodexPress = {};
+        } else if (active == gCodexPress.index && GameList::St().expectKey.empty()) {
+            gCodexPress = {};
+            GameUI::FlashInvoke(panel, "CodexOnPress");
+        }
+    }
+
+    GraphBuilder b(&gState.Expanded);
+    GameList::Begin();
+    if (!zoomed) {
+        b.PushContext(category);
+        b.BeginStop("sections");
+        for (int i = 0; i < total && i < 1000; i++) {
+            const std::string block = QuestBlock(panel, i);
+            std::string label = FlashText(panel, block + ".ItemName.ItemText.text");
+            if (label.empty())
+                label = Vocab::UnnamedItem(i);
+            const std::string key = prefix + (noEntries ? std::string("none") : "s" + std::to_string(GameUI::FlashInt(panel, block + ".sectionID")));
+
+            NodeVtable vt;
+            vt.Type = &ButtonType();
+            vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+            vt.Announcements.back().Kind = AnnouncementKinds::Label;
+            if (!noEntries) {
+                if (GameUI::FlashBool(panel, block + ".sectionUpdated"))
+                    vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::NewContent));
+                vt.OnActivate = [key, i]() { gCodexPress = {key, i, GetTickCount64() + 2000}; };
+                vt.OnTooltip = CodexTooltip(panel);
+            }
+            GameList::AddRow(b, key, std::move(vt), i == active, 0);
+        }
+        b.PopContext();
+    } else {
+        // The expanded section's pages; Backspace (or the game's Esc) folds it back.
+        const int zoomIndex = GameUI::FlashInt(panel, "itemSlider.zoomIndex");
+        const std::string section = QuestBlock(panel, zoomIndex);
+        std::string sectionName = FlashText(panel, section + ".ItemName.ItemText.text");
+        const std::string sectionKey = prefix + "s" + std::to_string(GameUI::FlashInt(panel, section + ".sectionID"));
+        const int pages = GameUI::FlashInt(panel, "subSlider.totalBlocks");
+        const int pageActive = GameUI::FlashInt(panel, "subSlider.activeIndex");
+        b.PushContext(sectionName.empty() ? category : sectionName);
+        b.BeginStop("pages");
+        for (int j = 0; j < pages && j < 1000; j++) {
+            const std::string block = TaskBlock(panel, j);
+            std::string label = FlashText(panel, block + ".ItemName.ItemText.text");
+            if (label.empty())
+                label = Vocab::UnnamedItem(j);
+            NodeVtable vt;
+            vt.Type = &ButtonType();
+            vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+            vt.Announcements.back().Kind = AnnouncementKinds::Label;
+            const std::string chapter = FlashText(panel, block + ".ItemName.ChapterText.text"); // the manual only
+            if (!chapter.empty())
+                vt.Announcements.emplace_back(NodeAnnouncement::Static(chapter));
+            if (GameUI::FlashBool(panel, block + ".pageUpdated"))
+                vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::NewContent));
+            vt.OnTooltip = CodexTooltip(panel);
+            vt.OnActivate = CodexTooltip(panel); // a page has no press of its own: Enter reads it
+            vt.OnSecondary = [panel]() { GameUI::FlashInvoke(panel, "CodexOnPress"); };
+            const std::string key = sectionKey + "/p" + std::to_string(GameUI::FlashInt(panel, block + ".entryID"));
+            GameList::AddRow(b, key, std::move(vt), j == pageActive, 0);
+        }
+        b.PopContext();
+    }
+
+    b.BeginStop("buttons");
+    if (FlashVisible(panel, "markReadMC")) {
+        const bool enabled = GameUI::FlashInt(panel, "m_nUpdatedPrimaries") + GameUI::FlashInt(panel, "m_nUpdatedSecondaries") > 0;
+        std::string label = ButtonText(panel, "markReadMC");
+        if (label.empty())
+            label = GameUI::StringRef(kSrMarkAllViewed);
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(label.empty() ? std::string("markReadMC") : label));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        if (!enabled)
+            vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Unavailable));
+        else
+            vt.OnActivate = [panel]() { GameUI::FlashInvoke(panel, "MarkAllReadonPress"); };
+        b.AddItem(ControlId::Structural("codex/btn/markread"), std::move(vt));
+    }
+    {
+        std::string label = ButtonText(panel, "ExitBtn");
+        if (label.empty())
+            label = GameUI::StringRef(kSrBack);
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(label.empty() ? std::string(Vocab::Back) : label));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        vt.OnActivate = [panel]() { GameUI::FlashInvoke(panel, "exitOnPress"); };
+        b.AddItem(ControlId::Structural("codex/btn/exit"), std::move(vt));
+    }
+    return b.Build();
+}
+
+void* ProbeCodex()
+{
+    GameUI::PanelInfo info = GameUI::FindPanelByHandler("BioSFHandler_DataCodex");
+    if (!info.panel || !info.focus || !info.visible || info.inputDisabled)
+        return nullptr;
+    return info.panel;
+}
+
+std::string CodexName()
+{
+    std::string name = GameUI::StringRef(kSrCodex);
+    return name.empty() ? Vocab::ScreenCodex : name;
+}
+
+// As the journal: arrows past the list's edge go to the movie (Left/Right switch tabs), never from
+// the buttons.
+void CodexEdge(GraphDir dir)
+{
+    if (gState.CurKey.StructuralKey.rfind("codex/btn/", 0) == 0)
+        return;
+    GameList::OnEdge(dir);
+}
+
 // ---- loot (BioSFHandler_Loot on GUI_SF_Loot.PC_Loot) ----
 //
 // docs/surfaces/loot.md. A container's or body's items: a PCItemSlider (itemSlider) whose blocks
@@ -716,6 +901,7 @@ void LootEdge(GraphDir dir)
 const Recipe kLootRecipe{"loot", ProbeLoot, BuildLoot, LootName, LootEdge};
 const Recipe kPauseMenuRecipe{"pause menu", ProbePauseMenu, BuildPauseMenu, PauseMenuName};
 const Recipe kJournalRecipe{"journal", ProbeJournal, BuildJournal, JournalName, JournalEdge};
+const Recipe kCodexRecipe{"codex", ProbeCodex, BuildCodex, CodexName, CodexEdge};
 const Recipe kSaveLoadRecipe{"save/load", ProbeSaveLoad, BuildSaveLoad, SaveLoadName};
 
 } // namespace Recipes

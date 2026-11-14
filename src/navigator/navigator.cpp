@@ -80,6 +80,8 @@ const Recipe* const kRecipes[] = {
     &kSaveLoadRecipe,
     // The journal opens from the pause wheel and takes input focus over it.
     &kJournalRecipe,
+    // The codex opens from the pause wheel (or the main menu's manual), same as the journal.
+    &kCodexRecipe,
     // Loot opens over the world (or the inventory); its salvage Yes/No is a message box above.
     &kLootRecipe,
     // The skill game opens over the world (the "low omni-gel" notice is a message box above).

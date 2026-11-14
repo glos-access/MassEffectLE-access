@@ -32,6 +32,7 @@ void ConversationTick();                 // every frame, from Navigator::OnTick:
 extern const Recipe kPauseMenuRecipe; // the Esc browser wheel (BioSFHandler_BrowserWheel)
 extern const Recipe kSaveLoadRecipe;  // GUI_SF_SaveLoad.PCLoadSave (BioSFHandler_SaveGame / _LoadGame)
 extern const Recipe kJournalRecipe;   // GUI_SF_Journal.PC_Journal (BioSFHandler_Journal) — docs/surfaces/journal.md
+extern const Recipe kCodexRecipe;     // GUI_SF_Journal.PC_Codex (BioSFHandler_DataCodex) — docs/surfaces/codex.md
 
 extern const Recipe kLootRecipe;      // GUI_SF_Loot.PC_Loot (BioSFHandler_Loot) — docs/surfaces/loot.md
 
@@ -50,7 +51,7 @@ extern const Recipe kPartySelectRecipe; // GUI_SF_PartySelect.PartySelect (BioSF
 extern const Recipe kCharacterRecordRecipe; // GUI_SF_CharacterRecord.PC_CharacterRecord (BioSFHandler_PCCharacterRecord)
 extern const Recipe kSpecializationRecipe;  // GUI_SF_CharacterRecord.Specialization (BioSFHandler_Specialization)
 
-constexpr std::size_t kRecipeCount = 16;
+constexpr std::size_t kRecipeCount = 17;
 
 } // namespace Recipes
 } // namespace Navigator
