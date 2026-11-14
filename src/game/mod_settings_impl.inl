@@ -63,7 +63,7 @@ bool NameIs(UObject* o, const char* name)
 
 // Whether o is an instance of the Core class named kind (or a subclass). By name, not IsA: the
 // SDK's StaticClass() for the property classes reads hardcoded object indices that don't match
-// the running game, so IsA(UStructProperty::StaticClass()) is always false.
+// the running game, so IsA(GAME_CLASS(UStructProperty)) is always false.
 bool IsKind(UObject* o, const char* kind)
 {
     if (!o)

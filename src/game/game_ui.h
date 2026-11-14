@@ -80,6 +80,17 @@ struct SubtitleInfo {
 };
 
 SubtitleInfo CurrentSubtitle();
+
+/// Cutscene lines whose subtitle never reaches BioSubtitles: a BioSeqAct_FaceOnlyVO with
+/// m_bUseRenderThreadSubtitles draws its own on the render thread (the Citadel arrival's lines
+/// over the Bink shots: Joker, Citadel control). Each new subtitle such a node shows, once,
+/// "Speaker: line" as on screen; lines the scene hides (m_bForceHideSubtitles) are not returned.
+/// Game thread; call every tick.
+std::vector<std::string> NewRenderThreadSubtitles();
+
+/// Keep those subtitles off the screen (the dev recorder): sets m_bForceHideSubtitles on the
+/// nodes, restored on false. Their lines are still returned by NewRenderThreadSubtitles.
+void HideRenderThreadSubtitles(bool hide);
 // Every TU must lay these structs out alike; plugin.cpp includes this after the SDK, whose
 // Utilities.h leaks `#pragma pack(4)` (reset there with `#pragma pack()`). Fails the build if it
 // ever leaks again instead of crashing the game.

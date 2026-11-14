@@ -48,17 +48,31 @@ struct PlayerView {
     Vec pos;
     int yaw = 0;        // controller (view) yaw
     int cameraYaw = 0;  // the rendered camera's yaw: what "ahead" means; the move axes are relative to it
-    void* pawn = nullptr;
+    void* pawn = nullptr;   // what the player controls: Shepard, or the vehicle
+    bool vehicle = false;   // driving (the Mako): pos is the vehicle's
+    // Driving only:
+    int bodyYaw = 0;        // the hull's heading
+    bool tilted = false;    // upside down, as the game judges it (SVehicle.bIsInverted)
+    bool onGround = false;  // wheels on the ground
+    int pitch = 0, roll = 0; // hull, degrees (for the log)
+    float speed = 0;        // 2D, units per second
+    bool cameraSteering = false; // the "camera-relative" Mako steering option: input is turned by the view
+    float throttleIn = 0, steeringIn = 0; // what the vehicle received last (Vehicle.Throttle/Steering)
+    float forwardVel = 0;   // along the hull, units per second (negative backing up)
 };
 bool Player(PlayerView& out);
 
-/// True when the player is in normal walking control: a pawn, walking state, not cinematic.
+/// True when the player controls Shepard or the vehicle, outside cinematics.
 bool PlayerHasControl();
+
+/// The player is driving a vehicle (the Mako). Auto-walk cannot steer it.
+bool InVehicle();
 
 /// Walking along a waist-high wall snaps Shepard into cover, where the move axes slide along the
 /// wall instead of leaving it. True when the player was in cover: then it leaves it the way the
-/// game's own exit-cover action does (push off, leave), unless mid cover transition (try later).
-bool LeaveCoverIfIn();
+/// game's own exit-cover action does (push off, leave), unless mid cover transition (try later),
+/// and sets `away` to the wall's outward normal (2D, unit): the way out of it.
+bool LeaveCoverIfIn(Vec& away);
 
 /// What the selection reticle is on: the actor the use key acts on, its name, and the target tip
 /// the HUD shows under it ("Open", "Talk", "Decryption: Skill Too Low"...), in the game's language.
@@ -168,6 +182,35 @@ std::string StreamingLevelsText();
 /// Is the point inside the gate's box (with `margin` slack)?
 bool InGate(const StreamGate& g, const Vec& p, float margin = 0.f);
 
+// ---- deadly places (auto-drive keeps out of them) ----
+
+/// A volume that kills or badly hurts whoever enters: lava, kill triggers, pain-causing volumes.
+/// LE1 marks lava with Kismet touch volumes (Therum's "LavaTriggers", the vehicle kill triggers on
+/// Feros and Ilos, end the game or deal hazard damage), so it is found from the level script.
+struct Hazard {
+    Vec centre;  // bounding box
+    Vec extent;  // half size
+    std::string why; // diagnostics: the sequence or volume class
+    void* actor = nullptr;
+    int index = -1;
+    bool shaped = false; // a tall volume (a whole map's kill brush): its box says little, test the brush
+};
+std::vector<Hazard> Hazards();
+/// Is p inside a shaped hazard's brush (Volume.EncompassesPoint)? False when the volume is gone.
+bool InHazardShape(const Hazard& h, const Vec& p);
+
+/// A gate a panel would open: the panel's "used" Kismet script sets the door to a state it is not in
+/// (Therum's gatehouse gates, closed again after loading an earlier save). The drive planner sees
+/// the closed gate as rock.
+struct ClosedGate {
+    Vec door, doorExtent; // the door's collision bounds (centre, half size)
+    void* panel = nullptr;
+    int panelIndex = -1;  // GObjects slot (Scanner::Select)
+    Vec panelPos;
+    std::string why;      // for the log
+};
+std::vector<ClosedGate> ClosedGates();
+
 // ---- elevators ----
 
 /// An elevator, read from its Kismet prefab instance (the HUB elevator sequences link the car, the
@@ -192,6 +235,7 @@ bool InElevator();
 struct MoveAxes {
     float forward = 0;
     float strafe = 0;
+    bool jets = false; // in the Mako: hold the jump jets (as held Space does)
 };
 
 /// Called right before PlayerController.PlayerTick, which reads the movement axes. The hook gets
@@ -201,5 +245,9 @@ void SetMoveHook(MoveHook hook);
 
 /// Called from the ProcessEvent hook BEFORE the original runs.
 void ObserveEventPre(void* object, void* function);
+
+/// The player used the game's action (PC_Action tap: use, enter the Mako...) since the last call.
+/// Bound to whatever key the player chose: never watch a key for this.
+bool TakeUseAction();
 
 } // namespace World

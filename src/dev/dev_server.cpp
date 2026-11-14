@@ -22,6 +22,8 @@
 #include "input_arbiter.h"
 #include "log.h"
 #include "navigator/navigator.h"
+#include "scanner/autodrive.h"
+#include "scanner/drivegrid.h"
 #include "scanner/navgrid.h"
 #include "speech.h"
 
@@ -570,6 +572,58 @@ std::string GridPlan(const World::Vec& goal, float reach)
     return out;
 }
 
+// Run the Mako's drive planner from `from` (default: the player) to `goal` in one frame. Hazards as
+// auto-drive reads them; the map lands in drivegrid-N.ppm and the verdict in the log.
+std::string DrivePlan(bool haveFrom, World::Vec from, const World::Vec& goal, float reach)
+{
+    if (AutoDrive::Driving())
+        return "auto drive is running\n";
+    if (!haveFrom) {
+        World::PlayerView pv;
+        if (!World::Player(pv))
+            return "no player pawn\n";
+        from = pv.pos;
+    }
+    DriveGrid::Begin(from, goal, reach, World::Hazards(), {});
+    const DriveGrid::Status st = DriveGrid::Step(1 << 30);
+    static const char* kNames[] = {"idle", "running", "found", "partial", "failed"};
+    char line[200];
+    snprintf(line, sizeof line, "from (%.0f, %.0f, %.0f): %s after %d expansions%s\n", from.x, from.y, from.z,
+             kNames[static_cast<int>(st)], DriveGrid::Expansions(), DriveGrid::Exhausted() ? " (walled off)" : "");
+    std::string out = line;
+    for (const World::Vec& p : DriveGrid::Path()) {
+        snprintf(line, sizeof line, "  (%.0f, %.0f, %.0f)\n", p.x, p.y, p.z);
+        out += line;
+    }
+    for (const World::ClosedGate& g : World::ClosedGates()) {
+        snprintf(line, sizeof line, "closed gate %s at (%.0f, %.0f) half (%.0f, %.0f)%s\n", g.why.c_str(), g.door.x,
+                 g.door.y, g.doorExtent.x, g.doorExtent.y,
+                 DriveGrid::Touches(g.door, g.doorExtent, 1200.f) ? ", on the edge of the reached area" : "");
+        out += line;
+    }
+    DriveGrid::Cancel();
+    return out;
+}
+
+// Every surface a vertical line at (x, y) passes from z+up down to z-down (each trace restarts just
+// under the last hit): floors under roofs and arches.
+std::string Column(float x, float y, float z, float up, float down)
+{
+    std::string out;
+    char line[200];
+    float top = z + up;
+    for (int i = 0; i < 12 && top > z - down; i++) {
+        World::TraceHit h = World::Trace({x, y, top}, {x, y, z - down}, {0, 0, 0}, false);
+        if (!h.blocked)
+            break;
+        snprintf(line, sizeof line, "z=%.0f normalZ=%.2f [%s]\n", h.loc.z, h.normal.z,
+                 h.by ? World::ActorPackage(h.by).c_str() : "-");
+        out += line;
+        top = h.loc.z - 20.f;
+    }
+    return out.empty() ? "nothing\n" : out;
+}
+
 // Streaming volumes within `range` of the player: box, chunks each state shows (* = not visible).
 std::string GatesText(float range, bool haveTarget, const World::Vec& target)
 {
@@ -623,6 +677,9 @@ const char* kUsage =
     "  GET  /plot?kind=bool|int|float&id=N[&set=V]   read (or write) a plot variable\n"
     "  GET  /remote?name=<event>    fire every live SeqEvent_RemoteEvent with that name\n"
     "  GET  /stream[?state=S&on=1|0]  set a world streaming state; bare: list states\n"
+    "  GET  /levels[?pkg=P&load=1|0&visible=1|0]  world streaming levels; with pkg, set their flags\n"
+    "  GET  /conversation?end=1    end the current conversation\n"
+    "  GET  /nosave[?on=1|0]       block autosaves (auto-on after /exec open or /levels?pkg=)\n"
     "  GET  /objects?class=X&path=Y&limit=N          live objects (class / full-path substring)\n"
     "  GET  /reflect?out=DIR                        natives.tsv + types.tsv for Ghidra (tools/ghidra)\n"
     "  GET  /flash?handler=H&path=a,b                Flash variables on handler H's panel (strings)\n"
@@ -630,6 +687,9 @@ const char* kUsage =
     "  GET  /floor?ax=&ay=&bx=&by=&z=[&n=20&up=600&down=1200]  floor heights along a line + pawn-box\n"
     "                               sweeps between them (the walk planner's view of the geometry)\n"
     "  GET  /plan?x=&y=&z=[&reach=120]  walk-planner grid search from the player to that pawn-centre point\n"
+    "  GET  /driveplan?x=&y=&z=[&fx=&fy=&fz=&reach=1500]  Mako drive planner (from the player or fx..),\n"
+    "                               route + closed gates; map in drivegrid-N.ppm\n"
+    "  GET  /column?x=&y=&z=[&up=2000&down=2000]  every surface on a vertical line (floors under arches)\n"
     "  GET  /gates[?range=4000]     streaming volumes near the player: box, states, chunks (* = not visible)\n"
     "  GET  /gates?x=&y=&z=         the volume the walker would enter first to reach that point\n"
     "  GET  /elevators              every elevator read from its Kismet prefab: panel, stops, labels\n"
@@ -755,12 +815,28 @@ std::string Route(const Request& req, int& status)
             status = 400;
             return "usage: /remote?name=<remote event name>\n";
         }
-        return OnGameThread([name] { return DevHost::RemoteEvent(name); });
+        const bool force = QueryInt(req.query, "force", 0) != 0;
+        return OnGameThread([name, force] { return DevHost::RemoteEvent(name, force); });
     }
     if (req.path == "/stream") {
         const std::string state = QueryParam(req.query, "state");
         const bool on = QueryInt(req.query, "on", 1) != 0;
         return OnGameThread([state, on] { return DevHost::Stream(state, on); });
+    }
+    if (req.path == "/levels") {
+        const std::string pkg = QueryParam(req.query, "pkg");
+        const int load = QueryInt(req.query, "load", -1);
+        const int visible = QueryInt(req.query, "visible", -1);
+        return OnGameThread([pkg, load, visible] { return DevHost::Levels(pkg, load, visible); });
+    }
+    if (req.path == "/nosave") {
+        const int on = QueryInt(req.query, "on", -1);
+        return OnGameThread([on] { return DevHost::NoSave(on); });
+    }
+    if (req.path == "/conversation") {
+        if (QueryInt(req.query, "end", 0) == 0)
+            return "usage: /conversation?end=1 (ends the current conversation)\n";
+        return OnGameThread([] { return DevHost::EndConversation(); });
     }
     if (req.path == "/reflect") {
         const std::string out = QueryParam(req.query, "out");
@@ -801,6 +877,20 @@ std::string Route(const Request& req, int& status)
         const World::Vec goal{f("x", 0), f("y", 0), f("z", 0)};
         const float reach = f("reach", 120);
         return OnGameThread([goal, reach] { return GridPlan(goal, reach); });
+    }
+    if (req.path == "/driveplan" || req.path == "/column") {
+        auto f = [&](const char* k, float d) {
+            const std::string v = QueryParam(req.query, k);
+            return v.empty() ? d : std::strtof(v.c_str(), nullptr);
+        };
+        if (req.path == "/column") {
+            const float x = f("x", 0), y = f("y", 0), z = f("z", 0), up = f("up", 2000), down = f("down", 2000);
+            return OnGameThread([x, y, z, up, down] { return Column(x, y, z, up, down); });
+        }
+        const bool haveFrom = !QueryParam(req.query, "fx").empty();
+        const World::Vec from{f("fx", 0), f("fy", 0), f("fz", 0)}, goal{f("x", 0), f("y", 0), f("z", 0)};
+        const float reach = f("reach", 1500);
+        return OnGameThread([haveFrom, from, goal, reach] { return DrivePlan(haveFrom, from, goal, reach); });
     }
     if (req.path == "/flash") {
         const std::string handler = QueryParam(req.query, "handler"), paths = QueryParam(req.query, "path");

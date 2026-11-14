@@ -37,23 +37,18 @@ std::string SpeakerOf(const std::string& text)
     return name;
 }
 
-} // namespace
+// A line can reach us twice: from its voice-line node and from BioSubtitles.
+std::string gLastSpoken;
+uint64_t gLastSpokenTick = 0;
+constexpr uint64_t kSameLineMs = 5000;
 
-void OnTick()
+void SpeakLine(const std::string& text)
 {
-    if (!GameUI::Ready())
-        return;
-    GameUI::SubtitleInfo sub = GameUI::CurrentSubtitle();
-    std::string text = sub.available ? sub.text : std::string();
-    if (text == gLastSeen)
-        return;
-    gLastSeen = text;
-    if (text.empty())
-        return;
-
-    LOG_INFO("Subtitle (mode %d%s): %s", sub.renderMode, sub.alert ? ", alert" : "", text.c_str());
-
     const uint64_t now = GetTickCount64();
+    if (text == gLastSpoken && now - gLastSpokenTick < kSameLineMs)
+        return;
+    gLastSpoken = text;
+    gLastSpokenTick = now;
     if (now - gLastLineTick > kSpeakerMemoryMs)
         gLastSpeaker.clear();
     gLastLineTick = now;
@@ -65,6 +60,29 @@ void OnTick()
     }
     gLastSpeaker = speaker;
     Speech::Speak(text);
+}
+
+} // namespace
+
+void OnTick()
+{
+    if (!GameUI::Ready())
+        return;
+    // Lines whose subtitle the render thread draws (cutscene lines over Bink shots).
+    for (const std::string& line : GameUI::NewRenderThreadSubtitles()) {
+        LOG_INFO("Subtitle (render thread): %s", line.c_str());
+        SpeakLine(line);
+    }
+    GameUI::SubtitleInfo sub = GameUI::CurrentSubtitle();
+    std::string text = sub.available ? sub.text : std::string();
+    if (text == gLastSeen)
+        return;
+    gLastSeen = text;
+    if (text.empty())
+        return;
+
+    LOG_INFO("Subtitle (mode %d%s): %s", sub.renderMode, sub.alert ? ", alert" : "", text.c_str());
+    SpeakLine(text);
 }
 
 } // namespace Subtitles

@@ -13,6 +13,8 @@
 #include "settings.h"
 #include "sfx.h"
 
+#include <atomic>
+
 namespace Combat {
 
 namespace {
@@ -68,7 +70,7 @@ bool Watches(UStruct* node) { return node && node == gProxyTakeDamage; }
 Before Pre(UObject* context, FFrame* stack)
 {
     Before b;
-    if (!context || !context->IsA(UBioPawnBehavior::StaticClass()))
+    if (!context || !context->IsA(GAME_CLASS(UBioPawnBehavior)))
         return b;
     auto* parms = reinterpret_cast<UBioPawnBehavior_execProxyTakeDamage_Parms*>(stack->Locals);
     ABioPlayerController* pc = World::LivePC();
@@ -153,6 +155,8 @@ void FlushHit()
 namespace {
 
 constexpr float kMaxRange = 6000;         // 60 m
+constexpr float kVehicleRange = 10000;    // 100 m from the Mako: armatures and turrets fire from afar
+constexpr int kVehicleSettleTicks = 8;    // the turrets swing after the camera: on target this long first
 constexpr float kOnTargetDegrees = 2.5f;  // crosshair this close to the aim point = on target
 constexpr int kLosGraceTicks = 30;        // ~0.5 s hidden before the lock looks again
 constexpr float kPi = 3.14159265358979f;
@@ -171,6 +175,25 @@ int gHiddenTicks = 0;
 int gSettledLogged = 0;
 int gSearchCooldown = 0;  // ticks until the next search while nothing is locked
 constexpr int kSearchTicks = 30;
+
+// In the Mako both mouse buttons fire (machine gun, cannon), so zoom cannot arm the lock: E (unbound
+// while driving) toggles it, and leaving the vehicle turns it off. The game's own zoom is untouched.
+std::atomic<bool> gVehicleAim{false};
+int gOnTargetTicks = 0;
+
+// The Mako's turret can turn onto `point` (its yaw/pitch cone): where the camera points is where the
+// turret tries to aim, but outside the cone it stops at the edge and shots go wide.
+bool InTurretCone(ABioVehicleBase* vehicle, const World::Vec& point)
+{
+    if (!vehicle->m_oBehavior)
+        return true;
+    UBioVehicleBehaviorBase_execIsWorldLocationWithinTurretCone_Parms p{};
+    p.nTurretIndex = 0;
+    p.vLocation = World::ToF(point);
+    if (!GameUI::Call(vehicle->m_oBehavior, "Function SFXGame.BioVehicleBehaviorBase.IsWorldLocationWithinTurretCone", &p))
+        return true;
+    return p.ReturnValue != 0;
+}
 
 bool Zoomed(ABioPlayerController* pc)
 {
@@ -214,8 +237,9 @@ float Dist(const World::Vec& a, const World::Vec& b)
     return std::sqrt(x * x + y * y + z * z);
 }
 
-// Nothing solid between the camera and `point` except `target` itself.
-bool ClearShot(ABioPawn* player, const World::Vec& from, const World::Vec& point, AActor* target)
+// Nothing solid between the camera and `point` except `target` itself. Traced on `self` (Shepard,
+// or the Mako): a trace never hits the actor it runs on.
+bool ClearShot(AActor* self, const World::Vec& from, const World::Vec& point, AActor* target)
 {
     World::Vec d{point.x - from.x, point.y - from.y, point.z - from.z};
     const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
@@ -226,7 +250,7 @@ bool ClearShot(ABioPawn* player, const World::Vec& from, const World::Vec& point
     p.TraceStart = World::ToF(from);
     p.TraceEnd = World::ToF({from.x + d.x * stop, from.y + d.y * stop, from.z + d.z * stop});
     p.bTraceActors = 1;
-    if (!GameUI::Call(player, "Function Engine.Actor.Trace", &p))
+    if (!GameUI::Call(self, "Function Engine.Actor.Trace", &p))
         return false;
     const FVector& n = p.HitNormal;
     if (n.X * n.X + n.Y * n.Y + n.Z * n.Z < 0.01f)
@@ -244,7 +268,7 @@ bool ClearShot(ABioPawn* player, const World::Vec& from, const World::Vec& point
 }
 
 // The first aim node of `pawn` the camera can see; false (and the chest) when none.
-bool PickNode(ABioPawn* player, const World::Vec& cam, ABioPawn* pawn, AimNode& node, World::Vec& point)
+bool PickNode(AActor* self, const World::Vec& cam, ABioPawn* pawn, AimNode& node, World::Vec& point)
 {
     // The pawn's aim nodes first (chest, head, ...). Many pawns have none (the geth drones on Eden
     // Prime return false for every node, 2026-11-13): then points on the collision cylinder, its
@@ -268,7 +292,7 @@ bool PickNode(ABioPawn* player, const World::Vec& cam, ABioPawn* pawn, AimNode& 
         list[n++] = {NodeGroin, {c.x, c.y, c.z - h * 0.5f}};
     }
     for (int i = 0; i < n; i++) {
-        if (ClearShot(player, cam, list[i].at, pawn)) {
+        if (ClearShot(self, cam, list[i].at, pawn)) {
             node = list[i].node;
             point = list[i].at;
             return true;
@@ -284,23 +308,24 @@ bool TargetValid(ABioBaseSquad* ours)
     return gTarget && World::HandleAlive(gTarget, gTargetIndex) && !gTarget->bDeleteMe && Hostile(ours, gTarget);
 }
 
-// Nearest hostile; a visible one wins over any hidden one.
-ABioPawn* Acquire(ABioPlayerController* pc, ABioPawn* player, ABioBaseSquad* ours, const World::Vec& cam)
+// Nearest hostile within `range` of `self` (Shepard or the Mako); a visible one wins over any
+// hidden one.
+ABioPawn* Acquire(ABioPlayerController* pc, AActor* self, ABioBaseSquad* ours, const World::Vec& cam, float range)
 {
     std::vector<ULevelBase*> levels;
     World::CollectLevels(pc, levels);
-    const World::Vec me = World::ToVec(player->Location);
+    const World::Vec me = World::ToVec(self->Location);
     ABioPawn* bestSeen = nullptr;
     ABioPawn* bestHidden = nullptr;
-    float seenDist = kMaxRange, hiddenDist = kMaxRange;
+    float seenDist = range, hiddenDist = range;
     int candidates = 0;
     for (ULevelBase* level : levels) {
         for (int i = 0; i < level->Actors.Count; i++) {
             AActor* a = level->Actors.Data[i];
-            if (!a || a == player || a->bDeleteMe || !a->IsA(ABioPawn::StaticClass()))
+            if (!a || a == self || a->bDeleteMe || !a->IsA(GAME_CLASS(ABioPawn)))
                 continue;
             const float d = Dist(me, World::ToVec(a->Location));
-            if (d >= kMaxRange || (bestSeen && d >= seenDist))
+            if (d >= range || (bestSeen && d >= seenDist))
                 continue;  // out of range, or cannot beat the nearest visible one
             if (!Hostile(ours, a))
                 continue;
@@ -308,7 +333,7 @@ ABioPawn* Acquire(ABioPlayerController* pc, ABioPawn* player, ABioBaseSquad* our
             auto* pawn = static_cast<ABioPawn*>(a);
             AimNode node;
             World::Vec point;
-            if (PickNode(player, cam, pawn, node, point)) {
+            if (PickNode(self, cam, pawn, node, point)) {
                 if (d < seenDist)
                     seenDist = d, bestSeen = pawn;
             } else if (d < hiddenDist) {
@@ -384,7 +409,7 @@ void AimAt(ABioPlayerController* pc, const World::Vec& cam, const World::Vec& po
     r.Yaw = ToUnr(std::atan2(dy, dx));
     r.Pitch = ToUnr(std::atan2(dz, std::sqrt(dx * dx + dy * dy)));
     r.Roll = 0;
-    if (pc->PlayerCamera && pc->PlayerCamera->IsA(ASFXPlayerCamera::StaticClass())) {
+    if (pc->PlayerCamera && pc->PlayerCamera->IsA(GAME_CLASS(ASFXPlayerCamera))) {
         ASFXPlayerCamera_execSetBaseRotation_Parms p{};
         p.NewRotation = r;
         GameUI::Call(pc->PlayerCamera, "Function SFXGame.SFXPlayerCamera.SetBaseRotation", &p);
@@ -424,7 +449,7 @@ void WatchWeapon(ABioPawn* player)
         gWeaponItem = nullptr;
         gWeaponCategory.clear();
     }
-    if (!player || !player->Weapon || !player->Weapon->IsA(ABioWeapon::StaticClass()))
+    if (!player || !player->Weapon || !player->Weapon->IsA(GAME_CLASS(ABioWeapon)))
         return; // holstered (or no pawn): keep what was drawn last
     UBioItemWeapon* item = static_cast<ABioWeapon*>(player->Weapon)->m_oItem;
     if (!item || item == gWeaponItem)
@@ -442,27 +467,75 @@ void WatchWeapon(ABioPawn* player)
 
 } // namespace
 
+void Init()
+{
+    InputArbiter::RegisterClaim({'E', InputArbiter::ModNone,
+                                 []() { return World::InVehicle() && World::PlayerHasControl(); },
+                                 [](const InputArbiter::KeyEvent& e) {
+                                     if (!e.down || e.repeat)
+                                         return;
+                                     if (!Settings::On(Settings::Id::AutoAim)) {
+                                         Speech::Speak(Vocab::AutoAimDisabled, true);
+                                         return;
+                                     }
+                                     const bool on = !gVehicleAim.load();
+                                     gVehicleAim = on;
+                                     LOG_INFO("Combat: vehicle auto-aim %s", on ? "on" : "off");
+                                     Speech::Speak(on ? Vocab::AutoAimOn : Vocab::AutoAimOff, true);
+                                 },
+                                 "combat: Mako auto-aim toggle"});
+}
+
+// The Mako's magnification (Ctrl, SFXGameModeVehicle.ToggleVehicleAim cycles off, 1, 2): the screen
+// shows it, so say each change. 0 = off; -1 = not in the Mako (entering says nothing).
+void WatchVehicleZoom(ABioPlayerController* pc, ABioVehicleBase* vehicle)
+{
+    static int sLevel = -1;
+    if (!pc || !vehicle) {
+        sLevel = -1;
+        return;
+    }
+    int level = 0;
+    if (Zoomed(pc)) {
+        level = 1;
+        if (vehicle->Weapon && vehicle->Weapon->IsA(GAME_CLASS(ABioWeaponRanged)))
+            level += static_cast<ABioWeaponRanged*>(vehicle->Weapon)->CurrentAimMode > 0 ? 1 : 0;
+    }
+    if (sLevel != -1 && level != sLevel)
+        Speech::Speak(level ? Vocab::ZoomLevel(level) : std::string(Vocab::ZoomOff), true);
+    sLevel = level;
+}
+
 void Tick()
 {
     FlushHit();
     WatchWeapon(World::PlayerPawn());
     ABioPlayerController* pc = World::LivePC();
     ABioPawn* player = World::PlayerPawn();
+    ABioVehicleBase* vehicle = World::PlayerVehicle();
+    if (!vehicle)
+        gVehicleAim = false;
+    WatchVehicleZoom(pc, vehicle);
     // The game's aim state drops for a moment about every 1.5 s while right mouse stays held
     // (2026-11-13: the lock restarted on the same enemy each time). Zoom starts the lock; the held
     // button keeps it. Read from the window only while this process has the foreground.
     DWORD fgPid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &fgPid);
     const bool rmbHeld = fgPid == GetCurrentProcessId() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
-    const bool aiming = Settings::On(Settings::Id::AutoAim) && pc && player && !pc->bCinematicMode && (Zoomed(pc) || (gArmed && rmbHeld));
+    const bool armedNow = vehicle ? gVehicleAim.load() : player && (Zoomed(pc) || (gArmed && rmbHeld));
+    const bool aiming = Settings::On(Settings::Id::AutoAim) && pc && !pc->bCinematicMode && armedNow;
     if (!aiming) {
         if (gArmed) {
-            LOG_DEBUG("Combat: released (%s)", !pc ? "no controller" : !player ? "no pawn" : pc->bCinematicMode ? "cinematic" : "not aiming");
+            LOG_DEBUG("Combat: released (%s)", !pc ? "no controller" : pc->bCinematicMode ? "cinematic" : "not aiming");
             Release();
         }
         return;
     }
-    ABioBaseSquad* ours = player->m_oBehavior ? player->m_oBehavior->Squad : nullptr;
+    // Shepard's squad judges hostility, also from the driver's seat; `self` is what fires.
+    ABioPawn* shepard = World::Shepard();
+    AActor* self = vehicle ? static_cast<AActor*>(vehicle) : static_cast<AActor*>(player);
+    const float range = vehicle ? kVehicleRange : kMaxRange;
+    ABioBaseSquad* ours = shepard && shepard->m_oBehavior ? shepard->m_oBehavior->Squad : nullptr;
     World::Vec cam;
     FRotator rot;
     if (!ours || !CameraView(pc, cam, rot))
@@ -480,7 +553,7 @@ void Tick()
             return;
         }
         gSearchCooldown = kSearchTicks;
-        if (ABioPawn* next = Acquire(pc, player, ours, cam)) {
+        if (ABioPawn* next = Acquire(pc, self, ours, cam, range)) {
             Lock(next);
             gSaidNoTargets = false;
         } else {
@@ -492,14 +565,14 @@ void Tick()
     }
 
     World::Vec point;
-    const bool clear = PickNode(player, cam, gTarget, gNode, point);
+    const bool clear = PickNode(self, cam, gTarget, gNode, point);
     if (!clear && ++gHiddenTicks > kLosGraceTicks) {
         // Hidden for a while: is another enemy in the open now? Keep this one if not.
         gHiddenTicks = 0;
-        ABioPawn* next = Acquire(pc, player, ours, cam);
+        ABioPawn* next = Acquire(pc, self, ours, cam, range);
         if (next && next != gTarget) {
             Lock(next);
-            PickNode(player, cam, gTarget, gNode, point);
+            PickNode(self, cam, gTarget, gNode, point);
         }
     } else if (clear) {
         gHiddenTicks = 0;
@@ -507,13 +580,18 @@ void Tick()
 
     AimAt(pc, cam, point);
     const float err = ErrorDegrees(cam, rot, point);
-    const bool onTarget = clear && err <= kOnTargetDegrees;
+    bool onTarget = clear && err <= kOnTargetDegrees;
+    if (vehicle) {
+        onTarget = onTarget && InTurretCone(vehicle, point);
+        gOnTargetTicks = onTarget ? gOnTargetTicks + 1 : 0;
+        onTarget = gOnTargetTicks >= kVehicleSettleTicks;
+    }
     // Diagnostics: does the camera actually come onto the target? (The player cannot see it.)
     static int aimLogTick = 0;
     if (++aimLogTick >= 120) {
         aimLogTick = 0;
         std::string mode = "?";
-        if (pc->PlayerCamera && pc->PlayerCamera->IsA(ASFXPlayerCamera::StaticClass())) {
+        if (pc->PlayerCamera && pc->PlayerCamera->IsA(GAME_CLASS(ASFXPlayerCamera))) {
             if (USFXCameraMode* m = static_cast<ASFXPlayerCamera*>(pc->PlayerCamera)->CurrentCameraMode)
                 mode = m->Class->GetName();
         }

@@ -48,7 +48,7 @@ template <class T>
 T* FindMode(USFXGameModeManager* m)
 {
     for (int i = 0; m && i < m->GameModes.Count; i++)
-        if (USFXGameModeBase* g = m->GameModes.Data[i]; g && g->IsA(T::StaticClass()))
+        if (USFXGameModeBase* g = m->GameModes.Data[i]; g && g->IsA(GameClassOf<T>()))
             return static_cast<T*>(g);
     return nullptr;
 }
@@ -136,7 +136,7 @@ void BeforeEvent(UObject* context, UFunction* function, void* parms)
         gPendingTarget = nullptr;  // the movie never sent it (not activatable): drop it
         return;
     }
-    if (!context || !context->IsA(UBioSFHandler_HUD::StaticClass()) ||
+    if (!context || !context->IsA(GAME_CLASS(UBioSFHandler_HUD)) ||
         static_cast<UBioSFHandler_HUD_execHandleEvent_Parms*>(parms)->nCommand != kSelectPower)
         return;
     gAimTarget = gPendingTarget;
@@ -160,7 +160,7 @@ void AfterEvent(UObject* context, UFunction* function, void* parms)
     auto* p = static_cast<APlayerController_eventGetPlayerViewPoint_Parms*>(parms);
     const World::Vec cam = World::ToVec(p->out_Location);
     World::Vec point = World::ToVec(gAimTarget->Location);
-    if (gAimTarget->IsA(ABioPawn::StaticClass())) {
+    if (gAimTarget->IsA(GAME_CLASS(ABioPawn))) {
         Combat::AimNode node;
         if (ABioPawn* player = World::PlayerPawn())
             Combat::PickNode(player, cam, static_cast<ABioPawn*>(gAimTarget), node, point);

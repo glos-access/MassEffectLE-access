@@ -42,7 +42,7 @@ T* FindLive()
         return nullptr;
     for (int i = objs->Count - 1; i >= 0; i--) {
         UObject* o = objs->Data[i];
-        if (o && o->Class && o->IsA(T::StaticClass()) && !IsDefault(o))
+        if (o && o->Class && o->IsA(GameClassOf<T>()) && !IsDefault(o))
             return static_cast<T*>(o);
     }
     return nullptr;
@@ -120,9 +120,23 @@ std::string Status()
 std::string Console(const std::string& cmd)
 {
     APlayerController* pc = LocalPC(World());
-    if (!pc)
-        return "[exec] no local player controller\n";
     GameUI::BorrowedFString command(cmd);
+    if (Lower(cmd).rfind("open ", 0) == 0)
+        NoSave(1);  // a map opened from here has no career: an autosave would crash the game
+    if (!pc) {
+        // A map with no player start (a cutscene level opened on its own) spawns no controller:
+        // the viewport's console still reaches the engine (open, exit, ...), not the cheat execs.
+        UGameViewportClient* viewport = FindLive<UGameViewportClient>();
+        if (!viewport)
+            return "[exec] no local player controller, no game viewport\n";
+        UGameViewportClient_execConsoleCommand_Parms vp{};
+        vp.Command = command.value;
+        if (!GameUI::Call(viewport, "Function Engine.GameViewportClient.ConsoleCommand", &vp))
+            return "[exec] GameViewportClient.ConsoleCommand not found\n";
+        std::string result = GameUI::TakeFString(vp.ReturnValue);
+        LOG_INFO("DevHost exec (viewport): %s -> \"%s\"", cmd.c_str(), result.c_str());
+        return "(no player controller: ran through the viewport)\n" + result;
+    }
     APlayerController_execConsoleCommand_Parms p{};
     p.Command = command.value;
     p.bWriteToLog = 1;
@@ -133,8 +147,82 @@ std::string Console(const std::string& cmd)
     return result;
 }
 
+namespace {
+
+// The second subtitle system: BioSubtitles, drawn on the canvas at the top of the screen, carries
+// the lines a cutscene plays outside a conversation (Joker in the Citadel arrival). While
+// recording, its render mode is held at NONE (re-checked every frame after the world tick, before
+// the frame is drawn); the mode is restored at the end.
+UBioSubtitles* gSubs = nullptr;
+int gSubsSavedMode = -1;
+
+// The third system: the engine's own subtitle manager, fed natively by sounds whose wave carries
+// subtitles (a Matinee sound track over the arrival's Bink shots: Joker, Citadel control). No
+// script sees it; GEngine.bSubtitlesForcedOff stops it drawing. In memory only, restored at stop.
+UEngine* gEngineForced = nullptr;
+
+void HoldEngineSubtitles(bool recording)
+{
+    // The FaceOnlyVO lines over Bink shots draw on the render thread past both switches: hidden
+    // through the nodes themselves (GameUI keeps the list and restores them).
+    static bool sVoHidden = false;
+    if (recording != sVoHidden) {
+        sVoHidden = recording;
+        GameUI::HideRenderThreadSubtitles(recording);
+    }
+    if (recording && !gEngineForced) {
+        UEngine* engine = FindLive<UEngine>();
+        if (engine && !engine->bSubtitlesForcedOff) {
+            engine->bSubtitlesForcedOff = 1;
+            gEngineForced = engine;
+            LOG_INFO("DevHost: engine subtitles forced off for the recording");
+        }
+    } else if (!recording && gEngineForced) {
+        gEngineForced->bSubtitlesForcedOff = 0;
+        gEngineForced = nullptr;
+        LOG_INFO("DevHost: engine subtitles restored");
+    }
+}
+
+void HoldCanvasSubtitles()
+{
+    const bool recording = Recorder::Active();
+    HoldEngineSubtitles(recording);
+    if (!recording && gSubsSavedMode < 0)
+        return;
+    APlayerController* pc = LocalPC(World());
+    auto* world = pc && pc->WorldInfo && pc->WorldInfo->IsA(GAME_CLASS(ABioWorldInfo))
+                      ? static_cast<ABioWorldInfo*>(pc->WorldInfo) : nullptr;
+    UBioSubtitles* subs = world ? world->m_Subtitles : nullptr;
+    if (subs != gSubs) {  // a map change: the saved mode belonged to the old object
+        gSubs = subs;
+        gSubsSavedMode = -1;
+    }
+    if (!subs)
+        return;
+    if (!recording) {
+        subs->m_CurrentRenderMode = static_cast<unsigned char>(gSubsSavedMode);
+        LOG_INFO("DevHost: canvas subtitles restored (mode %d)", gSubsSavedMode);
+        gSubsSavedMode = -1;
+        return;
+    }
+    if (subs->m_CurrentRenderMode != 0) {  // SUBTITLE_RENDER_NONE
+        if (gSubsSavedMode < 0)
+            gSubsSavedMode = subs->m_CurrentRenderMode;
+        subs->m_CurrentRenderMode = 0;
+    } else if (gSubsSavedMode < 0) {
+        gSubsSavedMode = subs->m_DefaultRenderMode;
+    }
+    // No mark of our own: the subtitle reader still speaks each line, and speech while recording
+    // is already a `say` mark.
+}
+
+} // namespace
+
 void AfterEvent(void* object, void* function)
 {
+    if (function && function == gViewportTick)
+        HoldCanvasSubtitles();
     // While recording, keep subtitles out of the picture without touching the player's option:
     // BioSFHandler_Conversation.Update (an event, once per frame) is what calls the movie's
     // setSubtitle; hiding right after it runs is before the frame is drawn. Update itself only
@@ -220,7 +308,7 @@ std::string Plot(const std::string& kind, int index, const std::string& set)
     return buf;
 }
 
-std::string RemoteEvent(const std::string& name)
+std::string RemoteEvent(const std::string& name, bool force)
 {
     ABioWorldInfo* world = World();
     APlayerController* pc = LocalPC(world);
@@ -231,22 +319,102 @@ std::string RemoteEvent(const std::string& name)
     TArray<UObject*>* objs = UObject::GObjObjects();
     for (int i = 0; objs && i < objs->Count; i++) {
         UObject* o = objs->Data[i];
-        if (!o || !o->Class || !o->IsA(USeqEvent_RemoteEvent::StaticClass()) || IsDefault(o))
+        if (!o || !o->Class || !o->IsA(GAME_CLASS(USeqEvent_RemoteEvent)) || IsDefault(o))
             continue;
         auto* ev = static_cast<USeqEvent_RemoteEvent*>(o);
         if (Lower(ev->EventName.GetName()) != want)
             continue;
         found++;
+        if (force) {
+            // A dev theater fires scenes out of story order: clear the event's own gates.
+            ev->bEnabled = 1;
+            ev->TriggerCount = 0;
+            ev->ActivationTime = 0;
+        }
+        // CheckActivate's return value is not reliable here (the arrival reported false and still
+        // played): the trigger count rising is what says the event fired.
+        const int before = ev->TriggerCount;
         USequenceEvent_execCheckActivate_Parms p{};
-        p.InOriginator = world;
+        p.InOriginator = pc && pc->WorldInfo ? pc->WorldInfo : world;
         p.InInstigator = instigator;
         GameUI::Call(ev, "Function Engine.SequenceEvent.CheckActivate", &p);
-        out += std::string(p.ReturnValue ? "fired   " : "refused ") + ev->GetFullName(false) + "\n";
+        char diag[192];
+        snprintf(diag, sizeof(diag), "  (enabled=%d triggered=%d/%d retrigger=%.1f sequence-enabled=%d instigator=%s)\n",
+                 ev->bEnabled ? 1 : 0, ev->TriggerCount, ev->MaxTriggerCount, ev->ReTriggerDelay,
+                 ev->ParentSequence ? (ev->ParentSequence->bEnabled ? 1 : 0) : -1,
+                 instigator ? instigator->GetName() : "none");
+        const bool fired = p.ReturnValue || ev->TriggerCount > before;
+        out += std::string(fired ? "fired   " : "refused ") + ev->GetFullName(false) + "\n" + diag;
     }
     if (!found)
         out = "[remote] no live SeqEvent_RemoteEvent named " + name + " (is its level streamed in?)\n";
     LOG_INFO("DevHost remote event %s: %d listener(s)", name.c_str(), found);
     return out;
+}
+
+// The world's streaming levels with their flags, or (pkg non-empty) set the wanted flags on every
+// entry whose package name contains pkg: the engine's per-tick streaming update loads/shows it,
+// with no BioTriggerStream or plot state involved.
+std::string Levels(const std::string& pkg, int load, int visible)
+{
+    // Every loaded package has a WorldInfo of its own; only the persistent level's lists the
+    // streaming levels, and that is the one the player's actors point at.
+    ABioWorldInfo* found = World();
+    APlayerController* pc = LocalPC(found);
+    AWorldInfo* world = pc && pc->WorldInfo ? pc->WorldInfo : found;
+    if (!world)
+        return "[levels] no world\n";
+    const std::string want = Lower(pkg);
+    std::string out;
+    int changed = 0;
+    if (!want.empty())
+        NoSave(1);  // levels loaded by hand = a theater state, not a game to save
+    for (int i = 0; i < world->StreamingLevels.Count; i++) {
+        ULevelStreaming* l = world->StreamingLevels.Data[i];
+        if (!l)
+            continue;
+        const std::string name = l->PackageName.GetName();
+        if (!want.empty()) {
+            if (Lower(name).find(want) == std::string::npos)
+                continue;
+            if (load >= 0)
+                l->bShouldBeLoaded = load ? 1 : 0;
+            if (visible >= 0)
+                l->bShouldBeVisible = visible ? 1 : 0;
+            changed++;
+        }
+        char buf[256];
+        snprintf(buf, sizeof(buf), "  %-36s %-22s loaded=%d visible=%d should-load=%d should-show=%d%s\n",
+                 name.c_str(), l->Class->Name.GetName(), l->LoadedLevel ? 1 : 0, l->bIsVisible ? 1 : 0,
+                 l->bShouldBeLoaded ? 1 : 0, l->bShouldBeVisible ? 1 : 0, l->bHasLoadRequestPending ? " pending" : "");
+        out += buf;
+    }
+    if (!want.empty()) {
+        LOG_INFO("DevHost levels %s load=%d visible=%d: %d entr(ies)", pkg.c_str(), load, visible, changed);
+        if (!changed)
+            return "[levels] no streaming level matches " + pkg + "\n";
+    }
+    return out;
+}
+
+// End the world's current conversation (BioWorldInfo.EndCurrentConversation): a theater scene
+// fired over a story conversation (the Normandy wake-up) would otherwise keep its reply wheel up.
+std::string EndConversation()
+{
+    ABioWorldInfo* found = World();
+    APlayerController* pc = LocalPC(found);
+    AWorldInfo* info = pc && pc->WorldInfo ? pc->WorldInfo : found;
+    if (!info || !info->IsA(GAME_CLASS(ABioWorldInfo)))
+        return "[conversation] no world\n";
+    auto* world = static_cast<ABioWorldInfo*>(info);
+    UBioConversation* conv = world->m_oCurrentConversation;
+    if (!conv)
+        return "[conversation] none live\n";
+    const std::string name = conv->GetName();
+    if (!GameUI::Call(world, "Function SFXGame.BioWorldInfo.EndCurrentConversation", nullptr))
+        return "[conversation] EndCurrentConversation not found\n";
+    LOG_INFO("DevHost ended conversation %s", name.c_str());
+    return "[conversation] ended " + name + (world->m_oCurrentConversation ? " (still current)\n" : "\n");
 }
 
 std::string Stream(const std::string& state, bool on)
@@ -266,7 +434,7 @@ std::string Stream(const std::string& state, bool on)
         UObject* o = objs->Data[i];
         if (!o || !o->Class || IsDefault(o))
             continue;
-        if (o->IsA(ABioTriggerStream::StaticClass())) {
+        if (o->IsA(GAME_CLASS(ABioTriggerStream))) {
             auto* t = static_cast<ABioTriggerStream*>(o);
             for (int s = 0; s < t->StreamingStates.Count; s++) {
                 const FBioStreamingState& st = t->StreamingStates.Data[s];
@@ -277,7 +445,7 @@ std::string Stream(const std::string& state, bool on)
                     haveName = true;
                 }
             }
-        } else if (!op && o->IsA(UBioSeqAct_SetStreamingState::StaticClass())) {
+        } else if (!op && o->IsA(GAME_CLASS(UBioSeqAct_SetStreamingState))) {
             op = static_cast<UBioSeqAct_SetStreamingState*>(o);
         }
     }
@@ -327,7 +495,7 @@ std::string Objects(const std::string& classFilter, const std::string& pathFilte
             char buf[64];
             snprintf(buf, sizeof(buf), "%p ", static_cast<void*>(o));
             out += buf + std::string(o->Class->Name.GetName()) + " " + path;
-            if (o->IsA(AActor::StaticClass())) {
+            if (o->IsA(GAME_CLASS(AActor))) {
                 // Where it is (for SetLocation) and its tag (what Kismet finds it by).
                 auto* a = static_cast<AActor*>(o);
                 char at[160];
@@ -395,6 +563,38 @@ bool WatchMatches(UStruct* fn)
 void RecordCall(void* object, UStruct* fn, const char* via);
 
 } // namespace
+
+namespace {
+bool gNoSave = false;  // game thread
+}
+
+std::string NoSave(int on)
+{
+    if (on >= 0 && gNoSave != (on != 0)) {
+        gNoSave = on != 0;
+        LOG_INFO("DevHost no-save %s", gNoSave ? "ON (autosaves blocked)" : "off");
+    }
+    return std::string("no-save: ") + (gNoSave ? "on (autosaves blocked)\n" : "off\n");
+}
+
+bool BlockEvent(void* object, void* function)
+{
+    if (!gNoSave || !function)
+        return false;
+    static UFunction* sAutoSave = nullptr;
+    if (!sAutoSave)
+        sAutoSave = UObject::FindObject<UFunction>(const_cast<char*>("Function SFXGame.BioSeqAct_AutoSave.Activated"));
+    if (function != sAutoSave)
+        return false;
+    // Do what Activated + UpdateOp would on a successful save: impulse Success, and bAbort makes
+    // UpdateOp finish at once without asking the save system.
+    auto* op = static_cast<UBioSeqAct_AutoSave*>(object);
+    op->bAbort = 1;
+    if (op->OutputLinks.Count > 0)
+        op->OutputLinks.Data[0].bHasImpulse = 1;
+    LOG_INFO("DevHost no-save: blocked %s", static_cast<UObject*>(object)->GetFullName(false));
+    return true;
+}
 
 void ObserveEvent(void* object, void* function)
 {

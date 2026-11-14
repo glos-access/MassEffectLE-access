@@ -39,7 +39,7 @@
 #define MYHOOK "LE1Access_"
 
 namespace AudioDescription { void OnTick(); }  // audio_description_impl.inl, included below
-namespace Combat { void ResolveFunctions(); void Tick(); }  // combat_impl.inl, included below
+namespace Combat { void Init(); void ResolveFunctions(); void Tick(); }  // combat_impl.inl, included below
 namespace SquadCommand { void Init(); void Tick(); }      // command_impl.inl, included below
 
 // This is LE1Access.core.dll: LEBinkProxy loads the stub (LE1Access.asi, src/stub/stub.cpp), which
@@ -165,12 +165,52 @@ void ProcessInternal_hook(UObject* Context, FFrame* Stack, void* Result)
     ProcessInternal_orig(Context, Stack, Result);
 }
 
+// When the viewport tick stops while the world still runs events (suspected: a full-screen Bink
+// movie inside a cutscene, whose voice lines keep coming), the subtitle reader (and, recording,
+// the subtitle hold) still need to run: from the event stream, at most every 50 ms. Logged on
+// entry and exit so the suspicion can be checked.
+uint64_t gLastViewportTick = 0;
+uint64_t gLastStalledPump = 0;
+bool gStalled = false;
+
+void StalledTick()
+{
+    const uint64_t now = GetTickCount64();
+    if (!gLastViewportTick)
+        return;
+    if (now - gLastViewportTick < 100) {
+        if (gStalled) {
+            gStalled = false;
+            LOG_INFO("Game tick: viewport tick resumed");
+        }
+        return;
+    }
+    if (now - gLastStalledPump < 50)
+        return;
+    gLastStalledPump = now;
+    if (!gStalled) {
+        gStalled = true;
+        LOG_INFO("Game tick: viewport tick stalled %llu ms while events run: pumping subtitles from events",
+                 static_cast<unsigned long long>(now - gLastViewportTick));
+    }
+    try {
+        Subtitles::OnTick();
+#ifdef LE1ACCESS_DEVSERVER
+        DevHost::AfterEvent(nullptr, gViewportTick);  // the recorder's subtitle hold
+#endif
+    } catch (...) {
+        LOG_ERROR("Stalled tick exception");
+    }
+}
+
 void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void* Result) {
 #ifdef LE1ACCESS_TRACE_EVENTS
     if (Function) TraceEvent(Context, Function);
 #endif
 #ifdef LE1ACCESS_DEVSERVER
     DevHost::ObserveEvent(Context, Function);
+    if (DevHost::BlockEvent(Context, Function))
+        return;
     if (Function && Function == gViewportTick)
         DevServer::Pump();
 #endif
@@ -188,8 +228,12 @@ void ProcessEvent_hook(UObject* Context, UFunction* Function, void* Parms, void*
 #ifdef LE1ACCESS_DEVSERVER
     DevHost::AfterEvent(Context, Function);
 #endif
-    if (Function && Function == gViewportTick)
+    if (Function && Function == gViewportTick) {
+        gLastViewportTick = GetTickCount64();
         GameTick();
+    } else {
+        StalledTick();
+    }
 }
 
 } // namespace
@@ -240,6 +284,7 @@ extern "C" __declspec(dllexport) bool le1a_core_start(const Stub::Api* api)
     GalaxyMap::Init();
     HudFeed::Init();
     SquadCommand::Init();
+    Combat::Init();
 
     // The stub owns the hook (it outlives this module) and routes every call to ProcessEvent_hook.
     INIT_FIND_PATTERN_POSTHOOK(ProcessEvent, LE_PATTERN_POSTHOOK_PROCESSEVENT);

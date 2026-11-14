@@ -50,11 +50,18 @@ inline constexpr int kOptionSubtitles = 5;
 
 /// Fire every live SeqEvent_RemoteEvent named `name` (case-insensitive), as
 /// SeqAct_ActivateRemoteEvent would.
-std::string RemoteEvent(const std::string& name);
+std::string RemoteEvent(const std::string& name, bool force = false);
 
 /// Set a named world streaming state (as BioSeqAct_SetStreamingState does), or with an empty
 /// name list every state the world's BioTriggerStreams declare plus the enabled ones.
 std::string Stream(const std::string& state, bool on);
+
+/// The world's streaming levels and their load/visibility flags; with `pkg`, set
+/// bShouldBeLoaded/bShouldBeVisible (-1 = leave) on every level whose package contains it.
+std::string Levels(const std::string& pkg, int load, int visible);
+
+/// End the world's current conversation (BioWorldInfo.EndCurrentConversation).
+std::string EndConversation();
 
 /// Live objects whose class name contains `classFilter` and whose full path contains
 /// `pathFilter` (both case-insensitive), at most `limit`.
@@ -75,6 +82,15 @@ std::string TraceWatchList();
 
 /// Called from the ProcessEvent hook for every event. Cheap when no watch is set.
 void ObserveEvent(void* object, void* function);
+
+/// Called from the ProcessEvent hook before the original: true = skip the event. Used for the
+/// theater's no-save switch: a map opened from the main menu has no career, and the game crashes
+/// a few seconds after autosaving there (seen twice, 2026-11-14).
+bool BlockEvent(void* object, void* function);
+
+/// The no-save switch: blocks BioSeqAct_AutoSave. Turned on by the theater calls themselves
+/// (/exec open, /levels with a package); -1 = just report.
+std::string NoSave(int on);
 
 /// Called from the ProcessEvent hook after every event: while recording, hides the subtitle
 /// line right after the conversation panel's per-frame Update puts it up.

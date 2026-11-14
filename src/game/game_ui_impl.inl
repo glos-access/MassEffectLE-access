@@ -8,10 +8,55 @@
 #include "game_ui.h"
 
 #include <cmath>
+#include <typeinfo>
 #include <string>
 #include <unordered_map>
 
 namespace GameUI {
+UClass* ClassByName(const char* name);
+}
+// The SDK class T (AActor, UBioSeqEvt_ArtPlaceableUsed...) looked up by name once per call site.
+#define GAME_CLASS(T) \
+    ([]() -> UClass* { \
+        static UClass* c = nullptr; \
+        if (!c) \
+            c = ::GameUI::ClassByName(#T + 1); \
+        return c; \
+    }())
+
+// The same for a template parameter: the name from RTTI ("class USFXGameModeDefault").
+template <class T>
+UClass* GameClassOf()
+{
+    static UClass* c = nullptr;
+    if (!c) {
+        const char* n = typeid(T).name();
+        if (strncmp(n, "class ", 6) == 0)
+            n += 6;
+        c = ::GameUI::ClassByName(n + 1);
+    }
+    return c;
+}
+
+namespace GameUI {
+
+// A game class by its short name ("SFXPlayerCamera"). The SDK's T::StaticClass() reads a GObjects
+// slot fixed when the SDK was generated; on this install some slots hold other objects (2026-11-14:
+// 4 of 53, e.g. SFXPlayerCamera's held a property "fFov"), so IsA against them silently failed.
+// Use GAME_CLASS(T) everywhere instead.
+UClass* ClassByName(const char* name)
+{
+    TArray<UObject*>* objs = UObject::GObjObjects();
+    if (!objs)
+        return nullptr;
+    for (int i = 0; i < objs->Count; i++) {
+        UObject* o = objs->Data[i];
+        if (o && o->Class && strcmp(o->Class->GetName(), "Class") == 0 && strcmp(o->GetName(), name) == 0)
+            return static_cast<UClass*>(o);
+    }
+    LOG_WARN("GameUI: class %s not found", name);
+    return nullptr;
+}
 
 namespace {
 
@@ -125,7 +170,7 @@ void ObserveEvent(void* object, void* /*function*/)
     if (gManager || !object)
         return;
     auto* obj = static_cast<UObject*>(object);
-    if (!obj->Class || !obj->IsA(UBioSFManager::StaticClass()))
+    if (!obj->Class || !obj->IsA(GAME_CLASS(UBioSFManager)))
         return;
     // The class default object answers IsA too, and never ticks a real panel list.
     if (strncmp(obj->Name.GetName(), "Default__", 9) == 0)
@@ -307,7 +352,7 @@ SubtitleInfo CurrentSubtitle()
     SubtitleInfo info;
     // The manager is the viewport client's MassEffectGuiManager; it holds the session's world
     // info and drops it in GameSessionEnded, so the pointer is current or null, never stale.
-    if (!gManager || !gManager->IsA(UMassEffectGuiManager::StaticClass()))
+    if (!gManager || !gManager->IsA(GAME_CLASS(UMassEffectGuiManager)))
         return info;
     ABioWorldInfo* world = static_cast<UMassEffectGuiManager*>(gManager)->oBioWorldInfo;
     if (!world)
@@ -331,6 +376,95 @@ SubtitleInfo CurrentSubtitle()
     info.renderMode = subtitles->m_CurrentRenderMode;
     info.alert = subtitles->m_bAlert;
     return info;
+}
+
+namespace {
+
+// The voice-line nodes of the loaded levels, re-listed every couple of seconds (levels stream in
+// and out); each entry is re-checked through its GObjects slot before it is read.
+struct VoNode {
+    UBioSeqAct_FaceOnlyVO* op;
+    int index;
+    std::string last;     // the subtitle last seen on it
+    bool hiddenByUs = false;  // m_bForceHideSubtitles set by HideRenderThreadSubtitles
+};
+std::vector<VoNode> gVoNodes;
+bool gVoHide = false;
+uint64_t gVoScanTick = 0;
+int gVoScanCount = -1;
+
+std::string CollapseSpaces(const FString& s)
+{
+    std::string out;
+    if (!s.Data || s.Count <= 1)
+        return out;
+    for (char c : Narrow(s.Data, s.Count - 1)) {
+        const bool ws = c == ' ' || c == '\r' || c == '\n' || c == '\t';
+        if (ws && (out.empty() || out.back() == ' '))
+            continue;
+        out.push_back(ws ? ' ' : c);
+    }
+    if (!out.empty() && out.back() == ' ')
+        out.pop_back();
+    return out;
+}
+
+} // namespace
+
+std::vector<std::string> NewRenderThreadSubtitles()
+{
+    std::vector<std::string> lines;
+    TArray<UObject*>* objs = UObject::GObjObjects();
+    if (!objs)
+        return lines;
+    const uint64_t now = GetTickCount64();
+    if (now - gVoScanTick > 2000 && objs->Count != gVoScanCount) {
+        gVoScanTick = now;
+        gVoScanCount = objs->Count;
+        std::vector<VoNode> found;
+        UClass* cls = GAME_CLASS(UBioSeqAct_FaceOnlyVO);
+        for (int i = 0; i < objs->Count; i++) {
+            UObject* o = objs->Data[i];
+            if (!o || !o->IsA(cls) || strncmp(o->Name.GetName(), "Default__", 9) == 0)
+                continue;
+            // Every voice-line node, flagged render-thread or not: the arrival's lines over Bink
+            // shots are not flagged and still never reached BioSubtitles' reader.
+            auto* op = static_cast<UBioSeqAct_FaceOnlyVO*>(o);
+            VoNode node{op, i, {}, false};
+            bool known = false;
+            for (const VoNode& n : gVoNodes)  // keep what was already seen: no repeat on rescan
+                if (n.op == op) { node.last = n.last; node.hiddenByUs = n.hiddenByUs; known = true; }
+            if (!known)
+                node.last = CollapseSpaces(op->m_sSubtitle);  // a line shown before we looked is old
+            found.push_back(node);
+        }
+        gVoNodes = std::move(found);
+    }
+    for (VoNode& n : gVoNodes) {
+        if (n.index >= objs->Count || objs->Data[n.index] != n.op)
+            continue;
+        if (gVoHide && !n.op->m_bForceHideSubtitles) {
+            n.op->m_bForceHideSubtitles = 1;
+            n.hiddenByUs = true;
+        } else if (!gVoHide && n.hiddenByUs) {
+            n.op->m_bForceHideSubtitles = 0;
+            n.hiddenByUs = false;
+        }
+        std::string text = CollapseSpaces(n.op->m_sSubtitle);
+        if (text == n.last)
+            continue;
+        n.last = text;
+        if (!text.empty() && (!n.op->m_bForceHideSubtitles || n.hiddenByUs))
+            lines.push_back(std::move(text));
+    }
+    return lines;
+}
+
+void HideRenderThreadSubtitles(bool hide)
+{
+    gVoHide = hide;
+    gVoScanTick = 0;  // re-list now: a hide must reach every node before its line starts
+    gVoScanCount = -1;
 }
 
 // ---- conversation ----

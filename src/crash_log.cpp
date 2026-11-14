@@ -67,7 +67,31 @@ LONG CALLBACK OnException(EXCEPTION_POINTERS* info)
 {
     const EXCEPTION_RECORD* rec = info->ExceptionRecord;
     const uintptr_t pc = reinterpret_cast<uintptr_t>(rec->ExceptionAddress);
-    if (!IsFatal(rec->ExceptionCode) || !InSelf(pc))
+    if (!IsFatal(rec->ExceptionCode))
+        return EXCEPTION_CONTINUE_SEARCH;
+    // Ours: the fault is in the mod, or the mod is on the stack below it (a game function the mod
+    // called, ProcessEvent on a stale object). Walk a copy of the context to find out.
+    bool ours = InSelf(pc);
+    if (!ours) {
+        CONTEXT probe = *info->ContextRecord;
+        for (int frame = 0; frame < 24 && probe.Rip && !ours; frame++) {
+            DWORD64 imageBase = 0;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(probe.Rip, &imageBase, nullptr);
+            if (fn) {
+                PVOID handlerData = nullptr;
+                DWORD64 establisher = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, probe.Rip, fn, &probe, &handlerData, &establisher,
+                                 nullptr);
+            } else {
+                if (!probe.Rsp)
+                    break;
+                probe.Rip = *reinterpret_cast<DWORD64*>(probe.Rsp);
+                probe.Rsp += 8;
+            }
+            ours = InSelf(probe.Rip);
+        }
+    }
+    if (!ours)
         return EXCEPTION_CONTINUE_SEARCH;
     if (sFired.exchange(true))
         return EXCEPTION_CONTINUE_SEARCH;

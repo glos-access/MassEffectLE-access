@@ -3,7 +3,9 @@
 // Subtitle reader (docs/surfaces/conversation.md).
 //
 // Polls the game's single BioSubtitles object every tick and speaks each new line: conversation
-// lines, ambient barks, cinematic subtitles and the loading-screen text all pass through it.
+// lines, ambient barks, cinematic subtitles and the loading-screen text all pass through it. The
+// exception: cutscene voice lines that draw their subtitle on the render thread (the Bink shots of
+// the Citadel arrival), read from their FaceOnlyVO nodes (GameUI::NewRenderThreadSubtitles).
 // Lines are queued, never interrupting — the screen reader decides, and a menu announcement in
 // flight is not cut off by a bark.
 

@@ -126,6 +126,29 @@ inline std::string CategoryCount(const char* category, size_t n)
 inline constexpr const char* WalkCancelled = "Auto walk cancelled";
 inline constexpr const char* WalkStoppedNoControl = "Auto walk stopped";
 inline constexpr const char* WalkCannotNow = "Cannot walk now";
+inline constexpr const char* DriveCannotNow = "Cannot drive now";
+inline constexpr const char* DriveCancelled = "Auto drive cancelled";
+inline constexpr const char* DriveStopped = "Auto drive stopped";
+inline constexpr const char* DriveFlipped = "The Mako has flipped, auto drive stopped. Space turns it upright";
+inline std::string DrivingTo(const std::string& name, int m) { return "Driving to " + name + ", " + Meters(m); }
+inline std::string DriveStuck(const std::string& name, int m, const char* dir)
+{
+    return "Stuck, auto drive stopped. " + name + ", " + Meters(m) + ", " + dir;
+}
+inline std::string DriveNoRoute(const std::string& name, int m, const char* dir)
+{
+    return "No route found, auto drive stopped. " + name + ", " + Meters(m) + ", " + dir;
+}
+// Auto drive found the goal walled off by a gate its panel would open; the scanner now points at the panel.
+inline std::string DriveGateClosed(const std::string& panel, int m, const char* dir)
+{
+    return "A closed gate blocks the way, auto drive stopped. It opens from " + panel + ", " + Meters(m) + ", " +
+           dir + ", selected in the scanner";
+}
+inline std::string DriveHazardStop(const std::string& name, int m, const char* dir)
+{
+    return "Lava ahead, auto drive stopped. " + name + ", " + Meters(m) + ", " + dir;
+}
 inline constexpr const char* WalkTargetGone = "Target no longer there, auto walk stopped";
 inline constexpr const char* WalkSearchingFurther = "Searching for a longer way";
 inline std::string WalkingTo(const std::string& name, int m) { return "Walking to " + name + ", " + Meters(m); }
@@ -189,6 +212,16 @@ inline std::string HudHeat(int percent) { return "Weapon heat " + std::to_string
 // Combat: auto-aim.
 inline constexpr const char* TargetUnnamed = "Enemy";
 inline constexpr const char* NoTargets = "No targets";
+inline constexpr const char* AutoAimOn = "Auto aim on";
+inline constexpr const char* AutoAimOff = "Auto aim off";
+inline constexpr const char* ZoomOff = "Zoom off";
+// Something changed after the player used an object (a gate panel opened a gate).
+inline std::string UseChanged(const std::string& label, const std::string& state, int m)
+{
+    return label + ", " + state + ", " + Meters(m);
+}
+inline std::string ZoomLevel(int n) { return "Zoom " + std::to_string(n); }
+inline constexpr const char* AutoAimDisabled = "Auto aim is turned off in the settings";
 
 // Squad command mode (Shift).
 inline constexpr const char* ScreenSquadCommand = "Squad command";

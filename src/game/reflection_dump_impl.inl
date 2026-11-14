@@ -51,7 +51,7 @@ std::string TypeName(UStruct* s)
     if (!s)
         return "void";
     const std::string name = NameOf(s);
-    if (s->IsA(UClass::StaticClass())) {
+    if (s->IsA(GAME_CLASS(UClass))) {
         const bool actor = DerivesFrom(s, "Actor");
         return (actor ? "A" : "U") + name;
     }
@@ -91,7 +91,7 @@ std::string Declaration(UFunction* f)
     constexpr unsigned long long kParm = 0x80, kOut = 0x100, kReturn = 0x400, kOptional = 0x10;
     std::string ret = "void", args;
     for (UField* c = f->Children; c; c = c->Next) {
-        if (!c->IsA(UProperty::StaticClass()))
+        if (!c->IsA(GAME_CLASS(UProperty)))
             continue;
         auto* p = static_cast<UProperty*>(c);
         if (!(p->PropertyFlags & kParm))
@@ -149,7 +149,7 @@ std::string DumpReflection(const std::string& dir)
         UObject* o = objs->Data[i];
         if (!o || !o->Class)
             continue;
-        if (o->IsA(UFunction::StaticClass())) {
+        if (o->IsA(GAME_CLASS(UFunction))) {
             auto* f = static_cast<UFunction*>(o);
             if (!(f->FunctionFlags & kFuncNative) || !f->Func || rva(f->Func) < 0)
                 continue;
@@ -159,8 +159,8 @@ std::string DumpReflection(const std::string& dir)
             natives++;
             continue;
         }
-        const bool isClass = o->IsA(UClass::StaticClass());
-        const bool isStruct = !isClass && o->IsA(UScriptStruct::StaticClass());
+        const bool isClass = o->IsA(GAME_CLASS(UClass));
+        const bool isStruct = !isClass && o->IsA(GAME_CLASS(UScriptStruct));
         if (!isClass && !isStruct)
             continue;
         auto* s = static_cast<UStruct*>(o);
@@ -181,7 +181,7 @@ std::string DumpReflection(const std::string& dir)
         (isClass ? classes : structs)++;
         // Only this struct's own fields (its super's come with the super's line).
         for (UField* c = s->Children; c; c = c->Next) {
-            if (!c->IsA(UProperty::StaticClass()))
+            if (!c->IsA(GAME_CLASS(UProperty)))
                 continue;
             auto* p = static_cast<UProperty*>(c);
             const std::string pname = NameOf(p), type = PropType(p);

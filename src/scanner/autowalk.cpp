@@ -1,5 +1,7 @@
 #include "autowalk.h"
 
+#include "autodrive.h"
+
 #include "geometry.h"
 #include "navgrid.h"
 #include "../log.h"
@@ -69,6 +71,7 @@ float gLegBest = 0; // closest the walk has come to the goal at the end of a par
 ULONGLONG gProgressAt = 0;
 ULONGLONG gPlannedAt = 0;
 World::Vec gProgressPos;
+bool gInCover = false; // snapped into cover this walk and not out yet (logs entry / exit once)
 
 // The goal sits in a part of the level that is streamed out (no collision: the grid cannot see
 // it). Walk into the streaming volume that shows it (stairwell, corridor), wait for the chunks,
@@ -399,7 +402,7 @@ void Arrive(const World::PlayerView& pv, const World::Vec& goal)
     gPhase = Phase::Idle;
     NavGrid::Cancel();
     World::SetViewYaw(Geo::YawTo(pv.pos, goal));
-    LOG_INFO("AutoWalk: arrived at %s", gTarget.name.c_str());
+    LOG_INFO("AutoWalk: arrived at %s (%.0f, %.0f)", gTarget.name.c_str(), pv.pos.x, pv.pos.y);
     Speech::Speak(Vocab::WalkArrived(gTarget.name), true);
 }
 
@@ -418,20 +421,22 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     World::PlayerView pv;
     if (!World::Player(pv))
         return false;
-    // Brushing a low wall snaps Shepard into cover, which holds the walk against the wall. No
-    // progress reset: one that snaps back again and again still ends as a stall.
-    if (World::LeaveCoverIfIn()) {
-        LOG_INFO("AutoWalk: snapped into cover at (%.0f, %.0f), leaving it", pv.pos.x, pv.pos.y);
-        return false;
-    }
     World::Vec goal;
     if (!Goal(goal)) {
         Stop(Vocab::WalkTargetGone);
         return false;
     }
 
+    // Arrived: close enough, or (a plain target) the use key acts on it now: the reticle is on it and
+    // it is in use range, as SFXGameModeDefault.Used/TryEnterVehicle require. A big target like the
+    // Mako has its centre out of reach behind its own hull.
     float reach = gLift == Lift::ToPanel ? kPanelReach : kArriveReach;
-    if (Geo::Dist2D(pv.pos, goal) < reach && std::fabs(goal.z - pv.pos.z) < kArriveHeight) {
+    bool usable = false;
+    if (gLift == Lift::None && gTarget.actor) {
+        World::Selection sel;
+        usable = World::CurrentSelection(sel) && sel.actor == gTarget.actor && !sel.combat && sel.inUseRange;
+    }
+    if (usable || (Geo::Dist2D(pv.pos, goal) < reach && std::fabs(goal.z - pv.pos.z) < kArriveHeight)) {
         Arrive(pv, goal);
         return false;
     }
@@ -521,6 +526,26 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         return false;
     }
 
+    // Brushing a low wall snaps Shepard into cover, which holds the walk against the wall. Leave it
+    // as the exit-cover key does, and push away from the wall (in cover, holding the stick away from
+    // it is the game's own way out). Checked after the stall test: no progress reset, so one that
+    // cannot get out still ends as a stall (re-plan, then "stuck") instead of standing there.
+    World::Vec away;
+    if (World::LeaveCoverIfIn(away)) {
+        if (!gInCover)
+            LOG_INFO("AutoWalk: snapped into cover at (%.0f, %.0f), leaving it", pv.pos.x, pv.pos.y);
+        gInCover = true;
+        World::Vec off{pv.pos.x + away.x * 100.f, pv.pos.y + away.y * 100.f, pv.pos.z};
+        float rel = Geo::YawToRadians(Geo::YawDelta(pv.cameraYaw, Geo::YawTo(pv.pos, off)));
+        inj.forward = std::cos(rel);
+        inj.strafe = std::sin(rel);
+        return true;
+    }
+    if (gInCover) {
+        LOG_INFO("AutoWalk: out of cover at (%.0f, %.0f)", pv.pos.x, pv.pos.y);
+        gInCover = false;
+    }
+
     int want = Geo::YawTo(pv.pos, aim);
     int turn = std::clamp(Geo::YawDelta(pv.yaw, want), -kTurnPerFrame, kTurnPerFrame);
     if (turn)
@@ -592,6 +617,7 @@ void PlanJourney(const World::PlayerView& pv, const World::Vec& target)
 {
     gReplans = 0;
     gLegs = 0;
+    gInCover = false;
     gTriedNodes = false;
     gDetoured.clear();
     gWideTried = false;
@@ -663,7 +689,10 @@ void PumpLift()
 
 void Init()
 {
-    World::SetMoveHook(Steer);
+    // One movement hook for both: auto-drive in the Mako, auto-walk on foot.
+    World::SetMoveHook([](const World::MoveAxes& real, World::MoveAxes& inj) {
+        return AutoDrive::Steer(real, inj) || Steer(real, inj);
+    });
 }
 
 void Start(const Target& target)

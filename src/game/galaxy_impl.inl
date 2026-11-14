@@ -50,14 +50,14 @@ UBioCameraBehaviorGalaxy* Camera()
     if (ABioPlayerController* pc = World::LivePC(); pc && pc->GameModeManager) {
         TArray<USFXGameModeBase*>& modes = pc->GameModeManager->GameModes;
         for (int i = 0; i < modes.Count; i++)
-            if (modes.Data[i] && modes.Data[i]->IsA(USFXGameModeGalaxy::StaticClass()))
+            if (modes.Data[i] && modes.Data[i]->IsA(GAME_CLASS(USFXGameModeGalaxy)))
                 cam = static_cast<USFXGameModeGalaxy*>(modes.Data[i])->GalaxyCam;
     }
     if (!cam) {
         TArray<UObject*>* objs = UObject::GObjObjects();
         for (int i = objs ? objs->Count - 1 : -1; i >= 0 && !cam; i--) {
             UObject* o = objs->Data[i];
-            if (o && o->Class && o->IsA(UBioCameraBehaviorGalaxy::StaticClass()) &&
+            if (o && o->Class && o->IsA(GAME_CLASS(UBioCameraBehaviorGalaxy)) &&
                 strncmp(o->Name.GetName(), "Default__", 9) != 0)
                 cam = static_cast<UBioCameraBehaviorGalaxy*>(o);
         }

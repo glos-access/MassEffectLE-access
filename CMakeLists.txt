@@ -132,6 +132,8 @@ add_library(LE1Access SHARED
     src/galaxy/galaxy_map.cpp
     src/scanner/scanner.cpp
     src/scanner/autowalk.cpp
+    src/scanner/autodrive.cpp
+    src/scanner/drivegrid.cpp
     src/scanner/navgrid.cpp
     src/hud_feed.cpp
     # Graph A11y Kernel — engine-neutral, STL-only (copied from X2Access; spec in
@@ -256,4 +258,25 @@ add_custom_target(deploy
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_PDB_FILE:LELAccess>" "${LAUNCHER_ASI_DIR}/"
     DEPENDS LE1AccessStub LE1Access LELAccess
     COMMENT "Deploying LE1Access.asi + LE1Access.core.dll to ${LE1_ASI_DIR} and LELAccess.asi to ${LAUNCHER_ASI_DIR}"
+    VERBATIM)
+
+# ---- package ------------------------------------------------------------------------------------
+# Tester zip, extracted into the game folder (cmake/Package.cmake). `just package` builds it from a
+# separate tree with the research trace and the dev harness compiled out.
+
+add_custom_target(package
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DSTAGE_DIR=${CMAKE_BINARY_DIR}/package
+        -DOUT_DIR=${CMAKE_SOURCE_DIR}/dist
+        -DVERSION=${PROJECT_VERSION}
+        -DSTUB=$<TARGET_FILE:LE1AccessStub>
+        -DCORE=$<TARGET_FILE:LE1Access>
+        -DLAUNCHER=$<TARGET_FILE:LELAccess>
+        -DSTUB_PDB=$<TARGET_PDB_FILE:LE1AccessStub>
+        -DCORE_PDB=$<TARGET_PDB_FILE:LE1Access>
+        -DLAUNCHER_PDB=$<TARGET_PDB_FILE:LELAccess>
+        -P ${CMAKE_SOURCE_DIR}/cmake/Package.cmake
+    DEPENDS LE1AccessStub LE1Access LELAccess
+    COMMENT "Packaging the tester zip into ${CMAKE_SOURCE_DIR}/dist"
     VERBATIM)

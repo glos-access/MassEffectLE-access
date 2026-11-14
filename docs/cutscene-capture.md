@@ -122,20 +122,63 @@ not Shepard, so it serves female Shepard too: no female capture is described. Th
 Earthborn + Sole Survivor. Variants: `/plot?kind=int&id=1&set=N` and `id=2` during the flyby,
 before the dialogue starts (the conditions are evaluated as each line is chosen).
 
-## Spike: Citadel arrival (driven through the dev harness, docs/dev-harness.md)
+## Theater: Citadel arrival (2026-11-14, works; dev harness, docs/dev-harness.md)
 
-From any loaded save (`/status` shows a world and a pawn):
+No save needed: from the main menu, **once per game launch**.
 
-1. `/trace?watch=Interp,Movie,RemoteEvent,Conversation,Cinematic` — see what the engine reports.
-2. `/exec?cmd=AT BIOA_STA00` — move to the Citadel persistent map. Expect `/status` map change.
-3. `/plot?kind=bool&id=3214` / `&id=…` — check, then set the gates the recipe lists
-   (`cutscenes/recipes.json`), using names from `plotdb/le1.json`.
-4. `/stream?state=stream_citadelapproach&on=1` — loads NOR10 + `BIOA_STA20_A_Arrival_CIN`.
-   `/objects?class=SeqEvent_RemoteEvent&path=Arrival` must then list the cutscene's entry event.
-5. `/mute?on=1`, `/remote?name=re_sta20_a_arrival` — the cutscene should play: `/status` cinematic,
-   `/trace` shows the Interp/Bink/VO, `/screenshot` shows it.
-6. Note what is missing (actors not found by tag, black screen, wrong area) → that is the state the
-   recipe has to add.
+1. `/exec?cmd=open BIOA_STA00` (from the main menu). Turns the no-save switch on (`/nosave`):
+   such a map has no career, and **an autosave there crashes the game ~2 s later** (memcpy from
+   null in game code; seen twice). The switch skips `BioSeqAct_AutoSave.Activated` and fires its
+   Success output, so the Kismet chain goes on.
+2. The map starts the Normandy wake-up chain (`nor10_oculon_approach_dlg`: Chakwas, then
+   Anderson). `/conversation?end=1` on each (BioWorldInfo.EndCurrentConversation); the chain is
+   over when its autosave is blocked (log: `no-save: blocked`). A conversation still open takes
+   the conversation system: the arrival's lines (FaceOnlyVO) then do not play, and its reply wheel
+   is in the picture. Then wait ~20 s: the chain still streams.
+3. `/levels?pkg=NOR10_01_&load=1&visible=1` and `/levels?pkg=STA20_A_Arrival_CIN&load=1&visible=1`
+   (the cockpit and the cutscene; flags set straight on the LevelStreaming entries, no trigger
+   volume). Check both read `loaded=1 visible=1` just before firing.
+4. Record, `/remote?name=re_sta20_a_arrival` (its CheckActivate returns false even when it fires:
+   the trigger count is what `/remote` reports). Arrival ≈ 0.6-70 s, then the docking (LE1CP's
+   in-engine scene) to ≈ 96 s, then Udina's council conversation (not part of the clip).
+
+Dead ends: `open BIOA_STA20_A_Arrival_CIN` alone spawns no player (the level has no PlayerStart,
+so GameInfo.Login fails and the start event refuses: it wants a player instigator). `AT`, the
+`/stream` states and `StreamLevelIn` lose to the BioTriggerStreams (a teleport is not a volume
+touch). **Reopening the map in the same launch keeps the plot**: the second run's cockpit shots
+showed the med bay and the docking a blurred city. Restart the game between takes.
+
+Script: `take_arrival.ps1` (session scratch; to move into `tools/` once it is stable).
+
+### Subtitles in the picture: three paths
+
+- `BioSFHandler_Conversation` (conversation panel): the recorder calls `HideSubtitle` after each
+  `Update`.
+- `BioSubtitles` (BioWorldInfo.m_Subtitles, drawn at the top): render mode held at NONE while
+  recording, restored after.
+- The arrival's lines over the Bink shots (Joker, Citadel control, the Alliance tower) still showed
+  with both held, and the mod's subtitle reader never saw them (only Kaidan's line, over an
+  in-engine shot). GEngine.bSubtitlesForcedOff does not hide them either. Their FaceOnlyVO nodes
+  are not flagged `m_bUseRenderThreadSubtitles`. Suspected: the viewport tick (the mod's pump)
+  does not run while a Bink plays, so neither reader nor hold acts. Built, untested: a fallback
+  pump from the event stream when the viewport tick stalls (logs `viewport tick stalled`), and a
+  FaceOnlyVO watcher (`GameUI::NewRenderThreadSubtitles`) that reads each node's `m_sSubtitle`
+  and, recording, sets `m_bForceHideSubtitles` (as LE1CP does for "Size isn't everything").
+
+### Mods change the scene
+
+`BIOA_STA20_A_Arrival_CIN` is overridden by LE1CP (mount 5) and DiversityLE1 (mount 1080, wins;
+it carries LE1CP's changes plus one embassy pre-stream). Same as vanilla up to the docking:
+
+| | Vanilla | LE1CP / DiversityLE1 |
+|---|---|---|
+| Last arrival Bink | `STA_ArrivalSEQ04.bik` 5.9 s | `STA_ArrivalSEQ04a.bik` 7.1 s (LE1CP's) |
+| Docking | Bink `STA_30_F_docking.bik` 16.9 s | in-engine `re_dockingScene` (`BIOA_STA30_02*` levels) |
+| "Size isn't everything." | always subtitled | two nodes by the subtitle option (same VO) |
+
+So: one shared clip up to the cut to docking, and two docking clips (vanilla, LE1CP). The vanilla
+one needs a launch with LE1CP and DiversityLE1 off (user's decision). Not yet compared: LE1CP's
+`BIOA_NOR10_01_DSG` (the cockpit actors), DiversityLE1's `NOR10_01crew_DSG`/`NOR10_01_DS1`.
 
 ## Open risks, to settle with a spike on the Citadel arrival
 

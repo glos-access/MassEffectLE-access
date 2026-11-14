@@ -1,0 +1,46 @@
+#pragma once
+
+// The Mako's route planner. Mako worlds are open terrain with no navigation data, and a canyon
+// winds: steering at the target from what the next few metres look like runs the Mako into rock.
+// So before driving, an A* search over 4 m cells finds a way, discovered on demand with engine
+// raycasts (World::Trace): each cell's ground is probed (height, slope), each step across sweeps a
+// hull-sized box (rock, walls, buildings) and checks the grade (cliffs, drops), and cells in lava or
+// kill volumes (World::Hazards) are never entered.
+//
+// The search runs in slices (Step) so a long plan spreads over frames. GAME THREAD ONLY.
+
+#include "../game/world.h"
+
+#include <vector>
+
+namespace DriveGrid {
+
+enum class Status { Idle, Running, Found, Partial, Failed };
+
+/// Begin a search from the hull's origin to within `reach` (2D) of goal. Hazard boxes that contain
+/// `from` are ignored (the Mako must be able to drive out of a loose bound it already sits in).
+/// `blocked`: points to keep at least 6 m clear of (where the Mako got stuck).
+void Begin(const World::Vec& from, const World::Vec& goal, float reach, std::vector<World::Hazard> hazards,
+           std::vector<World::Vec> blocked);
+
+/// Spend up to `traceBudget` raycasts on the search. Found/Partial/Failed are final.
+Status Step(int traceBudget);
+
+/// The route as ground points (smoothed), valid after Found or Partial (Partial: it ends at the
+/// reachable cell nearest the goal).
+const std::vector<World::Vec>& Path();
+
+/// Cells the last search expanded (a search that dies within a few: the start had no ground).
+int Expansions();
+
+/// After Partial/Failed: the search ran out of drivable cells (the goal is walled off), rather than
+/// out of its expansion budget.
+bool Exhausted();
+
+/// Did the last finished search reach a cell within `margin` of this box (2D)? A closed gate on the
+/// edge of the reachable area.
+bool Touches(const World::Vec& centre, const World::Vec& extent, float margin);
+
+void Cancel();
+
+} // namespace DriveGrid

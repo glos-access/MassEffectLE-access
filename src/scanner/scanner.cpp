@@ -1,5 +1,6 @@
 #include "scanner.h"
 
+#include "autodrive.h"
 #include "autowalk.h"
 #include "geometry.h"
 #include "../game/game_ui.h"
@@ -326,9 +327,22 @@ void ToggleWalk()
         AutoWalk::Stop(Vocab::WalkCancelled);
         return;
     }
+    if (AutoDrive::Driving()) {
+        AutoDrive::Stop(Vocab::DriveCancelled);
+        return;
+    }
     const Item* it = Selected();
     if (!it) {
         Speech::Speak(Vocab::ScanNoSelection, true);
+        return;
+    }
+    if (World::InVehicle()) {
+        AutoDrive::Target t;
+        t.actor = it->actor;
+        t.index = it->index;
+        t.pos = it->pos;
+        t.name = it->label;
+        AutoDrive::Start(t);
         return;
     }
     AutoWalk::Target t;
@@ -399,6 +413,64 @@ void WatchSelection()
         LOG_INFO("Scanner: reticle on %s", line.c_str());
         Speech::Speak(line, false);
     }
+}
+
+// ---- what a use changed ----
+// Using something (a gate panel) often changes something else, sometimes far off (the gate). A
+// sighted player sees the gate move; here each door or object whose state changes within a while
+// after the game's use action (World::TakeUseAction) is said ("Door 3, open").
+constexpr ULONGLONG kUseWatchMs = 20000;
+constexpr ULONGLONG kUseWatchStepMs = 500;
+ULONGLONG gUseWatchUntil = 0;
+ULONGLONG gUseWatchAt = 0;
+std::map<int, std::string> gUseStates; // GObjects slot -> placeable state
+
+void SnapshotStates(const std::vector<World::Entity>& census)
+{
+    gUseStates.clear();
+    for (const World::Entity& e : census)
+        if (!e.state.empty())
+            gUseStates[e.index] = e.state;
+}
+
+void WatchUse()
+{
+    const ULONGLONG now = GetTickCount64();
+    if (World::TakeUseAction()) {
+        if (now >= gUseWatchUntil) // a fresh watch: remember how things stood before the use took effect
+            SnapshotStates(World::Census());
+        gUseWatchUntil = now + kUseWatchMs;
+        gUseWatchAt = now;
+        return;
+    }
+    if (now >= gUseWatchUntil || now - gUseWatchAt < kUseWatchStepMs)
+        return;
+    gUseWatchAt = now;
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return;
+    std::vector<World::Entity> census = World::Census();
+    std::vector<int> changed;
+    for (const World::Entity& e : census) {
+        if (e.state.empty())
+            continue;
+        auto it = gUseStates.find(e.index);
+        if (it != gUseStates.end() && it->second != e.state)
+            changed.push_back(e.index);
+    }
+    SnapshotStates(census);
+    if (changed.empty())
+        return;
+    // Labels as the scanner numbers them ("Door 3").
+    gCensus = std::move(census);
+    gCensusAt = now;
+    for (const Item& it : Collect(CatAll, pv.pos))
+        if (std::find(changed.begin(), changed.end(), it.index) != changed.end()) {
+            const std::string line = Vocab::UseChanged(it.label, it.state,
+                                                       Geo::Meters(Geo::Dist3D(pv.pos, it.pos)));
+            LOG_INFO("Scanner: after a use, %s", line.c_str());
+            Speech::Speak(line, false);
+        }
 }
 
 } // namespace
@@ -483,8 +555,11 @@ void OnTick()
             gHomeHeld = false;
     }
     AutoWalk::OnTick(active);
+    AutoDrive::OnTick(active);
     if (active)
         WatchSelection();
+    if (World::PlayerHasControl())
+        WatchUse();
     if (gHomeHeld && !gHomeFired && GetTickCount64() - gHomeDownAt >= kHoldMs) {
         gHomeFired = true;
         ToggleWalk();

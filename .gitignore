@@ -8,3 +8,4 @@ compile_commands.json
 # dumps), decompiler output. Local only — never shipped, never committed.
 /reference/
 __pycache__/
+/dist/

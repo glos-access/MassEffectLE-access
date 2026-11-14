@@ -50,7 +50,7 @@ bool gSkipSeen = false;  // the world's skip flag as last seen (it stays set unt
 
 bool SkipFlag(AWorldInfo* world)
 {
-    return world && world->IsA(ABioWorldInfo::StaticClass()) && static_cast<ABioWorldInfo*>(world)->m_bCinematicSkip;
+    return world && world->IsA(GAME_CLASS(ABioWorldInfo)) && static_cast<ABioWorldInfo*>(world)->m_bCinematicSkip;
 }
 
 // The player skipped the cinematic: the scene jumps ahead while the game clock does not, so the
@@ -102,7 +102,7 @@ void ObserveEvent(UObject* object, UFunction* function)
         if (strcmp(object->GetInstancedName(), kAnchors[i].actor) != 0 ||
             _stricmp(Outermost(object), kAnchors[i].package) != 0)
             continue;
-        if (Suppressed() || !object->IsA(AActor::StaticClass()))
+        if (Suppressed() || !object->IsA(GAME_CLASS(AActor)))
             return;
         AWorldInfo* world = static_cast<AActor*>(object)->WorldInfo;
         if (!world)
@@ -127,7 +127,7 @@ void AfterEvent(UObject* object, UFunction* function)
     static UFunction* sSkip = nullptr;
     if (!sSkip)
         sSkip = UObject::FindObject<UFunction>(const_cast<char*>("Function SFXGame.SFXGameModeCinematic.SkipCinematic"));
-    if (!function || function != sSkip || !object || !object->Outer || !object->Outer->IsA(AActor::StaticClass()))
+    if (!function || function != sSkip || !object || !object->Outer || !object->Outer->IsA(GAME_CLASS(AActor)))
         return;
     if (SkipFlag(static_cast<AActor*>(object->Outer)->WorldInfo))
         OnSkipped("skip key");

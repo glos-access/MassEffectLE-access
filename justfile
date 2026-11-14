@@ -43,6 +43,11 @@ test: configured
 deploy: configured
     {{ devshell }} cmake --build {{ build_dir }} --target deploy
 
+# Tester zip in dist/, extracted into the game folder (cmake/Package.cmake). Built in its own tree
+# with the research trace and the dev harness compiled out; needs python + ffmpeg for the AD WAVs.
+package:
+    {{ devshell }} cmake -B build/release -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DMELE_GAME_DIR="{{ game_dir }}" -DLE1ACCESS_TRACE_EVENTS=OFF -DLE1ACCESS_DEVSERVER=OFF -DLE1ACCESS_BUILD_TESTS=OFF; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake --build build/release --target package; exit $LASTEXITCODE
+
 # Launch LE1 through Steam (the exe needs the EA app's Steam auth; a direct exec just exits).
 # LEBinkProxy reads `-game 1 -autoterminate` in the launcher and boots straight into LE1.
 # Steam asks once to confirm launch arguments passed through a URL.

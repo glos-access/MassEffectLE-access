@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <queue>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -57,12 +59,43 @@ ABioPlayerController* LivePC()
     return gPC;
 }
 
+// Shepard's pawn while on foot. Null while driving: the controller then possesses the vehicle.
 ABioPawn* PlayerPawn()
 {
     ABioPlayerController* pc = LivePC();
-    if (!pc || !pc->Pawn || !pc->Pawn->IsA(ABioPawn::StaticClass()))
+    if (!pc || !pc->Pawn || !pc->Pawn->IsA(GAME_CLASS(ABioPawn)))
         return nullptr;
     return static_cast<ABioPawn*>(pc->Pawn);
+}
+
+// The vehicle the player drives (the Mako), else null. Shepard rides in it hidden, as its Driver.
+ABioVehicleBase* PlayerVehicle()
+{
+    ABioPlayerController* pc = LivePC();
+    if (!pc || !pc->Pawn || !pc->Pawn->IsA(GAME_CLASS(ABioVehicleBase)))
+        return nullptr;
+    return static_cast<ABioVehicleBase*>(pc->Pawn);
+}
+
+// What the player moves: Shepard on foot, the vehicle while driving. Positions, traces (which
+// never hit the actor they run on) and "is that me" checks go through this.
+APawn* ControlledPawn()
+{
+    if (ABioPawn* p = PlayerPawn())
+        return p;
+    return PlayerVehicle();
+}
+
+// Shepard, on foot or driving: the behavior that carries the squad hostility and target tips
+// are judged from.
+ABioPawn* Shepard()
+{
+    if (ABioPawn* p = PlayerPawn())
+        return p;
+    ABioVehicleBase* v = PlayerVehicle();
+    if (v && v->Driver && v->Driver->IsA(GAME_CLASS(ABioPawn)))
+        return static_cast<ABioPawn*>(v->Driver);
+    return nullptr;
 }
 
 // A handle stays usable only while the object still sits in its GObjects slot: a level unload
@@ -92,7 +125,7 @@ std::string GameName(UBioActorBehavior* behavior)
 // BioEpicPawnBehavior.IsHostile(PlayerController) listed no enemies in a fight (2026-11-13).
 bool IsHostile(UBioEpicPawnBehavior* behavior, ABioPlayerController* pc)
 {
-    ABioPawn* player = PlayerPawn();
+    ABioPawn* player = Shepard();
     ABioBaseSquad* ours = player && player->m_oBehavior ? player->m_oBehavior->Squad : nullptr;
     if (!ours || !behavior->Owner)
         return false;
@@ -157,7 +190,7 @@ void CollectLevels(ABioPlayerController* pc, std::vector<ULevelBase*>& out)
     AWorldInfo* wi = pc->WorldInfo;
     if (!wi)
         return;
-    if (wi->Outer && wi->Outer->IsA(ULevelBase::StaticClass()))
+    if (wi->Outer && wi->Outer->IsA(GAME_CLASS(ULevelBase)))
         out.push_back(static_cast<ULevelBase*>(wi->Outer));
     for (int i = 0; i < wi->StreamingLevels.Count; i++) {
         ULevelStreaming* s = wi->StreamingLevels.Data[i];
@@ -170,6 +203,115 @@ void CollectLevels(ABioPlayerController* pc, std::vector<ULevelBase*>& out)
 // fire its Kismet "On Player Activate" events, which start its conversation or bark. Activatable =
 // one such event is enabled, wired to something, and not used up. GetPlayerSelectable is NOT this:
 // it is false for Joker, who talks.
+// Every state change a placeable's "used" scripts would make is already made: a gate panel whose
+// gates stand open. Follows the events' output links (through transitions and subsequences) to
+// BioSeqAct_ChangeAPState ops and compares each target's state with the one it would set. Works
+// after a save is loaded too, unlike the events' trigger counts (not saved). False when no such op
+// is found (the panel does something else: nothing known to be spent).
+struct APChange {
+    UObject* target = nullptr; // what the op changes (null: unknown)
+    std::string want;          // the state it sets (empty: unknown)
+};
+
+// Every BioSeqAct_ChangeAPState op a placeable's enabled "used" events lead to, following output
+// links through transitions and subsequences (60 ops at most). `events` / `ops`: how many events
+// started the walk and how many ops it followed (diagnostics).
+std::vector<APChange> UsedScriptChanges(AActor* a, int* events = nullptr, int* ops = nullptr)
+{
+    std::vector<APChange> out;
+    std::vector<USequenceOp*> stack;
+    for (int i = 0; i < a->GeneratedEvents.Count; i++) {
+        USequenceEvent* ev = a->GeneratedEvents.Data[i];
+        if (ev && ev->bEnabled && ev->IsA(GAME_CLASS(UBioSeqEvt_ArtPlaceableUsed)))
+            stack.push_back(ev);
+    }
+    if (events)
+        *events = static_cast<int>(stack.size());
+    std::vector<USequenceOp*> seen;
+    while (!stack.empty() && seen.size() < 60) {
+        USequenceOp* op = stack.back();
+        stack.pop_back();
+        if (!op || std::find(seen.begin(), seen.end(), op) != seen.end())
+            continue;
+        seen.push_back(op);
+        if (op->IsA(GAME_CLASS(UBioSeqAct_ChangeAPState))) {
+            auto* change = static_cast<UBioSeqAct_ChangeAPState*>(op);
+            APChange c;
+            c.target = change->oPlaceable;
+            c.want = change->nmNewState.GetName();
+            for (int v = 0; v < op->VariableLinks.Count; v++)
+                for (int k = 0; k < op->VariableLinks.Data[v].LinkedVariables.Count; k++) {
+                    USequenceVariable* var = op->VariableLinks.Data[v].LinkedVariables.Data[k];
+                    if (var && var->IsA(GAME_CLASS(USeqVar_Object)) && static_cast<USeqVar_Object*>(var)->ObjValue)
+                        c.target = static_cast<USeqVar_Object*>(var)->ObjValue;
+                    else if (var && var->IsA(GAME_CLASS(USeqVar_Name)))
+                        c.want = static_cast<USeqVar_Name*>(var)->NameValue.GetName();
+                }
+            if (c.want == "None")
+                c.want.clear();
+            out.push_back(std::move(c));
+        }
+        for (int o = 0; o < op->OutputLinks.Count; o++)
+            for (int l = 0; l < op->OutputLinks.Data[o].Links.Count; l++)
+                stack.push_back(op->OutputLinks.Data[o].Links.Data[l].LinkedOp);
+    }
+    if (ops)
+        *ops = static_cast<int>(seen.size());
+    return out;
+}
+
+// The placeable's current FSM state when it is one, else empty.
+std::string StateOf(UObject* target)
+{
+    if (!target || !target->IsA(GAME_CLASS(ABioArtPlaceable)))
+        return {};
+    auto* placeable = static_cast<ABioArtPlaceable*>(target);
+    return placeable->m_oBehavior ? PlaceableState(placeable, placeable->m_oBehavior) : std::string();
+}
+
+bool StateChangesDone(AActor* a)
+{
+    // Diagnostics: each placeable's verdict once per distinct outcome.
+    static std::set<std::string> sLogged;
+    std::string trail;
+    auto verdict = [&](bool r) {
+        const std::string line = std::string(a->GetFullName(false)) + ": " + (r ? "spent" : "live") + trail;
+        if (sLogged.insert(line).second)
+            LOG_INFO("World: used-script check %s", line.c_str());
+        return r;
+    };
+    int events = 0, ops = 0;
+    const std::vector<APChange> changes = UsedScriptChanges(a, &events, &ops);
+    trail += " events " + std::to_string(events);
+    int found = 0;
+    for (const APChange& c : changes) {
+        trail += std::string("; change ") + (c.target ? c.target->GetName() : "none") + " -> " + c.want;
+        if (!c.target || !c.target->IsA(GAME_CLASS(ABioArtPlaceable)) || c.want.empty())
+            return verdict(false); // a change we cannot judge: assume it still matters
+        const std::string now = StateOf(c.target);
+        trail += " (now " + now + ")";
+        if (_stricmp(now.c_str(), c.want.c_str()) != 0)
+            return verdict(false);
+        found++;
+    }
+    trail += "; ops " + std::to_string(ops);
+    return verdict(found > 0);
+}
+
+// Any enabled event of this class wired to something (spent or not).
+bool HasEventOfClass(AActor* a, UClass* eventClass)
+{
+    for (int i = 0; i < a->GeneratedEvents.Count; i++) {
+        USequenceEvent* ev = a->GeneratedEvents.Data[i];
+        if (!ev || !ev->IsA(eventClass) || !ev->bEnabled)
+            continue;
+        for (int j = 0; j < ev->OutputLinks.Count; j++)
+            if (ev->OutputLinks.Data[j].Links.Count > 0)
+                return true;
+    }
+    return false;
+}
+
 bool HasLiveEvent(AActor* a, UClass* eventClass)
 {
     for (int i = 0; i < a->GeneratedEvents.Count; i++) {
@@ -194,7 +336,7 @@ bool MapNoteConditionPasses(ABioMapNote* n, ABioPlayerController* pc)
     if (n->m_nIndex < 0)
         return true;
     AWorldInfo* wi = pc ? pc->WorldInfo : nullptr;
-    if (!wi || !wi->IsA(ABioWorldInfo::StaticClass()))
+    if (!wi || !wi->IsA(GAME_CLASS(ABioWorldInfo)))
         return true;
     ABioWorldInfo_execCheckConditional_Parms p{};
     p.nConditional = n->m_nIndex;
@@ -204,16 +346,18 @@ bool MapNoteConditionPasses(ABioMapNote* n, ABioPlayerController* pc)
     return p.ReturnValue;
 }
 
-void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector<Entity>& out)
+// `self` = what the player controls (Shepard or the vehicle), never listed; `player` =
+// Shepard, whose squad and behavior the rest is judged from.
+void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* player, std::vector<Entity>& out)
 {
+    if (a == self || a == player)
+        return;
     Entity e;
     e.actor = a;
     e.index = a->ObjectInternalInteger;
     e.pos = ToVec(a->Location);
 
-    if (a->IsA(ABioPawn::StaticClass())) {
-        if (a == player)
-            return;
+    if (a->IsA(GAME_CLASS(ABioPawn))) {
         ABioPawn* pawn = static_cast<ABioPawn*>(a);
         UBioPawnBehavior* b = pawn->m_oBehavior;
         if (!b)
@@ -229,31 +373,37 @@ void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector
         else
             e.kind = Kind::Person;
         if (e.kind == Kind::Person)
-            e.usable = HasLiveEvent(a, UBioSeqEvt_OnPlayerActivate::StaticClass());
+            e.usable = HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_OnPlayerActivate));
         out.push_back(std::move(e));
         return;
     }
-    if (a->IsA(ABioVehicleBase::StaticClass())) {
+    if (a->IsA(GAME_CLASS(ABioVehicleBase))) {
         ABioVehicleBase* v = static_cast<ABioVehicleBase*>(a);
         e.kind = Kind::Vehicle;
         e.name = v->m_sVehicleName ? GameUI::StringRef(v->m_sVehicleName) : std::string();
         out.push_back(std::move(e));
         return;
     }
-    if (a->IsA(ABioArtPlaceable::StaticClass())) {
+    if (a->IsA(GAME_CLASS(ABioArtPlaceable))) {
         ABioArtPlaceable* p = static_cast<ABioArtPlaceable*>(a);
         UBioArtPlaceableBehavior* b = p->m_oBehavior;
         if (!b)
             return;
         e.state = PlaceableState(p, b);
         LogStateOnce(e.state, a);
-        if (a->IsA(ABioDoor::StaticClass())) {
+        if (a->IsA(GAME_CLASS(ABioDoor))) {
             e.kind = Kind::Door;
         } else if (!PlaceableTargetable(b)) {
             return; // the reticle never lands on it: nothing the player can use (yet)
-        } else if (a->IsA(ABioContainer::StaticClass()) || PlaceableHasTreasure(b)) {
+        } else if (a->IsA(GAME_CLASS(ABioContainer)) || PlaceableHasTreasure(b)) {
             e.kind = Kind::Container;
         } else if (PlaceableInteractive(b)) {
+            // Spent: every "used" Kismet event on it has run its one time (a gate panel that already
+            // opened the gate). The reticle still offers it, but using it does nothing any more.
+            // Or every gate it would open stands open already (after a load: trigger counts reset).
+            if (HasEventOfClass(a, GAME_CLASS(UBioSeqEvt_ArtPlaceableUsed)) &&
+                (!HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_ArtPlaceableUsed)) || StateChangesDone(a)))
+                return;
             e.kind = Kind::Interactive;
         } else {
             return;
@@ -270,7 +420,7 @@ void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector
         out.push_back(std::move(e));
         return;
     }
-    if (a->IsA(ABioMapNote::StaticClass())) {
+    if (a->IsA(GAME_CLASS(ABioMapNote))) {
         ABioMapNote* n = static_cast<ABioMapNote*>(a);
         if (!n->m_bShowOnAreamap && !n->m_bShowOnRadar)
             return;
@@ -293,16 +443,26 @@ void Classify(AActor* a, ABioPlayerController* pc, ABioPawn* player, std::vector
 
 } // namespace
 
+// The use action (SFXGameModeDefault.TapAction: PC_Action's tap, whatever key the player bound it
+// to). Seen here as the input layer runs the exec function.
+UFunction* gTapAction = nullptr;
+int gTapResolveAttempts = 0;
+bool gUseAction = false;
+
 void ObserveEventPre(void* object, void* function)
 {
     ResolveNames();
+    if (!gTapAction && (++gTapResolveAttempts % 2000) == 1)
+        gTapAction = UObject::FindObject<UFunction>(const_cast<char*>("Function SFXGame.SFXGameModeDefault.TapAction"));
+    if (function && function == gTapAction)
+        gUseAction = true;
     if (!gNameResolved || !object || !function)
         return;
     UFunction* fn = static_cast<UFunction*>(function);
     if (!SameName(fn->Name, gPlayerTickName))
         return;
     UObject* obj = static_cast<UObject*>(object);
-    if (!obj->IsA(ABioPlayerController::StaticClass()))
+    if (!obj->IsA(GAME_CLASS(ABioPlayerController)))
         return;
     gPC = static_cast<ABioPlayerController*>(obj);
     gPCIndex = obj->ObjectInternalInteger;
@@ -313,46 +473,99 @@ void ObserveEventPre(void* object, void* function)
         return;
     MoveAxes real{in->aBaseY, in->aStrafe};
     MoveAxes injected;
-    if (gMoveHook(real, injected)) {
+    static bool sJetsHeld = false; // we set bJumpJetsOn: clear it again when we stop
+    const bool injecting = gMoveHook(real, injected);
+    if (injecting) {
         in->aBaseY = injected.forward;
         in->aStrafe = injected.strafe;
     }
+    const bool jets = injecting && injected.jets;
+    if (jets || sJetsHeld)
+        gPC->bJumpJetsOn = jets ? 1 : 0;
+    sJetsHeld = jets;
 }
 
 void SetMoveHook(MoveHook hook) { gMoveHook = std::move(hook); }
 
+bool TakeUseAction()
+{
+    const bool was = gUseAction;
+    gUseAction = false;
+    return was;
+}
+
 bool Player(PlayerView& out)
 {
     ABioPlayerController* pc = LivePC();
-    ABioPawn* pawn = PlayerPawn();
+    APawn* pawn = ControlledPawn();
     if (!pc || !pawn)
         return false;
     out.pos = ToVec(pawn->Location);
+    out.vehicle = pawn != PlayerPawn();
     out.yaw = pc->Rotation.Yaw;
     if (pc->PlayerCamera)
         out.cameraYaw = pc->PlayerCamera->CameraCache.POV.Rotation.Yaw;
     else
         out.cameraYaw = out.yaw;
     out.pawn = pawn;
+    if (out.vehicle) {
+        out.bodyYaw = pawn->Rotation.Yaw;
+        out.speed = std::sqrt(pawn->Velocity.X * pawn->Velocity.X + pawn->Velocity.Y * pawn->Velocity.Y);
+        out.cameraSteering = pc->bUseCameraRelativeVehicleSteering;
+        auto* v = static_cast<ASVehicle*>(pawn);
+        out.throttleIn = v->Throttle;
+        out.steeringIn = v->Steering;
+        out.forwardVel = v->ForwardVel;
+        // The game's own flag, the one its upright action checks (SVehicle.bIsInverted).
+        out.tilted = v->bIsInverted;
+        out.onGround = v->bVehicleOnGround;
+        out.pitch = int16_t(pawn->Rotation.Pitch & 0xFFFF) * 360 / 65536;
+        out.roll = int16_t(pawn->Rotation.Roll & 0xFFFF) * 360 / 65536;
+    }
     return true;
 }
 
 bool PlayerHasControl()
 {
     ABioPlayerController* pc = LivePC();
-    return pc && PlayerPawn() && !pc->bCinematicMode;
+    return pc && ControlledPawn() && !pc->bCinematicMode;
 }
 
-bool LeaveCoverIfIn()
+bool InVehicle() { return PlayerVehicle() != nullptr; }
+
+bool LeaveCoverIfIn(Vec& away)
 {
     ABioPlayerController* pc = LivePC();
     ABioPawn* pawn = PlayerPawn();
     if (!pc || !pawn || !pawn->bInCover)
         return false;
-    // SFXGameModeDefault.TryExitCover, the exit-cover key.
-    if (!pawn->IsInAnimatedTransition()) {
-        pc->PushOffCover();
-        pawn->eventLeaveCover();
+    away = Vec{};
+    float len = std::sqrt(pawn->CoverNormal.X * pawn->CoverNormal.X + pawn->CoverNormal.Y * pawn->CoverNormal.Y);
+    if (len > 0.01f)
+        away = Vec{pawn->CoverNormal.X / len, pawn->CoverNormal.Y / len, 0.f};
+    // SFXGameModeDefault.TryExitCover, the exit-cover key. By name: the SDK's generated wrappers
+    // fetch their UFunction by a hard-coded GObjObjects index that does not match this install.
+    ABioPawn_execIsInAnimatedTransition_Parms t{};
+    if (!GameUI::Call(pawn, "Function SFXGame.BioPawn.IsInAnimatedTransition", &t))
+        return true;
+    {   // DIAG: why a cover exit waits (count, pending vs mesh tick, lean states)
+        static ULONGLONG last = 0;
+        ULONGLONG now = GetTickCount64();
+        if (now - last > 500) {
+            last = now;
+            LOG_INFO("World: cover diag trans=%d count=%d pending=%d meshTick=%d lean=%d desiredLean=%d "
+                     "coverType=%d action=%d normal=(%.2f,%.2f)",
+                     (int)t.ReturnValue, pawn->AnimationTransitionCount, pawn->AnimationTransitionPending,
+                     pawn->Mesh ? pawn->Mesh->TickTag : -1, (int)pawn->eLeanAnimationState,
+                     (int)pawn->eDesiredLeanAnimationState, (int)pawn->CoverType, (int)pawn->CoverAction,
+                     pawn->CoverNormal.X, pawn->CoverNormal.Y);
+        }
+    }
+    if (!t.ReturnValue) {
+        ABioPlayerController_execPushOffCover_Parms p{};
+        GameUI::Call(pc, "Function SFXGame.BioPlayerController.PushOffCover", &p);
+        ABioPawn_eventLeaveCover_Parms l{};
+        GameUI::Call(pawn, "Function SFXGame.BioPawn.LeaveCover", &l);
     }
     return true;
 }
@@ -361,12 +574,13 @@ bool CurrentSelection(Selection& out)
 {
     out = Selection{};
     ABioPlayerController* pc = LivePC();
-    ABioPawn* player = PlayerPawn();
-    if (!pc || !player || !pc->m_oPlayerSelection)
+    ABioPawn* player = Shepard();
+    APawn* self = ControlledPawn();
+    if (!pc || !player || !self || !pc->m_oPlayerSelection)
         return false;
     UBioPlayerSelection* sel = pc->m_oPlayerSelection;
     AActor* a = sel->m_oCurrentSelectionTarget;
-    if (!a || a->bDeleteMe || !a->oBioComponent || !a->oBioComponent->IsA(UBioActorBehavior::StaticClass()))
+    if (!a || a->bDeleteMe || !a->oBioComponent || !a->oBioComponent->IsA(GAME_CLASS(UBioActorBehavior)))
         return false;
     auto* b = static_cast<UBioActorBehavior*>(a->oBioComponent);
     out.actor = a;
@@ -378,7 +592,7 @@ bool CurrentSelection(Selection& out)
     if (GameUI::Call(b, "Function SFXGame.BioActorBehavior.GetTargetTipText", &p))
         out.tip = GameUI::TakeFString(p.strTip);
     UBioActorBehavior_execIsWithinUseRange_Parms r{};
-    r.vRefLocation = player->Location;
+    r.vRefLocation = self->Location;
     out.inUseRange = GameUI::Call(b, "Function SFXGame.BioActorBehavior.IsWithinUseRange", &r) && r.ReturnValue;
     return true;
 }
@@ -389,7 +603,8 @@ std::vector<Entity> Census()
     ABioPlayerController* pc = LivePC();
     if (!pc)
         return out;
-    ABioPawn* player = PlayerPawn();
+    ABioPawn* player = Shepard();
+    APawn* self = ControlledPawn();
     std::vector<ULevelBase*> levels;
     CollectLevels(pc, levels);
     std::vector<AActor*> proxies;
@@ -399,12 +614,12 @@ std::vector<Entity> Census()
             if (!a || !a->Class || a->bDeleteMe || ::IsDefaultObject(a))
                 continue;
             if (a->bHidden) {
-                if (a->IsA(ABioArtPlaceable::StaticClass()) &&
-                    HasLiveEvent(a, UBioSeqEvt_ArtPlaceableUsed::StaticClass()))
+                if (a->IsA(GAME_CLASS(ABioArtPlaceable)) &&
+                    HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_ArtPlaceableUsed)))
                     proxies.push_back(a);
                 continue;
             }
-            Classify(a, pc, player, out);
+            Classify(a, pc, self, player, out);
         }
     }
     // A seated character the player talks to may have no use event of its own: the conversation
@@ -447,14 +662,14 @@ std::vector<Vec> PawnsNear(const Vec& at, float radius)
     ABioPlayerController* pc = LivePC();
     if (!pc)
         return out;
-    ABioPawn* player = PlayerPawn();
+    APawn* player = ControlledPawn();
     std::vector<ULevelBase*> levels;
     CollectLevels(pc, levels);
     for (ULevelBase* level : levels)
         for (int i = 0; i < level->Actors.Count; i++) {
             AActor* a = level->Actors.Data[i];
             if (!a || !a->Class || a->bDeleteMe || a->bHidden || a == player || ::IsDefaultObject(a) ||
-                !a->IsA(ABioPawn::StaticClass()))
+                !a->IsA(GAME_CLASS(ABioPawn)))
                 continue;
             auto* pawn = static_cast<ABioPawn*>(a);
             if (pawn->m_oBehavior && pawn->m_oBehavior->m_bIsDead)
@@ -487,7 +702,7 @@ void SetViewYaw(int yaw)
     r.Yaw = yaw;
     // LE1's camera keeps its own rotation (the camera mode's POV); SetBaseRotation sets it and the
     // controller's together. A bare controller SetRotation leaves the camera where it was.
-    if (pc->PlayerCamera && pc->PlayerCamera->IsA(ASFXPlayerCamera::StaticClass())) {
+    if (pc->PlayerCamera && pc->PlayerCamera->IsA(GAME_CLASS(ASFXPlayerCamera))) {
         ASFXPlayerCamera_execSetBaseRotation_Parms p{};
         p.NewRotation = r;
         GameUI::Call(pc->PlayerCamera, "Function SFXGame.SFXPlayerCamera.SetBaseRotation", &p);
@@ -501,7 +716,7 @@ void SetViewYaw(int yaw)
 bool FaceCamera(const Vec& point, float seconds)
 {
     ABioPlayerController* pc = LivePC();
-    if (!pc || !pc->PlayerCamera || !pc->PlayerCamera->IsA(ASFXPlayerCamera::StaticClass()))
+    if (!pc || !pc->PlayerCamera || !pc->PlayerCamera->IsA(GAME_CLASS(ASFXPlayerCamera)))
         return false;
     // The game's own eased turn (SFXCameraTransition_FaceTarget), as cutscene hand-offs use.
     ASFXPlayerCamera_execRotateToFace_Parms p{};
@@ -513,10 +728,10 @@ bool FaceCamera(const Vec& point, float seconds)
 TraceHit Trace(const Vec& start, const Vec& end, const Vec& extent, bool actors)
 {
     TraceHit hit;
-    ABioPawn* pawn = PlayerPawn();
+    APawn* pawn = ControlledPawn();
     if (!pawn)
         return hit;
-    // Called on the pawn: Actor.Trace never hits the actor it runs on.
+    // Called on the pawn (or the vehicle): Actor.Trace never hits the actor it runs on.
     AActor_execTrace_Parms p{};
     p.TraceEnd = ToF(end);
     p.TraceStart = ToF(start);
@@ -543,7 +758,7 @@ TraceHit Trace(const Vec& start, const Vec& end, const Vec& extent, bool actors)
     hit.normal = ToVec(n);
     if (AActor* by = p.ReturnValue) {
         hit.by = by;
-        hit.soft = by->IsA(ABioDoor::StaticClass()) || by->IsA(APawn::StaticClass());
+        hit.soft = by->IsA(GAME_CLASS(ABioDoor)) || by->IsA(GAME_CLASS(APawn));
     }
     return hit;
 }
@@ -643,7 +858,7 @@ bool ReadChunks(ChunkView& out)
             out.visible.push_back(name);
         out.streaming.push_back(std::move(name));
     }
-    if (wi->IsA(ABioWorldInfo::StaticClass())) {
+    if (wi->IsA(GAME_CLASS(ABioWorldInfo))) {
         auto* bw = static_cast<ABioWorldInfo*>(wi);
         for (int i = 0; i < bw->m_WorldStreamingStates.Count; i++)
             if (bw->m_WorldStreamingStates.Data[i].Enabled)
@@ -678,7 +893,7 @@ std::vector<StreamGate> StreamGates()
     TArray<UObject*>* objs = UObject::GObjObjects();
     for (int i = 0; objs && i < objs->Count; i++) {
         UObject* o = objs->Data[i];
-        if (!o || !o->Class || !o->IsA(ABioTriggerStream::StaticClass()) ||
+        if (!o || !o->Class || !o->IsA(GAME_CLASS(ABioTriggerStream)) ||
             strncmp(o->Name.GetName(), "Default__", 9) == 0)
             continue;
         auto* t = static_cast<ABioTriggerStream*>(o);
@@ -804,6 +1019,156 @@ bool GateToward(const Vec& from, const Vec& p, StreamGate& out)
     return true;
 }
 
+// ---- deadly places ----
+
+namespace {
+
+bool NameHasHazardWord(const std::string& name)
+{
+    std::string s = name;
+    for (char& c : s)
+        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    for (const char* w : {"lava", "kill", "magma", "acid", "deadly"})
+        if (s.find(w) != std::string::npos)
+            return true;
+    return false;
+}
+
+// A touch event leads (within a few links) to ending the game or killing: the vehicle kill
+// triggers on Feros (WAR40) and Ilos (JUG00) fire BioSeqAct_EndGame straight from the touch.
+bool LeadsToDeath(USequenceOp* op, int depth)
+{
+    if (!op || depth > 3)
+        return false;
+    for (int i = 0; i < op->OutputLinks.Count; i++) {
+        const FSeqOpOutputLink& out = op->OutputLinks.Data[i];
+        for (int j = 0; j < out.Links.Count; j++) {
+            USequenceOp* next = out.Links.Data[j].LinkedOp;
+            if (!next)
+                continue;
+            if (next->IsA(GAME_CLASS(UBioSeqAct_EndGame)))
+                return true;
+            std::string cls = next->Class ? next->Class->GetName() : "";
+            if (cls.find("Kill") != std::string::npos)
+                return true;
+            if (LeadsToDeath(next, depth + 1))
+                return true;
+        }
+    }
+    return false;
+}
+
+// Why this actor's touch is deadly, or empty: its touch event sits in a sequence named for lava or
+// kill triggers (any enclosing sequence or sequence reference: Therum's "LavaTriggers", UNC52's
+// "KillTriggers"), or leads to death itself.
+std::string DeadlyTouch(AActor* a)
+{
+    for (int i = 0; i < a->GeneratedEvents.Count; i++) {
+        USequenceEvent* ev = a->GeneratedEvents.Data[i];
+        if (!ev || !ev->IsA(GAME_CLASS(USeqEvent_Touch)) || !ev->bEnabled)
+            continue;
+        for (UObject* o = ev->Outer; o && o->IsA(GAME_CLASS(USequenceObject)); o = o->Outer) {
+            std::string name = o->Name.GetName();
+            if (NameHasHazardWord(name))
+                return name;
+        }
+        if (LeadsToDeath(ev, 0))
+            return "touch ends the game";
+    }
+    return {};
+}
+
+} // namespace
+
+// A hazard volume taller than this (half height) is a whole map's kill brush: test the brush itself.
+constexpr float kShapedHazardZ = 2000.f;
+
+std::vector<Hazard> Hazards()
+{
+    std::vector<Hazard> out;
+    ABioPlayerController* pc = LivePC();
+    if (!pc)
+        return out;
+    std::vector<ULevelBase*> levels;
+    CollectLevels(pc, levels);
+    for (ULevelBase* level : levels)
+        for (int i = 0; i < level->Actors.Count; i++) {
+            AActor* a = level->Actors.Data[i];
+            if (!a || !a->Class || a->bDeleteMe || ::IsDefaultObject(a) || !a->CollisionComponent)
+                continue;
+            std::string why;
+            if (a->IsA(GAME_CLASS(APhysicsVolume))) {
+                auto* v = static_cast<APhysicsVolume*>(a);
+                if (v->bPainCausing && v->DamagePerSec > 0)
+                    why = std::string("pain volume ") + a->Class->GetName();
+            }
+            if (why.empty() && a->GeneratedEvents.Count > 0)
+                why = DeadlyTouch(a);
+            if (why.empty())
+                continue;
+            const FBoxSphereBounds& b = a->CollisionComponent->Bounds;
+            Hazard h;
+            h.centre = ToVec(b.Origin);
+            h.extent = ToVec(b.BoxExtent);
+            h.why = why + " (" + a->GetName() + ")";
+            h.actor = a;
+            h.index = a->ObjectInternalInteger;
+            h.shaped = a->IsA(GAME_CLASS(AVolume)) && h.extent.z > kShapedHazardZ;
+            out.push_back(std::move(h));
+        }
+    return out;
+}
+
+bool InHazardShape(const Hazard& h, const Vec& p)
+{
+    if (!HandleAlive(h.actor, h.index))
+        return false;
+    AVolume_execEncompassesPoint_Parms parms{};
+    parms.Loc = ToF(p);
+    return GameUI::Call(static_cast<UObject*>(h.actor), "Function Engine.Volume.EncompassesPoint", &parms) &&
+           parms.ReturnValue;
+}
+
+// ---- closed gates ----
+
+std::vector<ClosedGate> ClosedGates()
+{
+    std::vector<ClosedGate> out;
+    ABioPlayerController* pc = LivePC();
+    if (!pc)
+        return out;
+    std::vector<ULevelBase*> levels;
+    CollectLevels(pc, levels);
+    for (ULevelBase* level : levels)
+        for (int i = 0; i < level->Actors.Count; i++) {
+            AActor* a = level->Actors.Data[i];
+            if (!a || !a->Class || a->bDeleteMe || ::IsDefaultObject(a) || !a->IsA(GAME_CLASS(ABioArtPlaceable)) ||
+                a->IsA(GAME_CLASS(ABioDoor)) || !HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_ArtPlaceableUsed)))
+                continue;
+            for (const APChange& c : UsedScriptChanges(a)) {
+                if (!c.target || c.want.empty() || !c.target->IsA(GAME_CLASS(ABioDoor)))
+                    continue;
+                const std::string now = StateOf(c.target);
+                if (now.empty() || _stricmp(now.c_str(), c.want.c_str()) == 0)
+                    continue;
+                auto* door = static_cast<AActor*>(c.target);
+                ClosedGate g;
+                if (door->CollisionComponent) {
+                    g.door = ToVec(door->CollisionComponent->Bounds.Origin);
+                    g.doorExtent = ToVec(door->CollisionComponent->Bounds.BoxExtent);
+                } else {
+                    g.door = ToVec(door->Location);
+                }
+                g.panel = a;
+                g.panelIndex = a->ObjectInternalInteger;
+                g.panelPos = ToVec(a->Location);
+                g.why = std::string(door->GetName()) + " " + now + " -> " + c.want + " by " + a->GetName();
+                out.push_back(std::move(g));
+            }
+        }
+    return out;
+}
+
 // ---- elevators ----
 
 namespace {
@@ -826,16 +1191,16 @@ USequenceVariable* LinkedVar(USequenceOp* op, const char* desc)
 AActor* LinkedActor(USequenceOp* op, const char* desc)
 {
     USequenceVariable* v = LinkedVar(op, desc);
-    if (!v || !v->IsA(USeqVar_Object::StaticClass()))
+    if (!v || !v->IsA(GAME_CLASS(USeqVar_Object)))
         return nullptr;
     UObject* o = static_cast<USeqVar_Object*>(v)->ObjValue;
-    return o && o->IsA(AActor::StaticClass()) ? static_cast<AActor*>(o) : nullptr;
+    return o && o->IsA(GAME_CLASS(AActor)) ? static_cast<AActor*>(o) : nullptr;
 }
 
 std::string LinkedStrRef(USequenceOp* op, const char* desc)
 {
     USequenceVariable* v = LinkedVar(op, desc);
-    if (!v || !v->IsA(UBioSeqVar_StrRef::StaticClass()))
+    if (!v || !v->IsA(GAME_CLASS(UBioSeqVar_StrRef)))
         return {};
     return GameUI::StringRef(static_cast<UBioSeqVar_StrRef*>(v)->m_srValue);
 }
@@ -850,7 +1215,7 @@ std::vector<Elevator> Elevators()
     TArray<UObject*>* objs = UObject::GObjObjects();
     for (int i = 0; objs && i < objs->Count; i++) {
         UObject* o = objs->Data[i];
-        if (!o || !o->Class || !o->IsA(USequenceOp::StaticClass()) || strncmp(o->Name.GetName(), "Default__", 9) == 0)
+        if (!o || !o->Class || !o->IsA(GAME_CLASS(USequenceOp)) || strncmp(o->Name.GetName(), "Default__", 9) == 0)
             continue;
         auto* op = static_cast<USequenceOp*>(o);
         // Two prefab generations: the Citadel's (ElevatorCar, ExteriorDoorTop/Bottom, labelled panel)
@@ -955,10 +1320,10 @@ struct NavGraph {
 // the player's walk cannot follow them.
 bool UnwalkableSpec(UReachSpec* spec)
 {
-    return spec->IsA(UMantleReachSpec::StaticClass()) || spec->IsA(UCeilingReachSpec::StaticClass()) ||
-           spec->IsA(UFloorToCeilingReachSpec::StaticClass()) || spec->IsA(UWallTransReachSpec::StaticClass()) ||
-           spec->IsA(UTeleportReachSpec::StaticClass()) || spec->IsA(ULadderReachSpec::StaticClass()) ||
-           spec->IsA(UCoverSlipReachSpec::StaticClass()) || spec->IsA(USwatTurnReachSpec::StaticClass());
+    return spec->IsA(GAME_CLASS(UMantleReachSpec)) || spec->IsA(GAME_CLASS(UCeilingReachSpec)) ||
+           spec->IsA(GAME_CLASS(UFloorToCeilingReachSpec)) || spec->IsA(GAME_CLASS(UWallTransReachSpec)) ||
+           spec->IsA(GAME_CLASS(UTeleportReachSpec)) || spec->IsA(GAME_CLASS(ULadderReachSpec)) ||
+           spec->IsA(GAME_CLASS(UCoverSlipReachSpec)) || spec->IsA(GAME_CLASS(USwatTurnReachSpec));
 }
 
 void BuildNavGraph(ABioPlayerController* pc, float pawnRadius, NavGraph& g)
@@ -969,7 +1334,7 @@ void BuildNavGraph(ABioPlayerController* pc, float pawnRadius, NavGraph& g)
     for (ULevelBase* level : levels)
         for (int i = 0; i < level->Actors.Count; i++) {
             AActor* a = level->Actors.Data[i];
-            if (!a || !a->Class || a->bDeleteMe || ::IsDefaultObject(a) || !a->IsA(ANavigationPoint::StaticClass()))
+            if (!a || !a->Class || a->bDeleteMe || ::IsDefaultObject(a) || !a->IsA(GAME_CLASS(ANavigationPoint)))
                 continue;
             auto* n = static_cast<ANavigationPoint*>(a);
             if (slot.emplace(n, static_cast<int>(g.nodes.size())).second) {
@@ -996,7 +1361,7 @@ void BuildNavGraph(ABioPlayerController* pc, float pawnRadius, NavGraph& g)
             if (spec->CollisionRadius > 0 && spec->CollisionRadius + 1 < pawnRadius)
                 continue; // too narrow for the player
             AActor* endActor = spec->End.Actor;
-            if (!endActor || !endActor->IsA(ANavigationPoint::StaticClass()))
+            if (!endActor || !endActor->IsA(GAME_CLASS(ANavigationPoint)))
                 continue;
             auto it = slot.find(static_cast<ANavigationPoint*>(endActor));
             if (it == slot.end() || it->second == static_cast<int>(i))
