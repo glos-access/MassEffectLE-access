@@ -19,7 +19,7 @@ enter the VS Developer shell themselves (`VS_INSTALL_DIR`); game path comes from
 | `just test` | Graph kernel tests (`GraphTests`) + `GraphKernelBoundary` include check via ctest. No game needed |
 | `ctest --test-dir build/ninja -R GraphTests --output-on-failure` | One test (only two exist; the GraphTests binary runs all kernel suites) |
 | `just go` | Kill game, build + deploy to the game's ASI folders, relaunch through Steam |
-| `just package` | Tester zip in `dist/` (extract into the game folder): separate `build/release` tree, trace + dev server OFF, AD WAVs built, PDBs included |
+| `just package` | Tester zip in `dist/` (extract into the game folder): separate `build/release` tree, trace + dev server OFF, AD WAVs built, PDBs included, plus `LE1Access-install-loader.cmd` (downloads M3's LEBinkProxy from ME3TweaksCore at a pinned commit + SHA-256; bump both in `packaging/LE1Access-install-loader.ps1`) |
 | `just reload` | Hot-swap a rebuilt `LE1Access.core.dll` into the running game (needs `just arm` before launch) |
 | `just arm` / `disarm` | Write/remove the runtime marker that enables the dev server (port 8775) and hot reload |
 | `just log` / `stublog` | Mod log / stub log (in `Game/ME1/Binaries/Win64/ASI/`) |

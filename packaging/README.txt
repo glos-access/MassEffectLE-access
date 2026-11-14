@@ -8,22 +8,20 @@ Requirements
 1. Mass Effect Legendary Edition (Steam).
 2. A running screen reader (NVDA, JAWS, Narrator, ...). The mod speaks through it.
 3. The ASI loader, LEBinkProxy. Without it the game loads no mods and stays silent.
-   ME3Tweaks Mod Manager installs it with any mod, or from its Tools menu ("Bink bypass").
-   Installed once, it stays until the game is repaired or updated.
-
-   To install it by hand instead, in both of these folders inside the game folder:
-       Game\ME1\Binaries\Win64
-       Game\Launcher
-   rename bink2w64.dll to bink2w64_original.dll, then copy LEBinkProxy's bink2w64.dll there.
-   Never overwrite bink2w64.dll without renaming it first: the game would not start
-   (Steam's "Verify integrity of game files" restores it).
+   LE1Access-install-loader.cmd installs it (see below).
 
 
 Install or update
 
-Extract this archive into the game folder, the one that contains the Game folder
-(for Steam usually C:\Program Files (x86)\Steam\steamapps\common\Mass Effect Legendary Edition).
-Overwrite existing files when asked. Your settings in LE1Access.ini are kept.
+1. Extract this archive into the game folder, the one that contains the Game folder
+   (for Steam usually C:\Program Files (x86)\Steam\steamapps\common\Mass Effect Legendary Edition).
+   Overwrite existing files when asked. Your settings in LE1Access.ini are kept.
+2. With the game closed, run LE1Access-install-loader.cmd from the game folder. It needs internet.
+   It downloads the ASI loader from ME3Tweaks, the same files ME3Tweaks Mod Manager installs,
+   checks them, and puts them in Game\ME1\Binaries\Win64 and Game\Launcher.
+   It says "already installed" when there is nothing to do, so running it again is safe.
+   Run it again after Steam repairs or updates the game: that removes the loader.
+   ME3Tweaks Mod Manager may later replace the loader with its own version; that is fine.
 
 It adds:
     Game\ME1\Binaries\Win64\ASI\LE1Access.asi and LE1Access.core.dll   the mod
@@ -52,3 +50,5 @@ Uninstall
 Delete LE1Access.asi, LE1Access.core.dll, LE1Access.ini, the LE1Access .pdb files, the LE1Access
 folder and the LE1Access log files from Game\ME1\Binaries\Win64\ASI, and LELAccess.asi and
 LELAccess.pdb from Game\Launcher\ASI.
+To remove the ASI loader too, use Steam's "Verify integrity of game files" (game Properties,
+Installed Files), unless other mods need it.

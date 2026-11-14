@@ -6,11 +6,12 @@
 #   Game/ME1/Binaries/Win64/ASI/LE1Access.asi, LE1Access.core.dll (+ PDBs)
 #   Game/ME1/Binaries/Win64/ASI/LE1Access/Sounds/*.wav, LE1Access/AD/*.wav
 #   Game/Launcher/ASI/LELAccess.asi (+ PDB)
-#   LE1Access-README.txt
+#   LE1Access-README.txt, LE1Access-install-loader.cmd + .ps1
 #
 # PDBs ship beside the binaries, as `just deploy` installs them, so crash dumps and stacks from a
-# tester's machine resolve. No ASI loader: LEBinkProxy replaces the game's bink2w64.dll, which the
-# archive must never overwrite (see packaging/README.txt).
+# tester's machine resolve. The ASI loader is not in the archive: LEBinkProxy replaces the game's
+# bink2w64.dll, so packaging/LE1Access-install-loader.ps1 downloads and installs the files ME3Tweaks
+# Mod Manager installs (pinned commit + SHA-256).
 #
 # Inputs (-D): SOURCE_DIR, STAGE_DIR, OUT_DIR, VERSION, STUB, CORE, LAUNCHER, STUB_PDB, CORE_PDB,
 # LAUNCHER_PDB.
@@ -56,9 +57,16 @@ set(LE1ACCESS_PACKAGE "${name}")
 configure_file("${SOURCE_DIR}/packaging/README.txt" "${STAGE_DIR}/LE1Access-README.txt" @ONLY
     NEWLINE_STYLE CRLF)
 
+# ASI loader installer (downloads ME3Tweaks Mod Manager's LEBinkProxy). Copied as data, CRLF.
+foreach(f LE1Access-install-loader.cmd LE1Access-install-loader.ps1)
+    file(READ "${SOURCE_DIR}/packaging/${f}" text)
+    file(CONFIGURE OUTPUT "${STAGE_DIR}/${f}" CONTENT "${text}" @ONLY NEWLINE_STYLE CRLF)
+endforeach()
+
 set(zip "${OUT_DIR}/${name}.zip")
 file(REMOVE "${zip}")
-execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${zip}" --format=zip Game LE1Access-README.txt
+execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${zip}" --format=zip
+        Game LE1Access-README.txt LE1Access-install-loader.cmd LE1Access-install-loader.ps1
     WORKING_DIRECTORY "${STAGE_DIR}" RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
     message(FATAL_ERROR "Package.cmake: zip failed (${rc})")
