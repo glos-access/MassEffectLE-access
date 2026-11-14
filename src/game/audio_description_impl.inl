@@ -98,7 +98,8 @@ void ObserveEvent(UObject* object, UFunction* function)
             gResolved[i].function = UObject::FindObject<UFunction>(const_cast<char*>(kAnchors[i].function));
         if (function != gResolved[i].function)
             continue;
-        if (strcmp(object->Name.GetName(), kAnchors[i].actor) != 0 ||
+        // Name.GetName() is the name without its instance number ("CameraActor" for CameraActor_0).
+        if (strcmp(object->GetInstancedName(), kAnchors[i].actor) != 0 ||
             _stricmp(Outermost(object), kAnchors[i].package) != 0)
             continue;
         if (Suppressed() || !object->IsA(AActor::StaticClass()))
