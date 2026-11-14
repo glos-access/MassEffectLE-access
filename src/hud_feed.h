@@ -9,8 +9,16 @@
 // and the new total, or a text title. An entry is spoken when it appears and again when the game
 // merges a new notice of the same kind into it. Only while the HUD is visible: what a sighted
 // player sees.
+//
+// Also the other passing text over the game view: tutorial pop-ups, timed messages (a message box
+// without buttons), the DesignerUI's mission text, counter and timer, and HUD state changes (a
+// squad member down or back up, weapon overheated, sprint exhausted).
 
 namespace HudFeed {
+
+/// Register the status-report key (/: squad health and shields, weapon heat, medi-gel, grenades).
+/// Call during init.
+void Init();
 
 /// Game-tick pump (game thread).
 void OnTick();

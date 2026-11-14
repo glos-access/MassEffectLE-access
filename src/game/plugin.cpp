@@ -223,6 +223,7 @@ extern "C" __declspec(dllexport) bool le1a_core_start(const Stub::Api* api)
     // locked against the window procedure).
     Navigator::Init();
     Scanner::Init();
+    HudFeed::Init();
     SquadCommand::Init();
 
     // The stub owns the hook (it outlives this module) and routes every call to ProcessEvent_hook.

@@ -168,6 +168,17 @@ inline std::string HudCount(const std::string& what, int delta, int total)
         s += ", " + std::to_string(total);
     return s;
 }
+// A squad member's HUD portrait going dark (health 0) or lighting up again.
+inline std::string HudMemberState(const std::string& name, bool down) { return name + (down ? ", down" : ", back up"); }
+// The status report: one squad panel entry (percent; shield < 0 = none shown).
+inline std::string HudMemberGauges(const std::string& name, int health, int shield)
+{
+    std::string s = name + ", health " + std::to_string(health);
+    if (shield >= 0)
+        s += ", shields " + std::to_string(shield);
+    return s;
+}
+inline std::string HudHeat(int percent) { return "Weapon heat " + std::to_string(percent) + " percent"; }
 
 // Combat: auto-aim.
 inline constexpr const char* TargetUnnamed = "Enemy";
