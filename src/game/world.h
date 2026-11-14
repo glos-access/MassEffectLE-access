@@ -169,8 +169,9 @@ std::vector<StreamGate> StreamGates();
 /// in before all). The nearest by straight line can sit behind a wall, so the walker tries them in
 /// order. The game applies only one volume at a time (the one applied now while the player stays in
 /// it, else the highest-priority one holding the player): each comes narrowed to a spot where it
-/// would take over, and a volume with no such spot is left out. Empty when `p` is not streamed out
-/// or no such volume exists.
+/// would take over, and a volume with no such spot is left out. Volumes that show what the volume
+/// at `p` shows come first; the rest (a step on the way: a hall that shows the corridor) follow.
+/// Empty when `p` is not streamed out or no such volume exists.
 std::vector<StreamGate> GatesToward(const Vec& from, const Vec& p);
 /// For a target in view whose way there is not: volumes near the player (spanning its height, at
 /// most `maxCost` of straight-line detour toward `p`) that stream in chunks hidden now. The ramp up

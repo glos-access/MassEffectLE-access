@@ -1271,9 +1271,11 @@ std::vector<StreamGate> GatesToward(const Vec& from, const Vec& p)
     // corridor's volume on one floor.
     std::vector<StreamGate> gates = RankGates(from, p, true, 1e30f);
     // What standing at the point would show: the live chunks of the volume the game applies there
-    // (the highest priority holding it). Only gates that show one of those hidden now lead there;
-    // others show some other area, and walking into one hides what the last one showed (the
-    // Citadel: two volumes either side of a door, walked into in turn). Unknown: keep them all.
+    // (the highest priority holding it). Gates that show one of those hidden now lead there and come
+    // first; the others show some other area, and walking into one hides what the last one showed
+    // (the Citadel: two volumes either side of a door, walked into in turn). They stay, after: the
+    // way out can take two steps (Chora's Den: the hall shows the corridor, whose volume shows the
+    // market), and the walker enters each gate once.
     const StreamGate* there = nullptr;
     std::vector<StreamGate> all = StreamGates();
     for (const StreamGate& g : all)
@@ -1281,13 +1283,12 @@ std::vector<StreamGate> GatesToward(const Vec& from, const Vec& p)
             there = &g;
     if (!there || there->missing.empty())
         return gates;
-    std::vector<StreamGate> leading;
-    for (StreamGate& g : gates)
-        if (std::any_of(g.missing.begin(), g.missing.end(), [&](const std::string& c) {
-                return std::find(there->missing.begin(), there->missing.end(), c) != there->missing.end();
-            }))
-            leading.push_back(std::move(g));
-    return leading;
+    std::stable_partition(gates.begin(), gates.end(), [&](const StreamGate& g) {
+        return std::any_of(g.missing.begin(), g.missing.end(), [&](const std::string& c) {
+            return std::find(there->missing.begin(), there->missing.end(), c) != there->missing.end();
+        });
+    });
+    return gates;
 }
 
 std::vector<StreamGate> DetourGates(const Vec& from, const Vec& p, float maxCost)
