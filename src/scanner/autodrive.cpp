@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -29,26 +30,30 @@ namespace {
 
 constexpr float kArriveReach = 1500.f;     // 2D distance that counts as arrived (15 m)
 constexpr float kGateMargin = 1200.f;      // a closed gate this near the reached area walls it in
-constexpr float kSlowNear = 4000.f;        // ease off the throttle this near the goal
 constexpr int kPlanTraces = 1500;          // raycasts per frame the planner may spend
 constexpr float kPointReach = 700.f;       // a route point this near is passed (7 m)
 constexpr float kOffRoute = 1500.f;        // further than this off the route leg: plan again
 constexpr int kSteerFull = 5461;           // heading error that gets full steering (30 degrees)
-// Speed (units/s; 1000 = 36 km/h): flat out on straights (the player's Shift boost on top is
-// theirs to use), slower only for corners, sharp turns, the lava's edge and the goal.
+// Speed (units/s; 1000 = 36 km/h): flat out with the boosters on straights, as a sighted driver
+// goes; slower only for corners, sharp turns, the lava's edge and the goal, braking for each as late
+// as the Mako can still slow down in time (kDecel).
 constexpr float kCruise = 4000.f;          // no limit of our own: full throttle
 constexpr float kBendSpeed = 900.f;        // facing 60 degrees or more off the route
-constexpr float kCornerSpeed = 1100.f;     // a corner of 60 degrees or more coming within kCornerNear
-constexpr float kHairpinSpeed = 700.f;     // ...of 110 degrees or more
-constexpr float kCornerNear = 3000.f;
+constexpr float kDecel = 1200.f;           // braking we count on (units/s^2) when slowing for what comes
+constexpr float kCornerAhead = 8000.f;     // corners this far along the route are braked for
+constexpr float kArriveSpeed = 700.f;      // speed at arriving reach of the goal
+constexpr float kBoostClearSpeed = 2200.f; // boost on a straight only when nothing ahead asks for less than this
+constexpr ULONGLONG kBoostMinOnMs = 1000;  // boosters held at least this long once on...
+constexpr ULONGLONG kBoostMinOffMs = 600;  // ...and released at least this long once off
 constexpr float kLavaSpeed = 1100.f;       // the hull less than kLavaHigh over a lava box's top
 constexpr float kLavaHigh = 500.f;
-constexpr float kOffLegSpeed = 1000.f;     // further than kOffLeg off the route leg
-constexpr float kOffLeg = 800.f;
-constexpr float kGoalSpeed = 800.f;        // within kSlowNear of the goal
+constexpr float kOffLegSpeed = 1400.f;     // further than kOffLeg off the route leg
+constexpr float kOffLeg = 1000.f;
 constexpr float kSpeedGain = 300.f;        // throttle = (wanted - speed) / this; below zero brakes
 constexpr float kLookTime = 0.7f;          // steer at the route point this many seconds ahead...
 constexpr float kLookMax = 2200.f;         // ...but no further than this
+constexpr float kCarrotMin = 1200.f;       // the steering target slides along the route at least this far ahead
+constexpr float kYawDamp = 0.3f;           // steer on the heading this many seconds ahead at the hull's turn rate
 constexpr int kTurnErr = 110;              // facing further off than this (degrees) when slow: back and turn
 constexpr int kTurnDoneErr = 50;
 constexpr float kTurnSpeed = 400.f;
@@ -80,6 +85,19 @@ constexpr float kHazardSteps[] = {300.f, 700.f, 1100.f, 1500.f, 1900.f}; // poin
 
 enum class Phase { Idle, Plan, Drive, Turn, Reverse, Brake };
 
+// The speed to take a corner of this many degrees at: none below 35, 1300 at 60, 700 at 110 and up.
+float CornerSpeed(float deg)
+{
+    if (deg < 35.f)
+        return kCruise;
+    if (deg < 60.f)
+        return 2200.f - (2200.f - 1300.f) * (deg - 35.f) / 25.f;
+    return std::max(700.f, 1300.f - (1300.f - 700.f) * (deg - 60.f) / 50.f);
+}
+
+// The most speed now from which braking at kDecel still gets down to `v` within `dist`.
+float BrakeFor(float v, float dist) { return std::sqrt(v * v + 2.f * kDecel * std::max(0.f, dist)); }
+
 Phase gPhase = Phase::Idle;
 Target gTarget;
 std::vector<World::Vec> gRoute;
@@ -94,6 +112,12 @@ int gStalls = 0;
 int gReplans = 0;
 float gBest = 0;             // nearest the drive has come to the target
 ULONGLONG gTelemetryAt = 0;
+bool gBoosting = false;      // the boosters are held
+ULONGLONG gBoostChangedAt = 0; // ...since (or released since)
+ULONGLONG gBoostSeenAt = 0;  // the boost decision last ran (driving)
+int gLastBodyYaw = 0;        // the hull's heading last tick, for its turn rate...
+ULONGLONG gLastYawAt = 0;    // ...and when (0: none yet)
+float gYawRate = 0;          // smoothed, yaw units per second (+ = turning right)
 ULONGLONG gFlippedSince = 0; // when the hull turned upside down (0: it is not)
 std::vector<World::Vec> gStuckSpots;
 std::vector<World::Hazard> gHazards;
@@ -105,6 +129,8 @@ bool gClimbPlan = false;     // the running/last search is a climb search
 bool gClimbRoute = false;    // the route being driven came from one
 bool gPlanning = false;      // a search is running (in Phase::Plan, or behind the driving)
 bool gRoutePartial = false;  // the route being driven ends short of the goal
+World::Vec gPlanFrom;        // where the running search starts
+bool gPlanFromEnd = false;   // ...the end of the route being driven (it continues it)
 
 int Deg(int degrees) { return degrees * 65536 / 360; }
 
@@ -170,10 +196,38 @@ void ResetProgress(const World::Vec& pos)
 // Start a search. `hold`: stop and wait for it (no route worth following: the start, after backing
 // out of a stuck spot). Otherwise the Mako keeps driving the route it has while the search runs
 // over the next frames, and the new route replaces it when found: no stop to think.
+// 2D distance from p to the segment a..b.
+float SegDist(const World::Vec& p, const World::Vec& a, const World::Vec& b)
+{
+    const float lx = b.x - a.x, ly = b.y - a.y, len2 = lx * lx + ly * ly;
+    const float t = len2 > 1.f ? std::clamp(((p.x - a.x) * lx + (p.y - a.y) * ly) / len2, 0.f, 1.f) : 0.f;
+    return Geo::Dist2D(p, {a.x + lx * t, a.y + ly * t, 0});
+}
+
+// A route searched behind the driving starts where the Mako was when the search began, metres
+// back by now: join it at the leg nearest the Mako (among its first stretch, as far as the Mako can
+// have come), never by driving back to its start.
+size_t JoinAt(const World::Vec& pos)
+{
+    const float reach = Geo::Dist2D(gPlanFrom, pos) * 1.5f + 3000.f;
+    size_t best = 0;
+    float bestD = FLT_MAX, along = 0;
+    for (size_t k = 0; k < gRoute.size() && along <= reach; k++) {
+        const World::Vec& a = k > 0 ? gRoute[k - 1] : gPlanFrom;
+        const float dd = SegDist(pos, a, gRoute[k]);
+        if (dd < bestD)
+            bestD = dd, best = k;
+        along += Geo::Dist2D(a, gRoute[k]);
+    }
+    return best;
+}
+
 void Plan(const World::Vec& from, bool climb = false, bool hold = true)
 {
     gClimbPlan = climb;
     gPlanning = true;
+    gPlanFrom = from;
+    gPlanFromEnd = false;
     World::Vec goal;
     if (!TargetPos(goal))
         goal = gTarget.pos;
@@ -287,6 +341,8 @@ void Start(const Target& target)
     gStalls = 0;
     gReplans = 0;
     gBest = d;
+    gLastYawAt = 0;
+    gYawRate = 0;
     gFlippedSince = 0;
     gStuckSpots.clear();
     gRoute.clear();
@@ -448,6 +504,7 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
                      gReplans);
             gRoutePartial = false; // one plan per route
             Plan({end.x, end.y, end.z + kPrePlanLift}, false, false);
+            gPlanFromEnd = true;
         }
     }
     if (gNext + 1 == gRoute.size() && Geo::Dist2D(pv.pos, aim) < kPointReach) {
@@ -466,23 +523,54 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         return true;
     }
     float offLeg = 0;
-    {
-        const World::Vec& from = gNext > 0 ? gRoute[gNext - 1] : aim;
-        const float lx = aim.x - from.x, ly = aim.y - from.y, len2 = lx * lx + ly * ly;
-        float t = len2 > 1.f ? ((pv.pos.x - from.x) * lx + (pv.pos.y - from.y) * ly) / len2 : 1.f;
-        t = std::clamp(t, 0.f, 1.f);
-        const World::Vec onLeg{from.x + lx * t, from.y + ly * t, 0};
-        offLeg = gNext > 0 ? Geo::Dist2D(pv.pos, onLeg) : 0.f;
-        if (gNext > 0 && !gPlanning && Geo::Dist2D(pv.pos, onLeg) > kOffRoute && now - gPlannedAt > kOffRouteGraceMs) {
-            LOG_INFO("AutoDrive: %.0f m off the route, planning again while driving",
-                     Geo::Dist2D(pv.pos, onLeg) / 100.f);
+    if (gNext > 0) {
+        // Off the leg being driven, or the one just left: past a route point the Mako cuts across
+        // to the next leg and is not off the route meanwhile.
+        offLeg = SegDist(pv.pos, gRoute[gNext - 1], aim);
+        if (gNext >= 2)
+            offLeg = std::min(offLeg, SegDist(pv.pos, gRoute[gNext - 2], gRoute[gNext - 1]));
+        if (!gPlanning && offLeg > kOffRoute && now - gPlannedAt > kOffRouteGraceMs) {
+            LOG_INFO("AutoDrive: %.0f m off the route, planning again while driving", offLeg / 100.f);
             Plan(pv.pos, false, false);
         }
     }
 
-    const int want = Geo::YawTo(pv.pos, aim) & 0xFFFF;
+    // Steer at a point sliding along the route ahead of where the Mako is on it (pure pursuit), not
+    // at the next route point: the target heading turns smoothly instead of jumping as each point
+    // is passed, and drifting off the line steers back onto it.
+    World::Vec carrot = aim;
+    {
+        const World::Vec& from = gNext > 0 ? gRoute[gNext - 1] : pv.pos;
+        const float lx = aim.x - from.x, ly = aim.y - from.y, len = std::sqrt(lx * lx + ly * ly);
+        float t = len > 1.f ? ((pv.pos.x - from.x) * lx + (pv.pos.y - from.y) * ly) / (len * len) : 1.f;
+        t = std::clamp(t, 0.f, 1.f);
+        World::Vec at{from.x + lx * t, from.y + ly * t, from.z + (aim.z - from.z) * t};
+        float left = std::max(look, kCarrotMin);
+        size_t k = gNext;
+        carrot = gRoute.back();
+        while (k < gRoute.size()) {
+            const float seg = Geo::Dist2D(at, gRoute[k]);
+            if (seg >= left) {
+                const float u = left / std::max(seg, 1.f);
+                carrot = {at.x + (gRoute[k].x - at.x) * u, at.y + (gRoute[k].y - at.y) * u,
+                          at.z + (gRoute[k].z - at.z) * u};
+                break;
+            }
+            left -= seg;
+            at = gRoute[k++];
+        }
+    }
+    const int want = Geo::YawTo(pv.pos, carrot) & 0xFFFF;
     const int err = Geo::YawDelta(pv.bodyYaw, want);
     const int absErr = std::abs(err);
+    // The hull's turn rate (smoothed): the steering counters the turn already under way, so the
+    // nose settles onto the heading instead of swinging past it.
+    if (gLastYawAt && now > gLastYawAt) {
+        const float rate = Geo::YawDelta(gLastBodyYaw, pv.bodyYaw) * 1000.f / float(now - gLastYawAt);
+        gYawRate += (rate - gYawRate) * 0.3f;
+    }
+    gLastBodyYaw = pv.bodyYaw;
+    gLastYawAt = now;
 
     // Facing well away and slow: a reversing turn swings the nose round in less room.
     if (gPhase == Phase::Drive && absErr > Deg(kTurnErr) && pv.speed < kTurnSpeed) {
@@ -503,33 +591,41 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
             return true;
         }
     }
-    steer = std::clamp(float(err) / kSteerFull, -1.f, 1.f);
+    steer = std::clamp((float(err) - kYawDamp * gYawRate) / kSteerFull, -1.f, 1.f);
     // Wanted speed: cruise, less the further the nose is off, before a sharp corner, over lava,
     // off the route and near the goal. Throttle follows it; above it the reverse input brakes.
     float wanted = kCruise;
     if (absErr > Deg(25))
         wanted = std::min(wanted, 2000.f - (2000.f - kBendSpeed) * std::min(1.f, float(absErr - Deg(25)) / Deg(35)));
-    // The sharpest corner within reach ahead.
+    // Corners ahead, each braked for so the Mako is down to its speed where the steering starts
+    // turning for it (the look-ahead passes a route point that far before reaching it). The corner
+    // just passed still holds while within that reach: the Mako is in it.
+    float ahead = kCruise; // what the route ahead asks for (not the nose being off): the boost test
     {
+        if (gNext >= 2 && Geo::Dist2D(pv.pos, gRoute[gNext - 1]) < look) {
+            const int turn = std::abs(Geo::YawDelta(Geo::YawTo(gRoute[gNext - 2], gRoute[gNext - 1]),
+                                                    Geo::YawTo(gRoute[gNext - 1], gRoute[gNext])));
+            ahead = std::min(ahead, CornerSpeed(turn * 360.f / 65536.f));
+        }
         float along = Geo::Dist2D(pv.pos, aim);
-        for (size_t k = gNext; k + 1 < gRoute.size() && along < kCornerNear; k++) {
+        for (size_t k = gNext; k + 1 < gRoute.size() && along < kCornerAhead; k++) {
             const World::Vec& prev = k > 0 ? gRoute[k - 1] : pv.pos;
             const int turn = std::abs(Geo::YawDelta(Geo::YawTo(prev, gRoute[k]), Geo::YawTo(gRoute[k], gRoute[k + 1])));
-            if (turn > Deg(110))
-                wanted = std::min(wanted, kHairpinSpeed);
-            else if (turn > Deg(60))
-                wanted = std::min(wanted, kCornerSpeed);
+            ahead = std::min(ahead, BrakeFor(CornerSpeed(turn * 360.f / 65536.f), along - look));
             along += Geo::Dist2D(gRoute[k], gRoute[k + 1]);
         }
     }
+    ahead = std::min(ahead, BrakeFor(kArriveSpeed, d - kArriveReach));
+    bool overLava = false;
     for (const World::Hazard& h : gHazards)
         if (!h.shaped && std::fabs(pv.pos.x - h.centre.x) <= h.extent.x &&
             std::fabs(pv.pos.y - h.centre.y) <= h.extent.y && pv.pos.z - (h.centre.z + h.extent.z) < kLavaHigh)
-            wanted = std::min(wanted, kLavaSpeed);
+            overLava = true;
+    if (overLava)
+        ahead = std::min(ahead, kLavaSpeed);
     if (offLeg > kOffLeg)
-        wanted = std::min(wanted, kOffLegSpeed);
-    if (d < kSlowNear)
-        wanted = std::min(wanted, kGoalSpeed);
+        ahead = std::min(ahead, kOffLegSpeed);
+    wanted = std::min(wanted, ahead);
     throttle = std::clamp((wanted - pv.speed) / kSpeedGain, -1.f, 1.f);
     if (throttle > 0)
         throttle = std::max(throttle, 0.5f); // enough to climb
@@ -537,22 +633,43 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     // sighted driver takes a slope the wheels alone do not (never over lava).
     // Any uphill leg steeper than kBoostGrade, nose onto it: the boosters too (LeftShift), as the
     // wheels alone crawl up it.
-    bool climbing = false, boosting = false;
-    if (absErr < Deg(45)) {
+    // Boost: a held key, as a sighted driver holds Shift, so it is a state with hysteresis, not
+    // a per-frame verdict (speed hovers round the wanted speed, the nose round the heading: a fresh
+    // test each frame taps the key on and off). On for a clear straight or a steep uphill leg; off
+    // only for a real reason (a bend or a slower stretch coming, the nose well off), and each state
+    // held a minimum time.
+    bool climbing = false;
+    float grade = 0;
+    {
         const World::Vec& from = gNext > 0 ? gRoute[gNext - 1] : pv.pos;
         const float run = Geo::Dist2D(from, aim);
-        const float grade = run > 1.f ? (aim.z - from.z) / run : 0.f;
-        boosting = grade > kBoostGrade;
-        climbing = gClimbRoute && grade > DriveGrid::MaxGrade() && !LavaBelow(pv.pos);
-        if (boosting)
-            throttle = 1.f;
+        grade = run > 1.f ? (aim.z - from.z) / run : 0.f;
     }
+    if (now - gBoostSeenAt > 250)
+        gBoosting = false, gBoostChangedAt = 0; // not driving a moment ago (turning, backing up)
+    gBoostSeenAt = now;
+    const bool uphill = absErr < Deg(45) && grade > kBoostGrade;
+    const bool straight = !gClimbRoute && absErr < Deg(15) && ahead >= kBoostClearSpeed && pv.speed < ahead;
+    const bool stopReason = absErr > Deg(30) || (ahead < kBoostClearSpeed * 0.8f && pv.speed > ahead - 100.f);
+    if (gBoosting) {
+        if (!uphill && stopReason && now - gBoostChangedAt >= kBoostMinOnMs) {
+            gBoosting = false;
+            gBoostChangedAt = now;
+        }
+    } else if ((uphill || straight) && now - gBoostChangedAt >= kBoostMinOffMs) {
+        gBoosting = true;
+        gBoostChangedAt = now;
+    }
+    const bool boosting = gBoosting;
+    if (boosting)
+        throttle = 1.f;
+    climbing = absErr < Deg(45) && gClimbRoute && grade > DriveGrid::MaxGrade() && !LavaBelow(pv.pos);
     static int sWas = 0;
     const int nowState = climbing ? 2 : boosting ? 1 : 0;
     if (nowState != sWas)
         LOG_INFO("AutoDrive: %s", nowState == 2   ? "steep leg: full throttle, boosters and jump jets"
-                                  : nowState == 1 ? "uphill leg: full throttle with boosters"
-                                                  : "uphill leg done");
+                                  : nowState == 1 ? "boosters on"
+                                                  : "boosters off");
     sWas = nowState;
     Put(pv, steer, throttle, inj);
     inj.jets = climbing;
@@ -561,9 +678,9 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     if (now - gTelemetryAt >= kTelemetryMs) {
         gTelemetryAt = now;
         LOG_INFO("AutoDrive: at (%.0f, %.0f, %.0f) %.0f m to go, point %zu/%zu %.0f m off, speed %.0f, hull %d want "
-                 "%d, off leg %.0f m; steer %.2f thr %.2f -> vehicle thr %.2f steer %.2f",
+                 "%d (turning %.0f deg/s), off leg %.0f m, wanted %.0f%s; steer %.2f thr %.2f -> vehicle thr %.2f steer %.2f",
                  pv.pos.x, pv.pos.y, pv.pos.z, d / 100.f, gNext + 1, gRoute.size(), Geo::Dist2D(pv.pos, aim) / 100.f,
-                 pv.speed, (pv.bodyYaw & 0xFFFF) * 360 / 65536, want * 360 / 65536, offLeg / 100.f, steer, throttle, pv.throttleIn,
+                 pv.speed, (pv.bodyYaw & 0xFFFF) * 360 / 65536, want * 360 / 65536, gYawRate * 360.f / 65536.f, offLeg / 100.f, wanted, boosting ? " boost" : "", steer, throttle, pv.throttleIn,
                  pv.steeringIn);
     }
     return true;
@@ -631,8 +748,27 @@ void OnTick(bool scannerActive)
         }
         gClimbRoute = gClimbPlan;
         gRoutePartial = st == DriveGrid::Status::Partial;
-        gRoute = DriveGrid::Path();
-        gNext = 0; // a route planned behind the driving starts where the Mako was: Steer skips ahead
+        World::PlayerView now_pv;
+        const bool havePv = World::Player(now_pv);
+        if (gPlanFromEnd && gPhase != Phase::Plan && gNext < gRoute.size()) {
+            // It continues the route being driven: keep what is left of that, then the new stretch.
+            std::vector<World::Vec> joined(gRoute.begin() + gNext, gRoute.end());
+            const auto& fresh = DriveGrid::Path();
+            joined.insert(joined.end(), fresh.begin(), fresh.end());
+            gRoute = std::move(joined);
+            gNext = 0;
+        } else {
+            gRoute = DriveGrid::Path();
+            // A found route ends within the search's reach of the goal, which can be just outside
+            // arriving reach of it: drive on to the goal itself (arriving stops short of it).
+            World::Vec goalPos;
+            if (st == DriveGrid::Status::Found && !gRoute.empty() && TargetPos(goalPos))
+                gRoute.push_back({goalPos.x, goalPos.y, gRoute.back().z});
+            gNext = havePv && gPhase != Phase::Plan ? JoinAt(now_pv.pos) : 0;
+            if (gNext > 0)
+                LOG_INFO("AutoDrive: the new route joined at point %zu (the Mako drove on while it was planned)",
+                         gNext + 1);
+        }
         gPlannedAt = now;
         gQuickFails = 0;
         if (gPhase == Phase::Plan)

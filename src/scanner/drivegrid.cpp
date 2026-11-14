@@ -42,7 +42,13 @@ constexpr float kEscapeLavaCost = 60.f; // starting in lava: each metre of it co
 constexpr float kWeight = 1.6f;        // weighted A*: a little longer routes for far fewer expansions
 constexpr int kMaxExpansions = 60000;
 constexpr float kShapeProbeZ = 150.f;  // shaped hazards are tested this far over the ground (the hull)
-constexpr int kSmoothSpan = 4;         // furthest raw point a straightened leg may skip to (16 m)
+// Straightening: the raw route zigzags cell to cell (45 and 90 degree jogs every 4 m), which the
+// driver would take as corners and slow for. A leg may skip ahead to any later raw point it can drive
+// to straight, as long as it keeps within kSmoothSlack of the raw points it skips (the corridor the
+// search judged: drop-off and lava costs included).
+constexpr int kSmoothSpan = 50;        // furthest raw point a straightened leg may skip to (200 m)
+constexpr float kSmoothSlack = 350.f;
+constexpr int kSmoothTraces = 4000;    // budget for straightening one route (probes are mostly cached)
 // Climb search (Begin(climb)): for a Mako walled in by slopes the normal search refuses (an
 // uncharted world's crash site at the bottom of a 30 m basin, BIOA_UNC71 2026-11-14), steep ground
 // is drivable but costly, so the route takes the gentlest way up (with the jump jets).
@@ -320,12 +326,25 @@ void Finish(bool reached)
     gPath.clear();
     if (raw.size() > 1) {
         std::vector<World::Vec> out{raw[0]};
+        const int budgetEnd = gTraces + kSmoothTraces;
+        // Do all raw points between i and j lie within the slack of the straight leg i..j?
+        auto inCorridor = [&](size_t i, size_t j) {
+            const float lx = raw[j].x - raw[i].x, ly = raw[j].y - raw[i].y, len2 = lx * lx + ly * ly;
+            if (len2 < 1.f)
+                return true;
+            for (size_t k = i + 1; k < j; k++) {
+                const float t = std::clamp(((raw[k].x - raw[i].x) * lx + (raw[k].y - raw[i].y) * ly) / len2, 0.f, 1.f);
+                const float dx = raw[i].x + lx * t - raw[k].x, dy = raw[i].y + ly * t - raw[k].y;
+                if (dx * dx + dy * dy > kSmoothSlack * kSmoothSlack)
+                    return false;
+            }
+            return true;
+        };
         size_t i = 0;
         while (i + 1 < raw.size()) {
             size_t next = i + 1;
-            for (size_t span = kSmoothSpan; span > 1; span /= 2) {
-                const size_t j = std::min(raw.size() - 1, i + span);
-                if (j > i + 1 && Drivable(raw[i], raw[j])) {
+            for (size_t j = std::min(raw.size() - 1, i + kSmoothSpan); j > i + 1 && gTraces < budgetEnd; j--) {
+                if (inCorridor(i, j) && Drivable(raw[i], raw[j])) {
                     next = j;
                     break;
                 }
