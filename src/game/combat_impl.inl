@@ -413,11 +413,57 @@ void AimAt(ABioPlayerController* pc, const World::Vec& cam, const World::Vec& po
     }
 }
 
+// Weapon switch: the drawn weapon's name and type ("Avenger IV, Assault Rifle", as the inventory
+// names them) — a sighted player sees which weapon is out at a glance. Holstering for a cutscene
+// and drawing the same weapon again stays quiet; a new pawn (a level load) is learned silently.
+ABioPawn* gWeaponPawn = nullptr;
+UBioItemWeapon* gWeaponItem = nullptr;
+std::string gWeaponCategory; // the last spoken line
+
+std::string WeaponCategory(UBioItemWeapon* item)
+{
+    std::string name;
+    UBioItem_execGenerateName_Parms n{};
+    if (GameUI::Call(item, "Function SFXGame.BioItem.GenerateName", &n))
+        name = GameUI::TakeFString(n.sName);
+    std::string category;
+    UBioItem_execComputeCategoryDisplayInfo_Parms p{};
+    if (GameUI::Call(item, "Function SFXGame.BioItem.ComputeCategoryDisplayInfo", &p) && p.categoryNameRef)
+        category = GameUI::StringRef(p.categoryNameRef);
+    if (name.empty() || name == category)
+        return category;
+    return category.empty() ? name : name + ", " + category;
+}
+
+void WatchWeapon(ABioPawn* player)
+{
+    if (player != gWeaponPawn) {
+        gWeaponPawn = player;
+        gWeaponItem = nullptr;
+        gWeaponCategory.clear();
+    }
+    if (!player || !player->Weapon || !player->Weapon->IsA(ABioWeapon::StaticClass()))
+        return; // holstered (or no pawn): keep what was drawn last
+    UBioItemWeapon* item = static_cast<ABioWeapon*>(player->Weapon)->m_oItem;
+    if (!item || item == gWeaponItem)
+        return;
+    const bool first = gWeaponItem == nullptr;
+    gWeaponItem = item;
+    std::string category = WeaponCategory(item);
+    if (category.empty() || category == gWeaponCategory)
+        return;
+    gWeaponCategory = category;
+    LOG_INFO("Combat: weapon %s%s", category.c_str(), first ? " (initial, silent)" : "");
+    if (!first)
+        Speech::Speak(category, true);
+}
+
 } // namespace
 
 void Tick()
 {
     FlushHit();
+    WatchWeapon(World::PlayerPawn());
     if (!gSettingsRead)
         ReadSettings();
     ABioPlayerController* pc = World::LivePC();
