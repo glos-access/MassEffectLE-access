@@ -1,0 +1,102 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+LE1Access: a screen-reader accessibility mod for Mass Effect 1 (Legendary Edition), plus LELAccess
+for the LE launcher. Native C++20 ASI plugins loaded by ME3Tweaks' LEBinkProxy, talking to the game
+through the LEASIMods LE1 SDK and to screen readers through Prism. Windows x64, MSVC, static `/MT`.
+
+## Commands
+
+Everything goes through `just` (see `justfile`). Run it from the **PowerShell** tool, not Bash:
+from the Bash sandbox CMake's Ninja generator silently skips writing `rules.ninja`. The recipes
+enter the VS Developer shell themselves (`VS_INSTALL_DIR`); game path comes from `.env`
+(`MELE_GAME_DIR`, see `env.example`).
+
+| Command | What |
+|---|---|
+| `just build` | Configure if needed (`build/ninja`, Release, trace + dev server ON), build stub, core, launcher plugin |
+| `just test` | Graph kernel tests (`GraphTests`) + `GraphKernelBoundary` include check via ctest. No game needed |
+| `ctest --test-dir build/ninja -R GraphTests --output-on-failure` | One test (only two exist; the GraphTests binary runs all kernel suites) |
+| `just go` | Kill game, build + deploy to the game's ASI folders, relaunch through Steam |
+| `just reload` | Hot-swap a rebuilt `LE1Access.core.dll` into the running game (needs `just arm` before launch) |
+| `just arm` / `disarm` | Write/remove the runtime marker that enables the dev server (port 8775) and hot reload |
+| `just log` / `stublog` | Mod log / stub log (in `Game/ME1/Binaries/Win64/ASI/`) |
+| `just dev-status`, `dev-log`, `dev-speech`, `dev-exec "<cmd>"`, `dev-input "Down,Enter" [graph\|game]`, `dev-shot`, `just dev '<endpoint>?<query>'` | Drive the live game via the dev harness (`docs/dev-harness.md`) |
+
+Launch only via Steam (`just run`, no URL arguments — they trigger a blocking Steam prompt);
+running `MassEffect1.exe` directly just exits. Don't drive the live game while the user or
+another session is testing in it.
+
+If a header-only edit doesn't rebuild (Ninja `-t deps` shows `#deps 0`), use
+`cmake --build build/ninja --clean-first`.
+
+## Architecture
+
+**Three modules** (`CMakeLists.txt`):
+- `LE1Access.asi` (target `LE1AccessStub`, `src/stub/`) — what the proxy loads. No mod logic: owns
+  the `ProcessEvent`/`ProcessInternal` hooks and loads/hot-swaps the core. Contract is
+  `src/stub/stub_api.h` (bump `Stub::kApiVersion` on shape changes; a stub change needs a game
+  restart). State that must survive a reload goes in `Stub::Persist`.
+- `LE1Access.core.dll` (target `LE1Access`) — the mod. Exports `le1a_core_start`/`le1a_core_stop`.
+  **Rule:** every new hook, callback, window-proc subclass or thread needs teardown in
+  `le1a_core_stop`; anything the game calls outside `ProcessEvent` holds a `CoreCalls::Scope`
+  (`src/core_calls.h`). Details: `docs/hot-reload.md`.
+- `LELAccess.asi` (`src/launcher/`) — the launcher is a standalone Scaleform GFx app; no LE SDK.
+
+**The single SDK translation unit.** The LEASIMods/SDK headers define non-inline functions, so
+only `src/game/plugin.cpp` may include them (compiled `/permissive /w /bigobj`). Engine-facing code
+lives in `src/game/*_impl.inl` files that `plugin.cpp` `#include`s after the SDK; everything else
+sees the game only through SDK-free interfaces with opaque pointers and STL types
+(`src/game/game_ui.h`, `world.h`, `command.h`). `plugin.cpp` resets `#pragma pack()` after the SDK
+headers — keep that, or our structs get different layouts across TUs.
+
+**Threading.** `GameViewportClient.Tick` (seen in the `ProcessEvent` hook) is the once-per-frame
+pump on the game thread; anything that calls ProcessEvent or reads panels must run there. GameUI
+handles are valid for one tick only. The input arbiter (`src/input_arbiter.*`) subclasses the
+window procedure, swallows *claimed* chords at message time and runs handlers later on the tick.
+
+**Graph kernel (`src/Graph/`).** Engine-neutral menu/navigation core shared with the author's other
+accessibility mods (XCOM2/X2Access, CyberAccess, RTAccess; spec in
+`E:/Games/modding/WH40KRTAccess/docs/graph-a11y-spec.md`). STL-only by contract: no SDK, engine or
+Windows headers. `tests/` compiles it standalone and `tests/CheckKernelIncludes.cmake` enforces an
+allowlist of STL headers.
+
+**Navigator + recipes (`src/navigator/`).** The navigator probes for the topmost ready screen,
+attaches one `Recipe` (`recipe.h`) at a time, builds a graph from it every poll (immediate mode,
+never cache widget reads) and owns all speech for graph screens. Each recipe maps one Scaleform
+`BioSFPanel` + its `BioSFHandler_*` script object. Adding a recipe: define it in its family TU
+under `recipes/`, declare it in `recipes.h`, bump `kRecipeCount`, and place it in the `kRecipes`
+probe order in `navigator.cpp`. Per-screen research (handlers, Flash event ids, entry points) goes
+in `docs/surfaces/<screen>.md`.
+
+**Other subsystems** in `src/`: `speech` (Prism, thread-safe, mutable for capture), `subtitles`,
+`hud_feed`, `sfx` (miniaudio, sounds in `assets/sounds`), `ad_player` (cutscene audio description
+from `audio-description/`, pipeline in `docs/cutscene-capture.md` and `tools/*.py`), `scanner/`
+(object scanner, nav grid, auto-walk), `settings.h` (`LE1Access.ini`, defaults written on first
+read), `vocab.h` (every English string the mod itself says — the game's own TLK labels supply the
+localized content), `src/dev/` (dev server, screenshot, cutscene recorder; compiled only with
+`LE1ACCESS_DEVSERVER`).
+
+## Design rules for UI work
+
+- The graph navigator owns the navigation keys on every screen (arrows, Home/End, Tab, Space for
+  description). Don't hand keys back to the game and follow its cursor.
+- Keep vanilla feedback: act by calling the movie's own entry points / click handlers, or replay
+  keys with `InputArbiter::InjectKey` (held one frame) via `GameList` in
+  `src/navigator/recipes/flash_util.h`, so move/edge (`guierror`)/select sounds still play. Route
+  edges through `Recipe::OnEdge`.
+- Screen parity: expose exactly what a sighted player sees — read all on-screen text, but never
+  data the game doesn't display.
+
+## Repo conventions
+
+- Commit directly on `main`. Other sessions may share the worktree: stage only your own hunks.
+- Research material, third-party tool sources and game extractions go in the git-ignored
+  `reference/` (index in `reference/README.md`; extraction via `reference/tools/LexDump` and
+  `reference/tools/decompile_swf.sh`). Never in sibling folders.
+- `plugin.cpp`, `CMakeLists.txt`, `dev_server.cpp` and `justfile` are CRLF: edit with the Edit tool,
+  not `sed -i`/MSYS scripts (they convert to LF).
+- `justfile` is matched by the user's global gitignore but tracked: `git add -f justfile`.
+- `third_party/` submodules (prism v0.18.3, LEBinkProxy, LEASIMods, miniaudio 0.11.26) are
+  vendored unmodified.
