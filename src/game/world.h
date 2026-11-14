@@ -151,8 +151,11 @@ bool Shape(PawnShape& out);
 struct StreamGate {
     void* actor = nullptr;
     int index = -1;
-    Vec centre;  // its bounding box
+    // Its bounding box. From GatesToward / DetourGates: the box round the part of it where the game
+    // would apply it (see GatesToward), which is where to stand.
+    Vec centre;
     Vec extent;  // half size
+    int priority = 0; // m_nPriorityLevel: of the volumes holding the player, the highest applies
     std::vector<std::string> shows;   // chunks its live state makes visible (lowercase)
     std::vector<std::string> missing; // ...of those, the ones streamed but not visible now
     std::string detail; // diagnostics: states, their chunks, which are visible
@@ -164,7 +167,10 @@ std::vector<StreamGate> StreamGates();
 /// The volumes to walk into first when `p` is streamed out: those that stream in missing chunks and
 /// span the heights of both `from` and `p`, least straight-line detour first (one the player stands
 /// in before all). The nearest by straight line can sit behind a wall, so the walker tries them in
-/// order. Empty when `p` is not streamed out or no such volume exists.
+/// order. The game applies only one volume at a time (the one applied now while the player stays in
+/// it, else the highest-priority one holding the player): each comes narrowed to a spot where it
+/// would take over, and a volume with no such spot is left out. Empty when `p` is not streamed out
+/// or no such volume exists.
 std::vector<StreamGate> GatesToward(const Vec& from, const Vec& p);
 /// For a target in view whose way there is not: volumes near the player (spanning its height, at
 /// most `maxCost` of straight-line detour toward `p`) that stream in chunks hidden now. The ramp up

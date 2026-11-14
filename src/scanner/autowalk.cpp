@@ -267,26 +267,62 @@ bool BlockedByDoor(const World::PlayerView& pv)
     return true;
 }
 
-// The game's AI route. True when it gives a complete route (partial ones go to the grid).
-bool TryNodes(const World::Vec& goal)
+// The last complete node route found to the current target. The goal's area can stream out again
+// on the way (its nodes go with it): a later plan then finds only a partial route, which aims at
+// the shown node nearest the goal in a straight line and can lead back the way the walk came. The
+// remembered route still holds; walk on along it from where the player is.
+struct KnownRoute {
+    void* actor = nullptr;
+    int index = -1;
+    std::vector<World::Vec> points; // ends at the goal
+};
+KnownRoute gKnown;
+constexpr float kKnownRouteNear = 600.f; // rejoin the remembered route only from this close (6 m)
+
+bool RejoinKnownRoute(const World::PlayerView& pv, std::vector<World::Vec>& out)
+{
+    if (gKnown.actor != gTarget.actor || gKnown.index != gTarget.index || gKnown.points.size() < 2)
+        return false;
+    // The last point near enough and in plain sight: the player may stand past the first ones.
+    for (size_t k = gKnown.points.size() - 1; k-- > 0;) {
+        const World::Vec& p = gKnown.points[k];
+        if (Geo::Dist2D(pv.pos, p) < kKnownRouteNear && std::fabs(p.z - pv.pos.z) < kArriveHeight &&
+            NavGrid::ClearBetween(pv.pos, p)) {
+            out.assign(gKnown.points.begin() + static_cast<std::ptrdiff_t>(k), gKnown.points.end());
+            return true;
+        }
+    }
+    return false;
+}
+
+// The game's AI route. True when it gives a route worth walking: complete, or (unless
+// `completeOnly`) partial but ending well closer (from its end the walker plans again).
+bool TryNodes(const World::Vec& goal, bool completeOnly = false)
 {
     gTriedNodes = true;
     std::vector<World::Vec> route;
     bool partial = false;
+    World::PlayerView pv;
+    if (!World::Player(pv))
+        return false;
     if (!World::FindRoute(gTarget.actor, gTarget.index, goal, route, partial)) {
         LOG_INFO("AutoWalk: no AI route to %s [%s]", gTarget.name.c_str(), World::RouteDiagnostics().c_str());
+        route.clear();
+        partial = true;
+    } else {
+        LOG_INFO("AutoWalk: AI route to %s, %zu points%s [%s]", gTarget.name.c_str(), route.size(),
+                 partial ? " (partial)" : "", World::RouteDiagnostics().c_str());
+    }
+    if (!partial) {
+        gKnown = {gTarget.actor, gTarget.index, route};
+    } else if (RejoinKnownRoute(pv, route)) {
+        LOG_INFO("AutoWalk: on along the route found before, %zu points", route.size());
+        partial = false;
+    }
+    if (route.empty() || (partial && completeOnly))
         return false;
-    }
-    LOG_INFO("AutoWalk: AI route to %s, %zu points%s [%s]", gTarget.name.c_str(), route.size(),
-             partial ? " (partial)" : "", World::RouteDiagnostics().c_str());
-    // A partial route is worth walking when it ends well closer to the goal: from its end the
-    // walker plans again (the grid reaches what the nodes do not).
-    if (partial) {
-        World::PlayerView pv;
-        if (!World::Player(pv) || route.empty() ||
-            Geo::Dist2D(route.back(), goal) > Geo::Dist2D(pv.pos, goal) - kPartialGain)
-            return false;
-    }
+    if (partial && Geo::Dist2D(route.back(), goal) > Geo::Dist2D(pv.pos, goal) - kPartialGain)
+        return false;
     gRoute = std::move(route);
     gPartial = partial;
     return true;
@@ -366,6 +402,13 @@ void Plan(const World::PlayerView& pv, const World::Vec& goal, bool useNodes)
     gGating = false;
     gGates = World::GatesToward(pv.pos, goal);
     if (!gGates.empty()) {
+        // The goal's area is hidden, but its path nodes may be loaded: a complete node route walks
+        // there the way a player would, the areas showing as the walk nears them.
+        if (useNodes && TryNodes(goal, true)) {
+            gGates.clear();
+            BeginWalking(pv, goal);
+            return;
+        }
         BeginGate(pv, goal);
         return;
     }

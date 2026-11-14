@@ -185,7 +185,9 @@ FVector ToF(const Vec& v)
     return f;
 }
 
-void CollectLevels(ABioPlayerController* pc, std::vector<ULevelBase*>& out)
+// The persistent level and the visible sub-levels. `hidden` (optional): also the sub-levels loaded
+// but not shown now (the hub's next areas, kept loaded to show quickly), gathered there.
+void CollectLevels(ABioPlayerController* pc, std::vector<ULevelBase*>& out, std::vector<ULevelBase*>* hidden = nullptr)
 {
     AWorldInfo* wi = pc->WorldInfo;
     if (!wi)
@@ -194,8 +196,12 @@ void CollectLevels(ABioPlayerController* pc, std::vector<ULevelBase*>& out)
         out.push_back(static_cast<ULevelBase*>(wi->Outer));
     for (int i = 0; i < wi->StreamingLevels.Count; i++) {
         ULevelStreaming* s = wi->StreamingLevels.Data[i];
-        if (s && s->LoadedLevel && s->bIsVisible)
+        if (!s || !s->LoadedLevel)
+            continue;
+        if (s->bIsVisible)
             out.push_back(s->LoadedLevel);
+        else if (hidden)
+            hidden->push_back(s->LoadedLevel);
     }
 }
 
@@ -1045,6 +1051,7 @@ std::vector<StreamGate> StreamGates()
         g.index = t->ObjectInternalInteger;
         g.centre = ToVec(t->BrushComponent->Bounds.Origin);
         g.extent = ToVec(t->BrushComponent->Bounds.BoxExtent);
+        g.priority = t->m_nPriorityLevel;
         int live = LiveState(t, cv);
         for (int s = 0; s < t->StreamingStates.Count; s++) {
             const FBioStreamingState& st = t->StreamingStates.Data[s];
@@ -1056,7 +1063,9 @@ std::vector<StreamGate> StreamGates()
                 g.detail += std::string(" ") + n.GetName() + (vis ? "" : "*");
                 if (s != live)
                     continue;
-                if (!vis && ChunkHasGeometry(cv.streaming, chunk))
+                // Character levels (BioNPC_*) carry no floors, and the plot keeps many of them out
+                // (a squadmate's Normandy level): waiting for one never ends.
+                if (!vis && chunk.rfind("bionpc_", 0) != 0 && ChunkHasGeometry(cv.streaming, chunk))
                     g.missing.push_back(chunk);
                 g.shows.push_back(std::move(chunk));
             }
@@ -1114,17 +1123,96 @@ float BoxDistance(const StreamGate& g, const Vec& p)
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
+bool Encompasses(void* volume, const Vec& p)
+{
+    AVolume_execEncompassesPoint_Parms q{};
+    q.Loc = ToF(p);
+    return GameUI::Call(static_cast<UObject*>(volume), "Function Engine.Volume.EncompassesPoint", &q) && q.ReturnValue;
+}
+
+constexpr int kSpotGrid = 12;       // a volume the game would not apply everywhere: sampled this many
+constexpr float kSpotMinCell = 120.f; // times per side, in cells no smaller than this
+constexpr float kSpotInset = 40.f;
+
+// Where in volume `g` the game would apply it to a player standing there. The game applies one
+// volume at a time (native 0x140b3adf0): the one applied now while the player is still inside it
+// (sticky), else the highest-priority one holding the player. So `g` takes over only outside every
+// other volume holding the player now (one of them is the applied one) and outside every volume
+// of at least its priority. Sets g.centre/extent to a box round the best such point (least
+// straight-line detour from `from` to `p`); false when there is none.
+bool ApplySpot(StreamGate& g, const std::vector<StreamGate>& all, const std::vector<void*>& holdingPlayer,
+               const Vec& from, const Vec& p)
+{
+    std::vector<const StreamGate*> blockers;
+    for (const StreamGate& v : all) {
+        if (v.actor == g.actor)
+            continue;
+        bool overlaps = std::fabs(v.centre.x - g.centre.x) <= v.extent.x + g.extent.x &&
+                        std::fabs(v.centre.y - g.centre.y) <= v.extent.y + g.extent.y &&
+                        std::fabs(v.centre.z - g.centre.z) <= v.extent.z + g.extent.z;
+        if (!overlaps)
+            continue;
+        if (v.priority >= g.priority ||
+            std::find(holdingPlayer.begin(), holdingPlayer.end(), v.actor) != holdingPlayer.end())
+            blockers.push_back(&v);
+    }
+    if (blockers.empty())
+        return true; // applies anywhere inside: the whole box will do
+    const float ix = std::max(0.f, g.extent.x - kSpotInset), iy = std::max(0.f, g.extent.y - kSpotInset);
+    const int nx = std::clamp(static_cast<int>(2.f * ix / kSpotMinCell), 1, kSpotGrid);
+    const int ny = std::clamp(static_cast<int>(2.f * iy / kSpotMinCell), 1, kSpotGrid);
+    const float cx = 2.f * ix / nx, cy = 2.f * iy / ny;
+    // The pawn's centre height, kept inside the volume's height.
+    const float z = std::clamp(from.z, g.centre.z - g.extent.z + 1.f, g.centre.z + g.extent.z - 1.f);
+    float bestCost = 1e30f;
+    Vec best{};
+    for (int i = 0; i < nx; i++)
+        for (int j = 0; j < ny; j++) {
+            Vec s{g.centre.x - ix + cx * (i + 0.5f), g.centre.y - iy + cy * (j + 0.5f), z};
+            float cost = std::hypot(s.x - from.x, s.y - from.y) + std::hypot(p.x - s.x, p.y - s.y);
+            if (cost >= bestCost || !Encompasses(g.actor, s))
+                continue;
+            bool beaten = std::any_of(blockers.begin(), blockers.end(), [&](const StreamGate* b) {
+                return InGate(*b, s) && Encompasses(b->actor, s);
+            });
+            if (beaten)
+                continue;
+            bestCost = cost;
+            best = s;
+        }
+    if (bestCost >= 1e30f)
+        return false;
+    g.centre = {best.x, best.y, g.centre.z};
+    g.extent = {cx * 0.5f + kSpotInset * 0.5f, cy * 0.5f + kSpotInset * 0.5f, g.extent.z};
+    return true;
+}
+
 } // namespace
 
 // Volumes that stream in missing chunks and span the height of `from` (and of `p` when `spanTarget`),
 // least straight-line detour first; one the player stands in, before all. None costing over maxCost.
+// Each comes as the part of it where the game would apply it (ApplySpot); one it never would is left out.
 std::vector<StreamGate> RankGates(const Vec& from, const Vec& p, bool spanTarget, float maxCost)
 {
     auto spans = [](const StreamGate& g, float z) { return std::fabs(z - g.centre.z) <= g.extent.z + kGateZSlack; };
+    std::vector<StreamGate> all = StreamGates();
+    std::vector<void*> holdingPlayer;
+    for (const StreamGate& g : all)
+        if (InGate(g, from) && Encompasses(g.actor, from))
+            holdingPlayer.push_back(g.actor);
     std::vector<std::pair<float, StreamGate>> ranked;
-    for (StreamGate& g : StreamGates()) {
-        if (g.missing.empty() || !spans(g, from.z) || (spanTarget && !spans(g, p.z)))
+    for (const StreamGate& vol : all) {
+        if (vol.missing.empty() || !spans(vol, from.z) || (spanTarget && !spans(vol, p.z)))
             continue;
+        if (!InGate(vol, from) && BoxDistance(vol, from) + BoxDistance(vol, p) > maxCost)
+            continue; // its spot can only cost more
+        StreamGate g = vol;
+        if (!ApplySpot(g, all, holdingPlayer, from, p)) {
+            LOG_INFO("World: streaming volume at (%.0f, %.0f, %.0f) priority %d skipped: the game would not apply it "
+                     "anywhere the player can stand",
+                     vol.centre.x, vol.centre.y, vol.centre.z, vol.priority);
+            continue;
+        }
         float cost = InGate(g, from) ? -1.f : BoxDistance(g, from) + BoxDistance(g, p);
         if (cost <= maxCost)
             ranked.emplace_back(cost, std::move(g));
@@ -1448,13 +1536,15 @@ constexpr float kFallPenalty = 4000.f; // a link that drops off a ledge: only wh
 constexpr float kAnchorRange = 5000.f;
 constexpr int kAnchorTries = 16;
 constexpr float kTargetBody = 200.f; // a trace stopped this close to the point hit the target itself
+constexpr float kHiddenAttachPenalty = 500.f; // goal attach: a hidden node counts this much further
 
 struct NavGraph {
     std::vector<ANavigationPoint*> nodes;
     std::vector<Vec> pos;
     std::vector<std::vector<std::pair<int, float>>> out; // (to, cost)
     std::vector<bool> hasIn;
-    int edges = 0, jumps = 0, falls = 0, special = 0;
+    std::vector<bool> hidden; // in a sub-level loaded but not shown now (no collision there yet)
+    int edges = 0, jumps = 0, falls = 0, special = 0, hiddenNodes = 0;
 };
 
 // Links only a scripted move can take (mantle over cover, climb, ladder, teleport, cover swaps):
@@ -1469,10 +1559,16 @@ bool UnwalkableSpec(UReachSpec* spec)
 
 void BuildNavGraph(ABioPlayerController* pc, float pawnRadius, NavGraph& g)
 {
-    std::vector<ULevelBase*> levels;
-    CollectLevels(pc, levels);
+    // Hidden sub-levels too: a hub keeps its next areas loaded but hidden until the player walks
+    // near, and without their nodes the search aims at whatever shown node is nearest the goal in
+    // a straight line (on the Citadel, a dead end below the goal: walked to, then walked back from).
+    std::vector<ULevelBase*> levels, hiddenLevels;
+    CollectLevels(pc, levels, &hiddenLevels);
+    const size_t shownCount = levels.size();
+    levels.insert(levels.end(), hiddenLevels.begin(), hiddenLevels.end());
     std::unordered_map<ANavigationPoint*, int> slot;
-    for (ULevelBase* level : levels)
+    for (size_t l = 0; l < levels.size(); l++) {
+        ULevelBase* level = levels[l];
         for (int i = 0; i < level->Actors.Count; i++) {
             AActor* a = level->Actors.Data[i];
             if (!a || !a->Class || a->bDeleteMe || ::IsDefaultObject(a) || !a->IsA(GAME_CLASS(ANavigationPoint)))
@@ -1481,8 +1577,11 @@ void BuildNavGraph(ABioPlayerController* pc, float pawnRadius, NavGraph& g)
             if (slot.emplace(n, static_cast<int>(g.nodes.size())).second) {
                 g.nodes.push_back(n);
                 g.pos.push_back(ToVec(n->Location));
+                g.hidden.push_back(l >= shownCount);
+                g.hiddenNodes += l >= shownCount ? 1 : 0;
             }
         }
+    }
     g.out.assign(g.nodes.size(), {});
     g.hasIn.assign(g.nodes.size(), false);
     for (size_t i = 0; i < g.nodes.size(); i++) {
@@ -1553,8 +1652,12 @@ int AttachNode(const NavGraph& g, const Vec& at, bool leaving, const PawnShape& 
     for (size_t i = 0; i < g.nodes.size(); i++) {
         if (leaving ? g.out[i].empty() : !g.hasIn[i])
             continue;
+        if (leaving && g.hidden[i])
+            continue; // traces pass through hidden walls: the start must be on shown ground
         float dx = g.pos[i].x - at.x, dy = g.pos[i].y - at.y, dz = 2.f * (g.pos[i].z - at.z);
-        float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        // A hidden node's walls have no collision yet: the line trace sees through them, so a shown
+        // node goes first unless the hidden one is clearly nearer.
+        float d = std::sqrt(dx * dx + dy * dy + dz * dz) + (g.hidden[i] ? kHiddenAttachPenalty : 0.f);
         if (d < kAnchorRange)
             cands.push_back({d, static_cast<int>(i)});
     }
@@ -1597,7 +1700,7 @@ bool FindRoute(void* actor, int index, const Vec& point, std::vector<Vec>& out, 
 
     NavGraph g;
     BuildNavGraph(pc, shape.radius, g);
-    char diag[256];
+    char diag[384];
     int s = AttachNode(g, from, true, shape);
     int t = AttachNode(g, goal, false, shape);
     auto name = [&](int i) { return i < 0 ? "none" : g.nodes[i]->GetName(); };
@@ -1656,7 +1759,7 @@ bool FindRoute(void* actor, int index, const Vec& point, std::vector<Vec>& out, 
     // the first few nodes in plain sight.
     size_t first = 0;
     for (size_t k = std::min<size_t>(chain.size(), 4); k-- > 1;)
-        if (BodyClear(from, g.pos[chain[k]], shape)) {
+        if (!g.hidden[chain[k]] && BodyClear(from, g.pos[chain[k]], shape)) {
             first = k;
             break;
         }
@@ -1666,8 +1769,12 @@ bool FindRoute(void* actor, int index, const Vec& point, std::vector<Vec>& out, 
         partial = false;
         out.push_back(goal);
     }
-    snprintf(diag, sizeof(diag), "nodes=%zu links=%d (jump %d, special %d skipped, fall %d) start=%s goal=%s expanded=%d route=%zu nodes%s",
-             n, g.edges, g.jumps, g.special, g.falls, name(s), name(t), expanded, chain.size() - first, partial ? " (partial)" : "");
+    int hiddenOnRoute = 0;
+    for (size_t k = first; k < chain.size(); k++)
+        hiddenOnRoute += g.hidden[chain[k]] ? 1 : 0;
+    snprintf(diag, sizeof(diag), "nodes=%zu (%d hidden) links=%d (jump %d, special %d skipped, fall %d) start=%s goal=%s%s expanded=%d route=%zu nodes (%d hidden)%s",
+             n, g.hiddenNodes, g.edges, g.jumps, g.special, g.falls, name(s), name(t), t >= 0 && g.hidden[t] ? " (hidden)" : "",
+             expanded, chain.size() - first, hiddenOnRoute, partial ? " (partial)" : "");
     std::string hops;
     for (size_t k = first; k < chain.size(); k++) {
         const char* via = "";
