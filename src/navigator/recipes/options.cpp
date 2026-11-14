@@ -38,7 +38,10 @@ constexpr OptionsPanel kPanels[] = {
         {"DDResolution", "DDWinMode", "DDMultiMonitor", "CheckShadowDetail", "CheckShaderBlur",
             "CheckWaitVSync", "DDUncappedFramerate", "CheckShaderFilm", "CheckAntiAliasing"},
         10},
-    {2, "calibrationOptions", {"SliderBrightness", "CheckHDREnable", "SliderHDRContrast", "SliderHDRBrightness"}, 4},
+    // LE1 Community Patch (GUI_SF_Options_Persistent): "Mod controlled game settings" — the FOV
+    // slider; Option02-04 stay hidden and ModItems holds only the slider.
+    {7, "modOptions", {"SliderMods01"}, 1},
+    {2,"calibrationOptions", {"SliderBrightness", "CheckHDREnable", "SliderHDRContrast", "SliderHDRBrightness"}, 4},
     {3, "soundOptions", {"SliderVolumeVoice", "SliderVolumeFX", "SliderVolumeMusic"}, 3},
     {4, "inputOptions",
         {"CheckInvertYAxis", "SliderMouseSense", "MakoSteering", "DDThumbSense", "DDStickConfig", "DDShootConfig"}, 6},
@@ -201,8 +204,11 @@ std::unique_ptr<GraphRender> BuildOptions()
     GameList::Begin();
 
     if (panelId == kPanelMain) {
-        constexpr int kMainCount = 7; // MenuOptionStrings
-        for (int i = 0; i < kMainCount; i++) {
+        // MenuOptionStrings: 7 in vanilla, 8 with LE1 Community Patch (Mods page before Quit).
+        int mainCount = GameUI::FlashInt(panel, "MenuOptionStrings.length");
+        if (mainCount <= 0 || mainCount > 16)
+            mainCount = 7;
+        for (int i = 0; i < mainCount; i++) {
             const std::string mc = "mainList.textMC" + std::to_string(i);
             if (!FlashVisible(panel, mc))
                 continue;
@@ -213,7 +219,7 @@ std::unique_ptr<GraphRender> BuildOptions()
             row.current = (i == selected);
             AddRow(b, panel, prefix + std::to_string(i), row);
         }
-        AddButtons(b, panel, prefix, kMainCount, selected);
+        AddButtons(b, panel, prefix, mainCount, selected);
         return b.Build();
     }
 

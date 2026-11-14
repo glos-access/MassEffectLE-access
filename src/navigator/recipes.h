@@ -33,6 +33,7 @@ extern const Recipe kPauseMenuRecipe; // the Esc browser wheel (BioSFHandler_Bro
 extern const Recipe kSaveLoadRecipe;  // GUI_SF_SaveLoad.PCLoadSave (BioSFHandler_SaveGame / _LoadGame)
 extern const Recipe kJournalRecipe;   // GUI_SF_Journal.PC_Journal (BioSFHandler_Journal) — docs/surfaces/journal.md
 extern const Recipe kCodexRecipe;     // GUI_SF_Journal.PC_Codex (BioSFHandler_DataCodex) — docs/surfaces/codex.md
+extern const Recipe kModSettingsRecipe; // LE1 Community Patch Mod Settings Menu — docs/surfaces/mod-settings-menu.md
 
 extern const Recipe kLootRecipe;      // GUI_SF_Loot.PC_Loot (BioSFHandler_Loot) — docs/surfaces/loot.md
 
@@ -57,7 +58,7 @@ extern const Recipe kInventoryRecipe; // GUI_SF_Inventory.PCInventory (BioSFHand
 // ---- galaxy map (recipes/galaxy.cpp) — docs/surfaces/galaxy-map.md ----
 extern const Recipe kPlanetPanelRecipe; // GUI_SF_GalaxyMap planet panel (the map levels: src/galaxy/)
 
-constexpr std::size_t kRecipeCount = 19;
+constexpr std::size_t kRecipeCount = 20;
 
 } // namespace Recipes
 } // namespace Navigator

@@ -55,6 +55,9 @@ inline constexpr const char* ScreenSave = "Save";
 inline constexpr const char* ScreenLoad = "Load";
 inline constexpr const char* Unavailable = "unavailable";
 inline constexpr const char* NewContent = "new";
+// LE1 Community Patch's Mod Settings Menu: fallback title; "submenu" = the row's plus sign.
+inline constexpr const char* ScreenModSettings = "Mod settings";
+inline constexpr const char* Submenu = "submenu";
 // Journal (recipes/ingame_menu.cpp): fallbacks and state words the movie shows as icons.
 inline constexpr const char* ScreenJournal = "Journal";
 inline constexpr const char* ScreenCodex = "Codex";

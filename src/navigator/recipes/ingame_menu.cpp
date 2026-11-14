@@ -54,6 +54,8 @@ constexpr WheelItem kWheel[] = {
     {"squad", 2, 180, nullptr},
     {"ExitBtn", -1, 0, "closePress"},
     {"PC_Photo", -1, 0, "photoPress"},
+    // LE1 Community Patch's wheel (LE1CP_MainWheel): opens its Mod Settings Menu. Hidden in vanilla.
+    {"PC_ModSettings", -1, 0, "modSettingsPress"},
 };
 
 constexpr int kStateAlert = 1;
@@ -71,6 +73,8 @@ std::string WheelLabel(void* panel, const WheelItem& item)
         return GameUI::ResolveLabel(GameUI::FlashString(panel, "m_srResume"));
     if (mc == "PC_Photo")
         return GameUI::ResolveLabel(GameUI::FlashString(panel, "m_srPhotoMode"));
+    if (mc == "PC_ModSettings")
+        return GameUI::ResolveLabel(GameUI::FlashString(panel, "m_srModSettings"));
     if (mc == "exit")
         return Vocab::ExitGame;
     if (mc == "menu")
@@ -953,6 +957,103 @@ void LootEdge(GraphDir dir)
         GameList::OnEdge(dir);
 }
 
+// ---- Mod Settings Menu (LE1 Community Patch: ModHandler_ModSettingsMenu on GUI_MOD_ModSettingsMenu.ModMenu) ----
+//
+// docs/surfaces/mod-settings-menu.md. A stack of submenus, each one PCItemSlider list
+// (itemSlider.blocks: left / center / right text, state 0 normal / 1 disabled / 2 green, a plus
+// sign for "opens a submenu") and a right pane describing the ACTIVE row. The movie's key listener
+// moves the slider on Up/Down (SaveLoadMove sound, ItemSelectedEx updates the pane) — replayed
+// through GameList — and closes / pops a submenu on Esc (left to the game). Enter calls
+// actionOnPress (the Action button's press: ActionButtonPressedEx on the ACTIVE row: open the
+// submenu, or apply the setting and re-render), deferred until the game's cursor is on the row that
+// was spoken. A toggle is two rows swapping in place, so rows are keyed by index within the title.
+
+PendingPress gMsmPress;
+
+std::unique_ptr<GraphRender> BuildModSettings()
+{
+    void* panel = gScreen;
+    if (!GameUI::FlashBool(panel, "bInitted"))
+        return nullptr; // initMenu not run yet
+    const int total = GameUI::FlashInt(panel, "itemSlider.totalBlocks");
+    const int active = GameUI::FlashInt(panel, "itemSlider.activeIndex");
+    std::string title = FlashText(panel, "TitleTxt.text");
+    const std::string prefix = "msm/" + title + "/";
+
+    static std::string sLastView;
+    if (prefix + std::to_string(total) != sLastView) {
+        sLastView = prefix + std::to_string(total);
+        gMsmPress = {};
+        LOG_INFO("ModSettings: \"%s\", %d rows, active %d", title.c_str(), total, active);
+    }
+
+    if (!gMsmPress.key.empty()) {
+        if (GetTickCount64() > gMsmPress.until) {
+            LOG_WARN("ModSettings: cursor never reached row %d (at %d) — Enter dropped", gMsmPress.index, active);
+            gMsmPress = {};
+        } else if (active == gMsmPress.index && GameList::St().expectKey.empty()) {
+            gMsmPress = {};
+            GameUI::FlashInvoke(panel, "actionOnPress");
+        }
+    }
+
+    GraphBuilder b(&gState.Expanded);
+    GameList::Begin();
+    b.PushContext(title.empty() ? Vocab::ScreenModSettings : title);
+    b.BeginStop("list");
+    for (int i = 0; i < total && i < 500; i++) {
+        const std::string block = FlashElement(panel, "itemSlider.blocks", i);
+        std::string label = FlashText(panel, block + ".LeftText.LeftTxt.text");
+        const std::string center = FlashText(panel, block + ".CenterText.centerText.text");
+        if (!center.empty())
+            label += (label.empty() ? "" : ", ") + center;
+        if (label.empty())
+            label = Vocab::UnnamedItem(i);
+        const std::string key = prefix + std::to_string(i);
+
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        vt.Announcements.emplace_back(NodeAnnouncement(
+            [panel, block]() { return FlashText(panel, block + ".RightText.RightText.text"); }, /*live*/ true,
+            AnnouncementKinds::Value));
+        if (FlashVisible(panel, block + ".Plus"))
+            vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Submenu));
+        if (GameUI::FlashInt(panel, block + ".state") == 1)
+            vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Unavailable));
+        vt.OnActivate = [key, i]() { gMsmPress = {key, i, GetTickCount64() + 2000}; };
+        vt.OnTooltip = [panel]() {
+            if (!GameList::St().expectKey.empty())
+                return; // the right pane still describes the previous row
+            std::string text;
+            AddField(text, panel, "", FlashText(panel, "rightPane.InputLocation.text"));
+            AddField(text, panel, "", FlashText(panel, "rightPane.text"));
+            if (!text.empty())
+                Speech::Speak(text, /*interrupt*/ true);
+        };
+        GameList::AddRow(b, key, std::move(vt), i == active, 0);
+    }
+    if (total <= 0)
+        b.AddLabel(ControlId::Structural(prefix + "empty"), []() -> std::string { return Vocab::EmptyList; });
+    b.PopContext();
+    return b.Build();
+}
+
+void* ProbeModSettings()
+{
+    GameUI::PanelInfo info = GameUI::FindPanelByHandler("ModHandler_ModSettingsMenu");
+    if (!info.panel || !info.focus || !info.visible || info.inputDisabled)
+        return nullptr;
+    return info.panel;
+}
+
+// The title is the list's context, spoken on landing.
+std::string ModSettingsName()
+{
+    return {};
+}
+
 } // namespace
 
 const Recipe kLootRecipe{"loot", ProbeLoot, BuildLoot, LootName, LootEdge};
@@ -960,6 +1061,7 @@ const Recipe kPauseMenuRecipe{"pause menu", ProbePauseMenu, BuildPauseMenu, Paus
 const Recipe kJournalRecipe{"journal", ProbeJournal, BuildJournal, JournalName, JournalEdge};
 const Recipe kCodexRecipe{"codex", ProbeCodex, BuildCodex, CodexName, CodexEdge};
 const Recipe kSaveLoadRecipe{"save/load", ProbeSaveLoad, BuildSaveLoad, SaveLoadName};
+const Recipe kModSettingsRecipe{"mod settings", ProbeModSettings, BuildModSettings, ModSettingsName, GameList::OnEdge};
 
 } // namespace Recipes
 } // namespace Navigator

@@ -158,6 +158,16 @@ PanelInfo FocusPanel()
     return Describe(gManager->m_FocusPanel);
 }
 
+// The class or one of its superclasses is `name`: mods replace handlers with thin subclasses
+// (LE1 Community Patch: LE1CP_MainWheel, BioSFHandler_PCOptions_Persistent).
+static bool IsHandlerClass(UClass* cls, const char* name)
+{
+    for (UField* c = cls; c; c = static_cast<UStruct*>(c)->SuperField)
+        if (strcmp(c->GetName(), name) == 0)
+            return true;
+    return false;
+}
+
 PanelInfo FindPanelByHandler(const char* handlerClass)
 {
     if (!gManager)
@@ -168,7 +178,7 @@ PanelInfo FindPanelByHandler(const char* handlerClass)
             continue;
         for (int h = 0; h < panel->ScriptHandlers.Count; h++) {
             UBioSFHandler* handler = panel->ScriptHandlers.Data[h];
-            if (handler && handler->Class && strcmp(handler->Class->GetName(), handlerClass) == 0) {
+            if (handler && IsHandlerClass(handler->Class, handlerClass)) {
                 PanelInfo info = Describe(panel);
                 info.handler = handler;
                 info.handlerClass = handlerClass;
