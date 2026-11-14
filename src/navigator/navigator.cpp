@@ -281,10 +281,26 @@ void LogFocusPanel()
 }
 
 // ---- key handlers (game thread, via the arbiter's drain) ----
+//
+// The arbiter drains before Navigator::OnTick, and the poll that revalidates the screen runs only
+// every kPollIntervalMs: a key can land after the game closed the screen (HideSkillGame, a menu's
+// own close) but before the poll noticed. Moving rebuilds the graph and actions call into the
+// movie, both against gScreen — re-probe first, or Build() reads a torn-down movie and the engine
+// dereferences null. Probes are written to be safe on a closing screen (they run every poll).
+bool ScreenStillUp()
+{
+    if (!gGraph || !gActive)
+        return false;
+    if (gActive->Probe() != gScreen) {
+        Detach();
+        return false;
+    }
+    return true;
+}
 
 void OnArrow(GraphDir dir)
 {
-    if (!gGraph)
+    if (!ScreenStillUp())
         return;
     if (dir == GraphDir::Left || dir == GraphDir::Right) {
         if (gGraph->TryAdjust(dir == GraphDir::Right ? 1 : -1, /*large*/ false)) {
@@ -305,7 +321,7 @@ void OnArrow(GraphDir dir)
 
 void OnEdgeJump(GraphDir dir)
 {
-    if (!gGraph)
+    if (!ScreenStillUp())
         return;
     MoveResult r = gGraph->MoveToEdge(dir);
     if (r.Moved) {
@@ -316,7 +332,7 @@ void OnEdgeJump(GraphDir dir)
 
 void OnStop(int dir)
 {
-    if (!gGraph)
+    if (!ScreenStillUp())
         return;
     MoveResult r = gGraph->MoveStop(dir, /*wrap*/ true);
     if (r.Moved) {
@@ -327,19 +343,19 @@ void OnStop(int dir)
 
 void OnTooltipKey()
 {
-    if (gGraph)
+    if (ScreenStillUp())
         gGraph->Tooltip(); // the node's action owns the speech; none → silent
 }
 
 void OnSecondaryKey()
 {
-    if (gGraph && gGraph->Secondary())
+    if (ScreenStillUp() && gGraph->Secondary())
         SpeakStateAfterChange();
 }
 
 void OnActivateShiftKey()
 {
-    if (gGraph && gGraph->ActivateShift())
+    if (ScreenStillUp() && gGraph->ActivateShift())
         SpeakStateAfterChange();
 }
 
@@ -349,7 +365,7 @@ namespace Recipes {
 
 void OnActivate()
 {
-    if (gGraph && gGraph->Activate())
+    if (ScreenStillUp() && gGraph->Activate())
         SpeakStateAfterChange();
 }
 
