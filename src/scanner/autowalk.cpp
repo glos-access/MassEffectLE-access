@@ -74,6 +74,7 @@ ULONGLONG gProgressAt = 0;
 ULONGLONG gPlannedAt = 0;
 World::Vec gProgressPos;
 bool gInCover = false; // snapped into cover this walk and not out yet (logs entry / exit once)
+bool gAvoiding = false; // the grid routes round the characters near (set after a stall)
 
 // The goal sits in a part of the level that is streamed out (no collision: the grid cannot see
 // it). Walk into the streaming volume that shows it (stairwell, corridor), wait for the chunks,
@@ -267,21 +268,54 @@ bool BlockedByDoor(const World::PlayerView& pv)
     return true;
 }
 
-// The last complete node route found to the current target. The goal's area can stream out again
-// on the way (its nodes go with it): a later plan then finds only a partial route, which aims at
-// the shown node nearest the goal in a straight line and can lead back the way the walk came. The
-// remembered route still holds; walk on along it from where the player is.
+// What earlier walks to the current target learnt, kept across stops and restarts (a closed door
+// stops the walk; the player opens it and walks on). The goal's area can stream out on the way (its
+// nodes go with it): a later plan then finds only a partial route, which aims at the node nearest
+// the goal in a straight line, often a dead end below it that the walk already came from.
+//  - `points`: the last complete route found (nodes or grid), rejoined from where the player is.
+//  - `deadEnds`: ends of partial routes reached already; one ending there again is not walked.
 struct KnownRoute {
     void* actor = nullptr;
     int index = -1;
     std::vector<World::Vec> points; // ends at the goal
+    std::vector<World::Vec> deadEnds;
 };
 KnownRoute gKnown;
 constexpr float kKnownRouteNear = 600.f; // rejoin the remembered route only from this close (6 m)
+constexpr float kDeadEndNear = 300.f;    // a partial route ending this near (2D) a dead end ends there
+
+KnownRoute& Known()
+{
+    if (gKnown.actor != gTarget.actor || gKnown.index != gTarget.index)
+        gKnown = {gTarget.actor, gTarget.index, {}, {}};
+    return gKnown;
+}
+
+void RememberRoute(const std::vector<World::Vec>& route)
+{
+    if (route.size() >= 2)
+        Known().points = route;
+}
+
+bool AtDeadEnd(const World::Vec& p)
+{
+    const KnownRoute& k = Known();
+    return std::any_of(k.deadEnds.begin(), k.deadEnds.end(), [&](const World::Vec& d) {
+        return Geo::Dist2D(d, p) < kDeadEndNear && std::fabs(d.z - p.z) < kArriveHeight;
+    });
+}
+
+void RememberDeadEnd(const World::Vec& at)
+{
+    if (!AtDeadEnd(at)) {
+        Known().deadEnds.push_back(at);
+        LOG_INFO("AutoWalk: dead end toward %s at (%.0f, %.0f, %.0f)", gTarget.name.c_str(), at.x, at.y, at.z);
+    }
+}
 
 bool RejoinKnownRoute(const World::PlayerView& pv, std::vector<World::Vec>& out)
 {
-    if (gKnown.actor != gTarget.actor || gKnown.index != gTarget.index || gKnown.points.size() < 2)
+    if (Known().points.size() < 2)
         return false;
     // The last point near enough and in plain sight: the player may stand past the first ones.
     for (size_t k = gKnown.points.size() - 1; k-- > 0;) {
@@ -313,14 +347,14 @@ bool TryNodes(const World::Vec& goal, bool completeOnly = false)
         LOG_INFO("AutoWalk: AI route to %s, %zu points%s [%s]", gTarget.name.c_str(), route.size(),
                  partial ? " (partial)" : "", World::RouteDiagnostics().c_str());
     }
-    if (!partial) {
-        gKnown = {gTarget.actor, gTarget.index, route};
-    } else if (RejoinKnownRoute(pv, route)) {
-        LOG_INFO("AutoWalk: on along the route found before, %zu points", route.size());
-        partial = false;
-    }
+    if (!partial)
+        RememberRoute(route);
     if (route.empty() || (partial && completeOnly))
         return false;
+    if (partial && AtDeadEnd(route.back())) {
+        LOG_INFO("AutoWalk: that route ends at a dead end walked to before");
+        return false;
+    }
     if (partial && Geo::Dist2D(route.back(), goal) > Geo::Dist2D(pv.pos, goal) - kPartialGain)
         return false;
     gRoute = std::move(route);
@@ -400,6 +434,15 @@ void Plan(const World::PlayerView& pv, const World::Vec& goal, bool useNodes)
     gPartial = false;
     gPlannedAt = GetTickCount64();
     gGating = false;
+    // A complete route found before (this walk or an earlier one to the same target) that passes
+    // near: walk on along it rather than search again (a fresh search can only see what is shown).
+    // Not after a stall (`useNodes` false): that route is what just stalled.
+    if (useNodes && RejoinKnownRoute(pv, gRoute)) {
+        LOG_INFO("AutoWalk: on along the route found before to %s, %zu points", gTarget.name.c_str(), gRoute.size());
+        gGates.clear();
+        BeginWalking(pv, goal);
+        return;
+    }
     gGates = World::GatesToward(pv.pos, goal);
     if (!gGates.empty()) {
         // The goal's area is hidden, but its path nodes may be loaded: a complete node route walks
@@ -533,6 +576,8 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     // A partial route ends at the reachable point nearest the goal: plan the next leg from
     // there, or after enough legs stop and say so.
     if (gPartial && finalLeg && Geo::Dist2D(pv.pos, aim) < kWaypointReach) {
+        // The nearest this route could get: a later partial route ending here again is no way on.
+        RememberDeadEnd(aim);
         // A leg that brought us no closer would only be planned again the same way.
         float left = Geo::Dist3D(pv.pos, goal);
         bool gained = left < gLegBest - kLegGain;
@@ -562,6 +607,7 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
             std::vector<World::Vec> pawns = World::PawnsNear(pv.pos, kAvoidPawnsNear);
             LOG_INFO("AutoWalk: stalled at point %zu of %zu, grid re-plan %d, round %zu characters near", gNext,
                      gRoute.size(), gReplans, pawns.size());
+            gAvoiding = !pawns.empty();
             NavGrid::Avoid(std::move(pawns));
             ResetProgress(pv.pos);
             Plan(pv, goal, false);
@@ -615,6 +661,15 @@ void PumpPlanner()
         return;
     World::PlayerView pv;
     World::Vec goal;
+    // Hemmed in by the characters routed round (a crowd, a squadmate at each side): no first step
+    // at all. Route through them again; they usually step aside.
+    if (st == NavGrid::Status::Failed && gAvoiding && !gGating && World::Player(pv) && Goal(goal)) {
+        LOG_INFO("AutoWalk: no way round the characters near; planning through them");
+        gAvoiding = false;
+        NavGrid::Avoid({});
+        BeginGrid(pv, goal);
+        return;
+    }
     if (!World::Player(pv))
         return;
     if (!Goal(goal)) {
@@ -635,8 +690,10 @@ void PumpPlanner()
     if (st == NavGrid::Status::Found || st == NavGrid::Status::Partial) {
         gRoute = NavGrid::Path();
         gPartial = st == NavGrid::Status::Partial;
-        if (!gPartial && !gGating)
+        if (!gPartial && !gGating) {
             gRoute.push_back(goal);
+            RememberRoute(gRoute);
+        }
         if (gGating && gRoute.empty()) // the box was reached at once: the route is to stay put
             gRoute.push_back(pv.pos);
         // A partial grid route that barely moves us is no route; try the AI route instead.
@@ -647,7 +704,8 @@ void PumpPlanner()
         // A partial grid route that ends hardly nearer (a dead end by the goal, a balcony below it)
         // is not worth walking: search wide first (the way up can lead far round).
         if (gPartial && !gGating && !gWideTried && !gRoute.empty() &&
-            Geo::Dist2D(gRoute.back(), goal) > Geo::Dist2D(pv.pos, goal) - kPartialGain && TryDetour(pv, goal))
+            (Geo::Dist2D(gRoute.back(), goal) > Geo::Dist2D(pv.pos, goal) - kPartialGain || AtDeadEnd(gRoute.back())) &&
+            TryDetour(pv, goal))
             return;
         if (!gRoute.empty()) {
             BeginWalking(pv, goal);
@@ -673,6 +731,7 @@ void PlanJourney(const World::PlayerView& pv, const World::Vec& target)
     gDetoured.clear();
     gWideTried = false;
     NavGrid::Avoid({});
+    gAvoiding = false;
     gLift = Lift::None;
     if (ChooseElevator(pv, target))
         BeginLift();
@@ -780,6 +839,7 @@ void Stop(const char* say)
     gRoute.clear();
     NavGrid::Cancel();
     NavGrid::Avoid({});
+    gAvoiding = false;
     if (was)
         LOG_INFO("AutoWalk: stopped%s%s", say ? ": " : "", say ? say : "");
     if (was && say)
