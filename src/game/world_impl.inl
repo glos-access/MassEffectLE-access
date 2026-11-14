@@ -346,6 +346,74 @@ bool MapNoteConditionPasses(ABioMapNote* n, ABioPlayerController* pc)
     return p.ReturnValue;
 }
 
+// The area map the game shows where the player stands (native 0x140b5abc0, read in Ghidra): the
+// highest-priority BioTriggerStream holding the point (0x140b3adf0) gives its m_oAreaMapOverride,
+// else its live state's InChunkName names the chunk, and the loaded level "<chunk>_DSG" (_DS1,
+// _DS2, _LAY) carries the map in its own BioWorldInfo.m_oAreaMap. Outside every stream volume the
+// persistent level's WorldInfo does. The area map and the HUD radar list only the map notes whose
+// m_oAreaMap is this movie: one Citadel level holds several (Lower Wards: markets, Flux, Chora's
+// Den), each with its own notes. Null when unknown: then no note is filtered by map.
+UObject* CurrentAreaMap(ABioPlayerController* pc, const std::vector<ULevelBase*>& levels, const FVector& at)
+{
+    AWorldInfo* wi = pc->WorldInfo;
+    if (!wi || !wi->IsA(GAME_CLASS(ABioWorldInfo)))
+        return nullptr;
+    auto* bw = static_cast<ABioWorldInfo*>(wi);
+    ABioTriggerStream* trigger = nullptr;
+    for (ULevelBase* level : levels)
+        for (int i = 0; i < level->Actors.Count; i++) {
+            AActor* a = level->Actors.Data[i];
+            if (!a || !a->Class || a->bDeleteMe || !a->IsA(GAME_CLASS(ABioTriggerStream)))
+                continue;
+            auto* t = static_cast<ABioTriggerStream*>(a);
+            if (trigger && t->m_nPriorityLevel <= trigger->m_nPriorityLevel)
+                continue;
+            AVolume_execEncompassesPoint_Parms p{};
+            p.Loc = at;
+            if (GameUI::Call(t, "Function Engine.Volume.EncompassesPoint", &p) && p.ReturnValue)
+                trigger = t;
+        }
+    std::vector<std::string> wanted;
+    if (trigger) {
+        if (trigger->m_oAreaMapOverride)
+            return trigger->m_oAreaMapOverride;
+        if (trigger->StreamingStates.Count <= 0)
+            return nullptr;
+        // Its live state (0x140b34970): the first after state 0 whose name is an enabled world
+        // state, else state 0.
+        int live = 0;
+        for (int s = 1; s < trigger->StreamingStates.Count && live == 0; s++)
+            for (int w = 0; w < bw->m_WorldStreamingStates.Count; w++)
+                if (bw->m_WorldStreamingStates.Data[w].Enabled &&
+                    SameName(bw->m_WorldStreamingStates.Data[w].Name, trigger->StreamingStates.Data[s].StateName)) {
+                    live = s;
+                    break;
+                }
+        const std::string chunk = trigger->StreamingStates.Data[live].InChunkName.GetName();
+        for (const char* suffix : {"_DSG", "_DS1", "_DS2", "_LAY"})
+            wanted.push_back(chunk + suffix);
+    } else {
+        UObject* pkg = wi;
+        while (pkg->Outer)
+            pkg = pkg->Outer;
+        wanted.push_back(pkg->Name.GetName());
+    }
+    for (ULevelBase* level : levels) {
+        UObject* pkg = level;
+        while (pkg->Outer)
+            pkg = pkg->Outer;
+        const char* name = pkg->Name.GetName();
+        if (std::none_of(wanted.begin(), wanted.end(), [&](const std::string& w) { return _stricmp(w.c_str(), name) == 0; }))
+            continue;
+        AActor* info = level->Actors.Count > 0 ? level->Actors.Data[0] : nullptr;
+        if (info && info->IsA(GAME_CLASS(ABioWorldInfo)) && static_cast<ABioWorldInfo*>(info)->m_oAreaMap)
+            return static_cast<ABioWorldInfo*>(info)->m_oAreaMap;
+    }
+    return nullptr;
+}
+
+UObject* gCensusAreaMap = nullptr; // CurrentAreaMap for the census in progress
+
 // `self` = what the player controls (Shepard or the vehicle), never listed; `player` =
 // Shepard, whose squad and behavior the rest is judged from.
 void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* player, std::vector<Entity>& out)
@@ -425,7 +493,14 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
         ABioMapNote* n = static_cast<ABioMapNote*>(a);
         if (!n->m_bShowOnAreamap && !n->m_bShowOnRadar)
             return;
-        if (!MapNoteConditionPasses(n, pc))
+        // Same test the area map and radar make (native 0x140a64ca0): a journal-linked note shows
+        // only while its quest's newest task names it (m_nLinkedQuest, refreshed each second by
+        // the note's own tick, 0x140a65250; -1 = not named, 0 = never evaluated) and its plot
+        // conditional is not consulted; any other note passes its conditional. Most Citadel
+        // "mapj_" notes (Harkin, Wong, Septimus...) are linked: before or after their task, hidden.
+        if (n->m_bLinkedToJournal ? n->m_nLinkedQuest <= 0 : !MapNoteConditionPasses(n, pc))
+            return;
+        if (gCensusAreaMap && n->m_oAreaMap && !SameName(n->m_oAreaMap->Name, gCensusAreaMap->Name))
             return;
         e.kind = Kind::MapNote;
         e.name = n->m_sMapNoteName ? GameUI::StringRef(n->m_sMapNoteName) : std::string();
@@ -634,6 +709,18 @@ std::vector<Entity> Census()
     APawn* self = ControlledPawn();
     std::vector<ULevelBase*> levels;
     CollectLevels(pc, levels);
+    if (AActor* at = self ? static_cast<AActor*>(self) : player)
+        gCensusAreaMap = CurrentAreaMap(pc, levels, at->Location);
+    else
+        gCensusAreaMap = nullptr;
+    {
+        static int sLoggedMap = -1;
+        const int mapIndex = gCensusAreaMap ? gCensusAreaMap->ObjectInternalInteger : 0;
+        if (mapIndex != sLoggedMap) {
+            sLoggedMap = mapIndex;
+            LOG_INFO("World: area map %s", gCensusAreaMap ? gCensusAreaMap->GetFullName(false) : "(none)");
+        }
+    }
     std::vector<AActor*> proxies;
     for (ULevelBase* level : levels) {
         for (int i = 0; i < level->Actors.Count; i++) {

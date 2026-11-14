@@ -25,6 +25,20 @@ pin the player set is the only direction hint.
   (`m_nLinkedQuest` = quest id, flag `m_bSeen` set) while its quest's **newest** task names it, and
   drops to -1 once a newer task is added (here "Continue to Dig Site", which has no marker).
   `m_sJournalTask` is not cleared, so test `m_nLinkedQuest > 0`. Unlinked notes read 0.
+- **Which notes show** (native 0x140a64ca0, used by the area map 0x140af6290 with `1` and the
+  radar 0x140c78fd0 with `0`): the matching `m_bShowOnAreamap`/`m_bShowOnRadar` flag; then a
+  `m_bLinkedToJournal` note shows only while `m_nLinkedQuest != -1` (refreshed by the quest lookup
+  0x140abb560), its plot conditional **not** consulted; any other note needs its conditional
+  (`m_nIndex` -1 = none). The note's tick (0x140a65250) re-evaluates this every `m_fUpdateDelay`
+  (1 s) into `m_bSeen`, only for area-map notes. Most Citadel `mapj_` notes are linked: hidden
+  before and after their task.
+- **Area-map filter**: both the area map and the radar keep only notes whose `m_oAreaMap` is the
+  current area-map movie (0x140b5abc0): the highest-priority `BioTriggerStream` holding the player
+  (0x140b3adf0) gives `m_oAreaMapOverride`, else its live state's `InChunkName` + `_DSG`/`_DS1`/
+  `_DS2`/`_LAY` names a loaded level whose own `BioWorldInfo.m_oAreaMap` it is; outside every
+  volume the persistent level's. One level often holds several maps (`BIOA_STA60_00_DSG`: three;
+  `BIOA_STA20_01_DSG` holds Wards-map notes loaded on the Presidium). The scanner mirrors both
+  (`World::Census`, verified live on the Presidium 2026-11-14: 35 → 23 notes, area map MapSTA20).
 - Journal runtime state (which tasks were added, in what order): native
   `BioQuestProgressionMap.QuestProgression` (TMap, `m_oQuestProgress` on the plot manager);
   the journal handler's `lstQuests` holds `GuiQuestInfo {sName, nID, nAdded, bComplete, bUpdated}`
