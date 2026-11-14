@@ -1168,6 +1168,21 @@ bool Encompasses(void* volume, const Vec& p)
     return GameUI::Call(static_cast<UObject*>(volume), "Function Engine.Volume.EncompassesPoint", &q) && q.ReturnValue;
 }
 
+// A floor under p (within a floor's height) with room for the pawn standing on it: not inside a
+// wall, not over a hidden chunk (no collision there).
+bool StandableNear(const Vec& p, const PawnShape& shape)
+{
+    TraceHit floor = Trace({p.x, p.y, p.z + shape.halfHeight}, {p.x, p.y, p.z - shape.halfHeight - 250.f}, {0, 0, 0}, false);
+    if (!floor.blocked || floor.normal.z < shape.walkableZ)
+        return false;
+    // The pawn's box, lifted a step off the floor, swept up a little: blocked = solid around it.
+    float lift = shape.maxStep + 2.f;
+    Vec ext{shape.radius * 0.85f, shape.radius * 0.85f, std::max(10.f, shape.halfHeight - lift)};
+    Vec a{p.x, p.y, floor.loc.z + lift + ext.z};
+    TraceHit room = Trace(a, {a.x, a.y, a.z + 10.f}, ext, false);
+    return !room.blocked;
+}
+
 constexpr int kSpotGrid = 12;       // a volume the game would not apply everywhere: sampled this many
 constexpr float kSpotMinCell = 120.f; // times per side, in cells no smaller than this
 constexpr float kSpotInset = 40.f;
@@ -1202,22 +1217,31 @@ bool ApplySpot(StreamGate& g, const std::vector<StreamGate>& all, const std::vec
     const float cx = 2.f * ix / nx, cy = 2.f * iy / ny;
     // The pawn's centre height, kept inside the volume's height.
     const float z = std::clamp(from.z, g.centre.z - g.extent.z + 1.f, g.centre.z + g.extent.z - 1.f);
-    float bestCost = 1e30f;
-    Vec best{};
+    // Nearest the straight line first; the first spot the game would apply it at that has a visible
+    // floor with room for the pawn (a corner over a hidden chunk, or inside a wall, cannot be reached).
+    std::vector<std::pair<float, Vec>> samples;
     for (int i = 0; i < nx; i++)
         for (int j = 0; j < ny; j++) {
             Vec s{g.centre.x - ix + cx * (i + 0.5f), g.centre.y - iy + cy * (j + 0.5f), z};
-            float cost = std::hypot(s.x - from.x, s.y - from.y) + std::hypot(p.x - s.x, p.y - s.y);
-            if (cost >= bestCost || !Encompasses(g.actor, s))
-                continue;
-            bool beaten = std::any_of(blockers.begin(), blockers.end(), [&](const StreamGate* b) {
-                return InGate(*b, s) && Encompasses(b->actor, s);
-            });
-            if (beaten)
-                continue;
-            bestCost = cost;
-            best = s;
+            samples.emplace_back(std::hypot(s.x - from.x, s.y - from.y) + std::hypot(p.x - s.x, p.y - s.y), s);
         }
+    std::sort(samples.begin(), samples.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    PawnShape shape;
+    Shape(shape);
+    float bestCost = 1e30f;
+    Vec best{};
+    for (const auto& [cost, s] : samples) {
+        if (!Encompasses(g.actor, s))
+            continue;
+        bool beaten = std::any_of(blockers.begin(), blockers.end(), [&](const StreamGate* b) {
+            return InGate(*b, s) && Encompasses(b->actor, s);
+        });
+        if (beaten || !StandableNear(s, shape))
+            continue;
+        bestCost = cost;
+        best = s;
+        break;
+    }
     if (bestCost >= 1e30f)
         return false;
     g.centre = {best.x, best.y, g.centre.z};
