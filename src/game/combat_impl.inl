@@ -659,6 +659,31 @@ void Tick()
     DWORD fgPid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &fgPid);
     const bool rmbHeld = fgPid == GetCurrentProcessId() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
+    // Leaving the Mako with its magnification on keeps the player zoomed on foot (UNC90
+    // 2026-11-15: "Zoom 1", exit, then IsZoomed true for 14 minutes with nobody aiming): auto-aim
+    // armed and said "No targets", and the reticle only took combat targets. For a few seconds
+    // after the exit, drop a zoom the player is not holding.
+    static bool sHadVehicle = false;
+    static int sUnzoomTicks = 0;
+    if (sHadVehicle && !vehicle)
+        sUnzoomTicks = 120; // ~2 s at 60 fps: the exit runs over several frames
+    sHadVehicle = vehicle != nullptr;
+    if (sUnzoomTicks > 0) {
+        sUnzoomTicks--;
+        if (pc && player && !vehicle && !rmbHeld && Zoomed(pc)) {
+            struct {
+                ABioPlayerController_eventSetZoomed_Parms p;
+                unsigned char locals[32];
+            } z{};
+            z.p.bZoomState = 0;
+            GameUI::Call(pc, "Function SFXGame.BioPlayerController.SetZoomed", &z);
+            const bool still = Zoomed(pc);
+            if (!still || sUnzoomTicks == 0)
+                LOG_INFO("Combat: cleared the zoom left over from the Mako (%s)", still ? "still zoomed" : "ok");
+            if (!still)
+                sUnzoomTicks = 0;
+        }
+    }
     const bool armedNow = vehicle ? gVehicleAim.load() : player && (Zoomed(pc) || (gArmed && rmbHeld));
     const bool aiming = Settings::On(Settings::Id::AutoAim) && pc && !pc->bCinematicMode && armedNow;
     if (!aiming) {
