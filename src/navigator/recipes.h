@@ -56,10 +56,13 @@ extern const Recipe kSpecializationRecipe;  // GUI_SF_CharacterRecord.Specializa
 // ---- inventory (recipes/inventory.cpp) — docs/surfaces/inventory.md ----
 extern const Recipe kInventoryRecipe; // GUI_SF_Inventory.PCInventory (BioSFHandler_PCInventory + _XMods)
 
+// ---- store (recipes/shop.cpp) — docs/surfaces/store.md ----
+extern const Recipe kShopRecipe; // GUI_SF_Shop.PCShop (BioSFHandler_Shop)
+
 // ---- galaxy map (recipes/galaxy.cpp) — docs/surfaces/galaxy-map.md ----
 extern const Recipe kPlanetPanelRecipe; // GUI_SF_GalaxyMap planet panel (the map levels: src/galaxy/)
 
-constexpr std::size_t kRecipeCount = 21;
+constexpr std::size_t kRecipeCount = 22;
 
 } // namespace Recipes
 } // namespace Navigator

@@ -90,6 +90,9 @@ const Recipe* const kRecipes[] = {
     &kCodexRecipe,
     // Loot opens over the world (or the inventory); its salvage Yes/No is a message box above.
     &kLootRecipe,
+    // The store opens from a merchant's conversation; its Yes/No, "Insufficient Credits" and
+    // inventory-full notices are message boxes above.
+    &kShopRecipe,
     // The skill game opens over the world (the "low omni-gel" notice is a message box above).
     &kSkillGameRecipe,
     &kSkillGameResultRecipe,

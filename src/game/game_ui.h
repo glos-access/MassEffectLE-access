@@ -132,6 +132,14 @@ void BrowserWheelAim(void* handler, int degrees);
 /// in Upgrades mode). The movie's own path is mouse / right stick only.
 bool InventoryMarkJunk(bool upgrades, int index, bool junk);
 
+// ---- store (docs/surfaces/store.md) ----
+
+/// Mark or unmark the store's current item (the handler's m_currentGUIIndex, which follows the
+/// movie's cursor through SelectItemShop) as junk, as the movie's junk icon does (ExternalInterface
+/// MarkItemAsJunk), then RebuildAndUpdateShopInventory(guiIndex, false) so the icon is redrawn with
+/// the cursor kept. The movie's own path is mouse / right stick only.
+bool ShopMarkJunk(int guiIndex, bool junk);
+
 // ---- script ----
 
 /// The handler's HandleEvent(nCommand, []) — exactly what an fscommand from the movie delivers.

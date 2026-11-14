@@ -554,6 +554,23 @@ bool InventoryMarkJunk(bool upgrades, int index, bool junk)
     return Call(p.handler, "Function SFXGame.BioSFHandler_XMods.PopulateItemList", &refresh);
 }
 
+// ---- store ----
+
+bool ShopMarkJunk(int guiIndex, bool junk)
+{
+    PanelInfo p = FindPanelByHandler("BioSFHandler_Shop");
+    if (!p.handler)
+        return false;
+    UBioSFHandler_Shop_execMarkItemAsJunk_Parms mark{};
+    mark.val = junk ? 1 : 0;
+    if (!Call(p.handler, "Function SFXGame.BioSFHandler_Shop.MarkItemAsJunk", &mark))
+        return false;
+    UBioSFHandler_Shop_execRebuildAndUpdateShopInventory_Parms refresh{};
+    refresh.nSetGUIIndex = guiIndex;
+    refresh.needsFullRefresh = 0;
+    return Call(p.handler, "Function SFXGame.BioSFHandler_Shop.RebuildAndUpdateShopInventory", &refresh);
+}
+
 // ---- script ----
 
 bool CallHandleEvent(void* handler, const char* function, int command)
