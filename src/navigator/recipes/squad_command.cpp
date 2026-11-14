@@ -6,8 +6,8 @@
 // weapons. A first stop holds the target: the enemy selected in the object scanner, which stays
 // live here (PageUp/PageDown, Alt+PageUp/PageDown for the category). Enter on a power queues it
 // (again: un-queues), on a weapon switches to it; Space reads a power's description. Everything
-// is the movie's own mouse path (highlightPower then activatePower, highlightWeapon then
-// activateWeapon), so the queueing sounds and icons are vanilla. Leaving the mode (Shift)
+// is the movie's own mouse path (the icon clip's onRollOver then onRelease for a power, onRollOver
+// then onPress for a weapon), so the queueing sounds and icons are vanilla. Leaving the mode (Shift)
 // applies the orders.
 //
 // The movie's data (frame_1/DoAction.as): mapPowerList[member*10 + slot] (slot 1..10) .powerName,
@@ -42,6 +42,19 @@ std::string Path(const char* array, int i, const char* field = nullptr)
     std::string p = std::string(array) + "." + std::to_string(i);
     return field ? p + "." + field : p;
 }
+
+// The icons' clips (DoAction.as, the lstSquadIcons setup and setupWeapon): Shepard on BottomUI, the
+// squad on leftUI and rightUI. Their own mouse handlers take no arguments: InvokeMethodArgs called
+// from outside script loses its argument array (an `out` parameter), so activatePower(i) and
+// friends ran with no index and did nothing (2026-11-14).
+std::string IconClip(int m, const char* kind, int slot)
+{
+    static const char* const kPrefix[] = {"BottomUI", "leftUI", "rightUI"};
+    return std::string(kPrefix[m]) + ".squadMC." + kind + std::to_string(m) + (slot < 10 ? "0" : "") +
+           std::to_string(slot);
+}
+std::string PowerClip(int m, int slot) { return IconClip(m, "Icon", slot); }
+std::string WeaponClip(int m, int slot) { return IconClip(m, "weapon", slot); }
 
 // "Title\n\nBody" -> "Title. Body"
 std::string Describe(const std::string& info)
@@ -91,12 +104,13 @@ void AddPowers(GraphBuilder& b, void* panel, int m)
             vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Queued));
         else if (!ready)
             vt.Announcements.emplace_back(NodeAnnouncement::Static(GameUI::StringRef(kSrUnavailable)));
-        vt.OnActivate = [panel, m, i, slot]() {
+        vt.OnActivate = [panel, m, slot]() {
             // The game picks the target as the power is queued, along the player's view: the mod
             // bends that view onto the scanner's enemy for this one call.
-            const std::string target = SquadCommand::WithScannerTarget([panel, i]() {
-                GameUI::FlashInvokeInts(panel, "highlightPower", {i});
-                GameUI::FlashInvokeInts(panel, "activatePower", {i});
+            const std::string clip = PowerClip(m, slot);
+            const std::string target = SquadCommand::WithScannerTarget([panel, &clip]() {
+                GameUI::FlashInvoke(panel, clip + ".onRollOver");
+                GameUI::FlashInvoke(panel, clip + ".onRelease");
             });
             const bool now = GameUI::FlashInt(panel, Path("powerQueuedForActivate", m)) == slot;
             if (!now)
@@ -127,10 +141,9 @@ void AddWeapons(GraphBuilder& b, void* panel, int m)
             vt.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::Selected));
         if (!GameUI::FlashBool(panel, Path("mapWeaponList", idx, "bTrained")))
             vt.Announcements.emplace_back(NodeAnnouncement::Static(GameUI::StringRef(kSrUntrained)));
-        const int i = slot + m * 5;  // the movie's weapon icon index
-        vt.OnActivate = [panel, i]() {
-            GameUI::FlashInvokeInts(panel, "highlightWeapon", {i});
-            GameUI::FlashInvokeInts(panel, "activateWeapon", {i});
+        vt.OnActivate = [panel, clip = WeaponClip(m, slot)]() {
+            GameUI::FlashInvoke(panel, clip + ".onRollOver");
+            GameUI::FlashInvoke(panel, clip + ".onPress");
         };
         b.AddItem(ControlId::Structural("cmd/" + std::to_string(m) + "/weapon/" + std::to_string(slot)), std::move(vt));
     }
