@@ -509,6 +509,11 @@ void ObserveEventPre(void* object, void* function)
     if (jets || sJetsHeld)
         gPC->bJumpJetsOn = jets ? 1 : 0;
     sJetsHeld = jets;
+    static bool sBoostHeld = false; // likewise bBoostersOn
+    const bool boost = injecting && injected.boost;
+    if (boost || sBoostHeld)
+        gPC->bBoostersOn = boost ? 1 : 0;
+    sBoostHeld = boost;
 }
 
 void SetMoveHook(MoveHook hook) { gMoveHook = std::move(hook); }

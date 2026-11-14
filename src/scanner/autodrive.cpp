@@ -61,6 +61,9 @@ constexpr float kStuckAhead = 500.f;       // the spot to route round: this far 
 constexpr int kMaxStalls = 6;              // stuck this often without getting closer: give up
 constexpr float kJetsLavaClear = 2500.f;  // no jump jets this near over a lava box (25 m)
 constexpr ULONGLONG kJetsMs = 800;         // beached: jump jets this long while backing off
+constexpr float kBoostGrade = 0.35f;       // an uphill leg steeper than this (about 20 degrees): boosters on
+constexpr float kPrePlan = 4000.f;         // a partial route's next stretch is planned this far before its end
+constexpr float kPrePlanLift = 150.f;      // ...from just over its end point (the search traces down from there)
 constexpr int kMaxReplans = 4;             // partial routes in a row without getting closer: give up
 constexpr float kStallGain = 2000.f;       // getting this much closer (20 m) forgives stalls and replans
 constexpr float kBrakeSpeed = 150.f;       // arrived: brake until slower than this
@@ -98,6 +101,10 @@ ULONGLONG gPausedAt = 0;     // control lost at (0: not paused)
 ULONGLONG gPlannedAt = 0;
 ULONGLONG gRetryAt = 0;      // a quick-failed search runs again at (0: none pending)
 int gQuickFails = 0;
+bool gClimbPlan = false;     // the running/last search is a climb search
+bool gClimbRoute = false;    // the route being driven came from one
+bool gPlanning = false;      // a search is running (in Phase::Plan, or behind the driving)
+bool gRoutePartial = false;  // the route being driven ends short of the goal
 
 int Deg(int degrees) { return degrees * 65536 / 360; }
 
@@ -160,8 +167,13 @@ void ResetProgress(const World::Vec& pos)
     gProgressAt = GetTickCount64();
 }
 
-void Plan(const World::Vec& from)
+// Start a search. `hold`: stop and wait for it (no route worth following: the start, after backing
+// out of a stuck spot). Otherwise the Mako keeps driving the route it has while the search runs
+// over the next frames, and the new route replaces it when found: no stop to think.
+void Plan(const World::Vec& from, bool climb = false, bool hold = true)
 {
+    gClimbPlan = climb;
+    gPlanning = true;
     World::Vec goal;
     if (!TargetPos(goal))
         goal = gTarget.pos;
@@ -170,8 +182,11 @@ void Plan(const World::Vec& from)
     for (const World::Hazard& h : gHazards)
         LOG_INFO("AutoDrive:   %s%s at (%.0f, %.0f, %.0f) half (%.0f, %.0f, %.0f)", h.why.c_str(), h.shaped ? " [brush]" : "", h.centre.x, h.centre.y,
                  h.centre.z, h.extent.x, h.extent.y, h.extent.z);
-    DriveGrid::Begin(from, goal, kArriveReach * 0.8f, gHazards, gStuckSpots);
-    gPhase = Phase::Plan;
+    DriveGrid::Begin(from, goal, kArriveReach * 0.8f, gHazards, gStuckSpots, climb);
+    if (hold || gNext >= gRoute.size())
+        gPhase = Phase::Plan;
+    else if (gPhase == Phase::Plan || gPhase == Phase::Reverse)
+        gPhase = Phase::Drive;
     gRetryAt = 0;
 }
 
@@ -277,6 +292,9 @@ void Start(const Target& target)
     gRoute.clear();
     gPausedAt = 0;
     gQuickFails = 0;
+    gClimbRoute = false;
+    gRoutePartial = false;
+    gNext = 0;
     LOG_INFO("AutoDrive: to %s, %.0f m, %s steering", gTarget.name.c_str(), d / 100.f,
              pv.cameraSteering ? "camera-relative" : "hull-relative");
     Speech::Speak(Vocab::DrivingTo(gTarget.name, Geo::Meters(d)), true);
@@ -287,6 +305,7 @@ void Stop(const char* say)
 {
     const bool was = gPhase != Phase::Idle;
     gPhase = Phase::Idle;
+    gPlanning = false;
     DriveGrid::Cancel();
     if (was)
         LOG_INFO("AutoDrive: stopped%s%s", say ? ": " : "", say ? say : "");
@@ -347,10 +366,10 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         gReplans = 0;
     }
 
+    if (gRetryAt && now >= gRetryAt)
+        Plan(pv.pos, false, gPhase == Phase::Plan);
     if (gPhase == Phase::Plan) {
-        if (gRetryAt && now >= gRetryAt)
-            Plan(pv.pos);
-        // Hold still while the route is worked out (OnTick runs the search).
+        // No route to follow: hold still while one is worked out (OnTick runs the search).
         Put(pv, 0, pv.speed > kBrakeSpeed ? (pv.forwardVel >= 0 ? -1.f : 1.f) : 0.f, inj);
         return true;
     }
@@ -406,12 +425,38 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
             Geo::Dist2D(pv.pos, gRoute[gNext + 1]) < Geo::Dist2D(pv.pos, gRoute[gNext])))
         gNext++;
     if (gNext >= gRoute.size()) {
-        Plan(pv.pos);
+        if (gPlanning)
+            gPhase = Phase::Plan; // wait for the search already running
+        else
+            Plan(pv.pos);
         return true;
     }
     const World::Vec& aim = gRoute[gNext];
+    // A partial route (a full one ends within arriving reach of the goal): plan on from its end
+    // while still driving toward it, so the next stretch is ready on arrival.
+    if (gRoutePartial && !gPlanning) {
+        float left = Geo::Dist2D(pv.pos, aim);
+        for (size_t k = gNext; k + 1 < gRoute.size(); k++)
+            left += Geo::Dist2D(gRoute[k], gRoute[k + 1]);
+        if (left < kPrePlan || gNext + 1 == gRoute.size()) {
+            if (++gReplans > kMaxReplans) {
+                StopWithWhere(pv, goal, true);
+                return false;
+            }
+            const World::Vec& end = gRoute.back();
+            LOG_INFO("AutoDrive: %.0f m to the end of a partial route, planning on from it (%d)", left / 100.f,
+                     gReplans);
+            gRoutePartial = false; // one plan per route
+            Plan({end.x, end.y, end.z + kPrePlanLift}, false, false);
+        }
+    }
     if (gNext + 1 == gRoute.size() && Geo::Dist2D(pv.pos, aim) < kPointReach) {
-        // The end of a partial route (a full one ends within arriving reach of the goal).
+        // At the end of the route before the next one is ready: wait for it.
+        if (gPlanning) {
+            gPhase = Phase::Plan;
+            Put(pv, 0, pv.speed > kBrakeSpeed ? (pv.forwardVel >= 0 ? -1.f : 1.f) : 0.f, inj);
+            return true;
+        }
         if (++gReplans > kMaxReplans) {
             StopWithWhere(pv, goal, true);
             return false;
@@ -428,10 +473,10 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         t = std::clamp(t, 0.f, 1.f);
         const World::Vec onLeg{from.x + lx * t, from.y + ly * t, 0};
         offLeg = gNext > 0 ? Geo::Dist2D(pv.pos, onLeg) : 0.f;
-        if (gNext > 0 && Geo::Dist2D(pv.pos, onLeg) > kOffRoute && now - gPlannedAt > kOffRouteGraceMs) {
-            LOG_INFO("AutoDrive: %.0f m off the route, planning again", Geo::Dist2D(pv.pos, onLeg) / 100.f);
-            Plan(pv.pos);
-            return true;
+        if (gNext > 0 && !gPlanning && Geo::Dist2D(pv.pos, onLeg) > kOffRoute && now - gPlannedAt > kOffRouteGraceMs) {
+            LOG_INFO("AutoDrive: %.0f m off the route, planning again while driving",
+                     Geo::Dist2D(pv.pos, onLeg) / 100.f);
+            Plan(pv.pos, false, false);
         }
     }
 
@@ -488,7 +533,30 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     throttle = std::clamp((wanted - pv.speed) / kSpeedGain, -1.f, 1.f);
     if (throttle > 0)
         throttle = std::max(throttle, 0.5f); // enough to climb
+    // A climb route's steep uphill leg, nose roughly onto it: full throttle with the jump jets, as a
+    // sighted driver takes a slope the wheels alone do not (never over lava).
+    // Any uphill leg steeper than kBoostGrade, nose onto it: the boosters too (LeftShift), as the
+    // wheels alone crawl up it.
+    bool climbing = false, boosting = false;
+    if (absErr < Deg(45)) {
+        const World::Vec& from = gNext > 0 ? gRoute[gNext - 1] : pv.pos;
+        const float run = Geo::Dist2D(from, aim);
+        const float grade = run > 1.f ? (aim.z - from.z) / run : 0.f;
+        boosting = grade > kBoostGrade;
+        climbing = gClimbRoute && grade > DriveGrid::MaxGrade() && !LavaBelow(pv.pos);
+        if (boosting)
+            throttle = 1.f;
+    }
+    static int sWas = 0;
+    const int nowState = climbing ? 2 : boosting ? 1 : 0;
+    if (nowState != sWas)
+        LOG_INFO("AutoDrive: %s", nowState == 2   ? "steep leg: full throttle, boosters and jump jets"
+                                  : nowState == 1 ? "uphill leg: full throttle with boosters"
+                                                  : "uphill leg done");
+    sWas = nowState;
     Put(pv, steer, throttle, inj);
+    inj.jets = climbing;
+    inj.boost = boosting;
 
     if (now - gTelemetryAt >= kTelemetryMs) {
         gTelemetryAt = now;
@@ -527,26 +595,48 @@ void OnTick(bool scannerActive)
         LOG_INFO("AutoDrive: control back, resuming");
         World::PlayerView pv;
         if (World::Player(pv))
-            Plan(pv.pos);
+            Plan(pv.pos, false, false);
         return;
     }
-    if (gPhase != Phase::Plan || gRetryAt)
+    if (!gPlanning || gRetryAt)
         return;
     const DriveGrid::Status st = DriveGrid::Step(kPlanTraces);
+    if (st != DriveGrid::Status::Running)
+        gPlanning = false; // Plan() below may start the next one
+    // Walled in by slopes the normal search refuses (and no closed gate to blame): look for the
+    // gentlest way up instead, as a sighted driver charges the slope with the jump jets.
+    auto climbInstead = [&]() {
+        if (gClimbPlan || !DriveGrid::Exhausted())
+            return false;
+        World::PlayerView pv;
+        World::Vec goal;
+        if (!World::Player(pv) || !TargetPos(goal))
+            return false;
+        if (StopForGate(pv, goal))
+            return true; // a closed gate is the wall: the drive stopped at it
+        LOG_INFO("AutoDrive: walled in by steep ground, looking for a way to climb out");
+        Plan(pv.pos, true, gPhase == Phase::Plan);
+        return true;
+    };
     switch (st) {
     case DriveGrid::Status::Found:
     case DriveGrid::Status::Partial: {
         if (st == DriveGrid::Status::Partial) {
+            if (climbInstead())
+                break;
             World::PlayerView pv;
             World::Vec goal;
             if (World::Player(pv) && TargetPos(goal) && StopForGate(pv, goal))
                 break;
         }
+        gClimbRoute = gClimbPlan;
+        gRoutePartial = st == DriveGrid::Status::Partial;
         gRoute = DriveGrid::Path();
-        gNext = 0;
+        gNext = 0; // a route planned behind the driving starts where the Mako was: Steer skips ahead
         gPlannedAt = now;
         gQuickFails = 0;
-        gPhase = Phase::Drive;
+        if (gPhase == Phase::Plan)
+            gPhase = Phase::Drive;
         World::PlayerView pv;
         if (World::Player(pv))
             ResetProgress(pv.pos);
@@ -558,6 +648,13 @@ void OnTick(bool scannerActive)
         if (DriveGrid::Expansions() < 5 && ++gQuickFails <= kQuickFailRetries) {
             LOG_INFO("AutoDrive: the search died at the start (airborne?), trying again");
             gRetryAt = now + kRetryMs;
+            break;
+        }
+        if (climbInstead())
+            break;
+        if (gPhase != Phase::Plan && gNext < gRoute.size()) {
+            // A search behind the driving found nothing: keep the route; its end plans again.
+            LOG_INFO("AutoDrive: the search while driving failed; keeping the current route");
             break;
         }
         World::PlayerView pv;

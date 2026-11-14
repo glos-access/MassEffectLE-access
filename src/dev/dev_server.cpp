@@ -574,7 +574,7 @@ std::string GridPlan(const World::Vec& goal, float reach, bool wide)
 
 // Run the Mako's drive planner from `from` (default: the player) to `goal` in one frame. Hazards as
 // auto-drive reads them; the map lands in drivegrid-N.ppm and the verdict in the log.
-std::string DrivePlan(bool haveFrom, World::Vec from, const World::Vec& goal, float reach)
+std::string DrivePlan(bool haveFrom, World::Vec from, const World::Vec& goal, float reach, bool climb)
 {
     if (AutoDrive::Driving())
         return "auto drive is running\n";
@@ -584,7 +584,7 @@ std::string DrivePlan(bool haveFrom, World::Vec from, const World::Vec& goal, fl
             return "no player pawn\n";
         from = pv.pos;
     }
-    DriveGrid::Begin(from, goal, reach, World::Hazards(), {});
+    DriveGrid::Begin(from, goal, reach, World::Hazards(), {}, climb);
     const DriveGrid::Status st = DriveGrid::Step(1 << 30);
     static const char* kNames[] = {"idle", "running", "found", "partial", "failed"};
     char line[200];
@@ -909,7 +909,9 @@ std::string Route(const Request& req, int& status)
         const bool haveFrom = !QueryParam(req.query, "fx").empty();
         const World::Vec from{f("fx", 0), f("fy", 0), f("fz", 0)}, goal{f("x", 0), f("y", 0), f("z", 0)};
         const float reach = f("reach", 1500);
-        return OnGameThread([haveFrom, from, goal, reach] { return DrivePlan(haveFrom, from, goal, reach); });
+        const bool climb = !QueryParam(req.query, "climb").empty();
+        return OnGameThread(
+            [haveFrom, from, goal, reach, climb] { return DrivePlan(haveFrom, from, goal, reach, climb); });
     }
     if (req.path == "/flash") {
         const std::string handler = QueryParam(req.query, "handler"), paths = QueryParam(req.query, "path");

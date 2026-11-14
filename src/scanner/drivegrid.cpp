@@ -43,6 +43,17 @@ constexpr float kWeight = 1.6f;        // weighted A*: a little longer routes fo
 constexpr int kMaxExpansions = 60000;
 constexpr float kShapeProbeZ = 150.f;  // shaped hazards are tested this far over the ground (the hull)
 constexpr int kSmoothSpan = 4;         // furthest raw point a straightened leg may skip to (16 m)
+// Climb search (Begin(climb)): for a Mako walled in by slopes the normal search refuses (an
+// uncharted world's crash site at the bottom of a 30 m basin, BIOA_UNC71 2026-11-14), steep ground
+// is drivable but costly, so the route takes the gentlest way up (with the jump jets).
+constexpr float kClimbProbeUp = 1000.f; // a 4 m step may rise this much
+constexpr float kClimbGroundZ = 0.35f;  // about 70 degrees
+constexpr float kClimbMaxGrade = 1.8f;  // about 61 degrees
+constexpr float kClimbCost = 20.f;      // per unit of distance, per unit of grade over kMaxGrade
+constexpr World::Vec kClimbSweepExtent{50.f, 50.f, 50.f};
+
+float gProbeUp = kProbeUp, gGroundZ = kGroundZ, gMaxGrade = kMaxGrade;
+bool gClimb = false;
 
 struct Node {
     World::Vec p; // ground point
@@ -162,10 +173,10 @@ bool Ground(float x, float y, float refZ, float& z)
     // From just over the highest step the Mako could climb from refZ (the probes are at most a cell
     // apart): anything higher is no road from here, and starting low passes under roofs, arches
     // and tunnel ceilings (Therum's gatehouse and tunnel) instead of landing on them.
-    const float top = (band + 1) * kProbeBand + kProbeUp;
+    const float top = (band + 1) * kProbeBand + gProbeUp;
     World::TraceHit h = World::Trace({px, py, top}, {px, py, refZ - kProbeDown}, {}, false);
     float r = NAN;
-    if (h.blocked && h.normal.z >= kGroundZ)
+    if (h.blocked && h.normal.z >= gGroundZ)
         r = h.loc.z;
     gProbe.emplace(key, r);
     z = r;
@@ -208,7 +219,7 @@ bool Drivable(const World::Vec& a, const World::Vec& b)
             gWhyNoGround++;
             return false;
         }
-        if (std::fabs(z - prevZ) > kMaxGrade * (d / steps)) {
+        if (std::fabs(z - prevZ) > gMaxGrade * (d / steps)) {
             gLastWhy = kSteep;
             gWhySteep++;
             return false;
@@ -221,8 +232,11 @@ bool Drivable(const World::Vec& a, const World::Vec& b)
         prevZ = z;
     }
     gTraces++;
-    World::TraceHit h = World::Trace({a.x, a.y, a.z + kSweepLift}, {b.x, b.y, b.z + kSweepLift}, kSweepExtent, false);
-    if (h.blocked && h.normal.z < kSweepWallZ) {
+    // Climbing: a hull-wide box would start inside the slope beside it; a slim one still finds rock
+    // and structures (the ground probes judge the slope itself).
+    World::TraceHit h = World::Trace({a.x, a.y, a.z + kSweepLift}, {b.x, b.y, b.z + kSweepLift},
+                                     gClimb ? kClimbSweepExtent : kSweepExtent, false);
+    if (h.blocked && h.normal.z < (gClimb ? kClimbGroundZ : kSweepWallZ)) {
         gLastWhy = kWall;
         gWhyWall++;
         return false;
@@ -347,9 +361,13 @@ void Finish(bool reached)
 } // namespace
 
 void Begin(const World::Vec& from, const World::Vec& goal, float reach, std::vector<World::Hazard> hazards,
-           std::vector<World::Vec> blocked)
+           std::vector<World::Vec> blocked, bool climb)
 {
     Cancel();
+    gClimb = climb;
+    gProbeUp = climb ? kClimbProbeUp : kProbeUp;
+    gGroundZ = climb ? kClimbGroundZ : kGroundZ;
+    gMaxGrade = climb ? kClimbMaxGrade : kMaxGrade;
     gGoal = goal;
     gReach = reach;
     gBlocked.clear();
@@ -380,8 +398,9 @@ void Begin(const World::Vec& from, const World::Vec& goal, float reach, std::vec
     gBestH = Heuristic(start.p);
     gOpen.push({kWeight * gBestH, 0});
     gStatus = Status::Running;
-    LOG_INFO("DriveGrid: begin at (%.0f, %.0f), ground %.0f below the hull, %.0f m to the goal, %zu hazard box(es)",
-             from.x, from.y, from.z - groundZ, gBestH / 100.f, gHazards.size());
+    LOG_INFO("DriveGrid: begin%s at (%.0f, %.0f), ground %.0f below the hull, %.0f m to the goal, %zu hazard box(es)",
+             climb ? " (climb: steep slopes allowed)" : "", from.x, from.y, from.z - groundZ, gBestH / 100.f,
+             gHazards.size());
 }
 
 Status Step(int traceBudget)
@@ -428,7 +447,10 @@ Status Step(int traceBudget)
                 continue;
             const World::Vec np{wx, wy, fz};
             const float step = Geo::Dist2D(p, np);
-            const float g = gNodes[i].g + step * (1.f + HazardShy(np) + EdgeCost(np)) + 2.f * std::fabs(fz - p.z);
+            const float grade = std::fabs(fz - p.z) / std::max(step, 1.f);
+            const float climb = gClimb && grade > kMaxGrade ? kClimbCost * (grade - kMaxGrade) : 0.f;
+            const float g =
+                gNodes[i].g + step * (1.f + HazardShy(np) + EdgeCost(np) + climb) + 2.f * std::fabs(fz - p.z);
             if (it != gIndex.end() && g >= gNodes[it->second].g)
                 continue;
             if (!Drivable(p, np)) {
@@ -453,6 +475,8 @@ Status Step(int traceBudget)
 }
 
 const std::vector<World::Vec>& Path() { return gPath; }
+
+float MaxGrade() { return kMaxGrade; }
 
 int Expansions() { return gExpansions; }
 

@@ -235,7 +235,8 @@ bool InElevator();
 struct MoveAxes {
     float forward = 0;
     float strafe = 0;
-    bool jets = false; // in the Mako: hold the jump jets (as held Space does)
+    bool jets = false;  // in the Mako: hold the jump jets (as held Space does)
+    bool boost = false; // in the Mako: hold the boosters (PC_VehicleBoost, LeftShift: bBoostersOn)
 };
 
 /// Called right before PlayerController.PlayerTick, which reads the movement axes. The hook gets

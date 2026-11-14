@@ -20,8 +20,13 @@ enum class Status { Idle, Running, Found, Partial, Failed };
 /// Begin a search from the hull's origin to within `reach` (2D) of goal. Hazard boxes that contain
 /// `from` are ignored (the Mako must be able to drive out of a loose bound it already sits in).
 /// `blocked`: points to keep at least 6 m clear of (where the Mako got stuck).
+/// `climb`: slopes up to about 60 degrees are drivable, at a cost that grows with the grade (the
+/// gentlest way out of a basin the normal search found walled in; steep legs need the jump jets).
 void Begin(const World::Vec& from, const World::Vec& goal, float reach, std::vector<World::Hazard> hazards,
-           std::vector<World::Vec> blocked);
+           std::vector<World::Vec> blocked, bool climb = false);
+
+/// The grade (rise over run) above which a leg of a route counts as a climb.
+float MaxGrade();
 
 /// Spend up to `traceBudget` raycasts on the search. Found/Partial/Failed are final.
 Status Step(int traceBudget);
