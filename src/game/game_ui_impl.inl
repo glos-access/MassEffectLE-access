@@ -372,6 +372,34 @@ void BrowserWheelAim(void* handlerPtr, int degrees)
     handler->vInput.Z = 0.f;
 }
 
+// ---- inventory ----
+
+bool InventoryMarkJunk(bool upgrades, int index, bool junk)
+{
+    if (!upgrades) {
+        PanelInfo p = FindPanelByHandler("BioSFHandler_PCInventory");
+        if (!p.handler)
+            return false;
+        UBioSFHandler_Inventory_execMarkItemAsJunk_Parms mark{};
+        mark.Index = index;
+        mark.val = junk ? 1 : 0;
+        if (!Call(p.handler, "Function SFXGame.BioSFHandler_Inventory.MarkItemAsJunk", &mark))
+            return false;
+        UBioSFHandler_Inventory_execPopulateForCharacter_Parms refresh{}; // NeedRefresh false: keep the cursor
+        return Call(p.handler, "Function SFXGame.BioSFHandler_Inventory.PopulateForCharacter", &refresh);
+    }
+    PanelInfo p = FindPanelByHandler("BioSFHandler_XMods");
+    if (!p.handler)
+        return false;
+    UBioSFHandler_XMods_execMarkModAsJunk_Parms mark{};
+    mark.Index = index;
+    mark.val = junk ? 1 : 0;
+    if (!Call(p.handler, "Function SFXGame.BioSFHandler_XMods.MarkModAsJunk", &mark))
+        return false;
+    UBioSFHandler_XMods_execPopulateItemList_Parms refresh{};
+    return Call(p.handler, "Function SFXGame.BioSFHandler_XMods.PopulateItemList", &refresh);
+}
+
 // ---- script ----
 
 bool CallHandleEvent(void* handler, const char* function, int command)

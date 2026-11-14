@@ -51,7 +51,10 @@ extern const Recipe kPartySelectRecipe; // GUI_SF_PartySelect.PartySelect (BioSF
 extern const Recipe kCharacterRecordRecipe; // GUI_SF_CharacterRecord.PC_CharacterRecord (BioSFHandler_PCCharacterRecord)
 extern const Recipe kSpecializationRecipe;  // GUI_SF_CharacterRecord.Specialization (BioSFHandler_Specialization)
 
-constexpr std::size_t kRecipeCount = 17;
+// ---- inventory (recipes/inventory.cpp) — docs/surfaces/inventory.md ----
+extern const Recipe kInventoryRecipe; // GUI_SF_Inventory.PCInventory (BioSFHandler_PCInventory + _XMods)
+
+constexpr std::size_t kRecipeCount = 18;
 
 } // namespace Recipes
 } // namespace Navigator

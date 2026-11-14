@@ -112,6 +112,14 @@ void ConversationSelect(void* handler);
 /// segment, with the vanilla BrowserSegmentChange sound when the segment changes.
 void BrowserWheelAim(void* handler, int degrees);
 
+// ---- inventory (docs/surfaces/inventory.md) ----
+
+/// Mark or unmark an item as junk, as the movie's junk icon does (ExternalInterface MarkItemAsJunk
+/// / fscommand JunkXMod), then have the handler repopulate its list so the icon shows the new
+/// state. `index` is the handler's list index (the movie's getGameSideItemIndex; minus one more
+/// in Upgrades mode). The movie's own path is mouse / right stick only.
+bool InventoryMarkJunk(bool upgrades, int index, bool junk);
+
 // ---- script ----
 
 /// The handler's HandleEvent(nCommand, []) — exactly what an fscommand from the movie delivers.

@@ -207,4 +207,17 @@ inline constexpr const char* TalentNotAvailable = "next rank not available yet";
 inline std::string TalentRank(int bought, int total) { return std::to_string(bought) + " of " + std::to_string(total); }
 inline std::string RankNumber(int rank) { return "rank " + std::to_string(rank); }
 
+// Inventory (recipes/inventory.cpp): what the movie shows as colour, greying and icons.
+inline constexpr const char* ScreenEquipment = "Equipment";
+inline constexpr const char* NoItems = "No items";
+inline constexpr const char* StatHigher = "higher";
+inline constexpr const char* StatLower = "lower";
+inline constexpr const char* NotEquippable = "cannot equip";
+inline constexpr const char* Junk = "junk";
+inline constexpr const char* NotJunk = "not junk";
+inline constexpr const char* NothingEquipped = "nothing equipped";
+inline constexpr const char* SortDescending = "descending";
+inline constexpr const char* SortAscending = "ascending";
+inline std::string OfMax(int value, int max) { return std::to_string(value) + " of " + std::to_string(max); }
+
 } // namespace Vocab

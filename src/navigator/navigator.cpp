@@ -93,6 +93,9 @@ const Recipe* const kRecipes[] = {
     // pause wheel's Squad page, level up) holds input focus over the wheel.
     &kSpecializationRecipe,
     &kCharacterRecordRecipe,
+    // The inventory (the wheel's Equipment page) holds input focus over the wheel; loot opened
+    // from it and its Yes/No boxes are probed first.
+    &kInventoryRecipe,
     &kPauseMenuRecipe,
     &kMainMenuRecipe,
     &kOptionsRecipe,
@@ -327,6 +330,12 @@ void OnSecondaryKey()
         SpeakStateAfterChange();
 }
 
+void OnActivateShiftKey()
+{
+    if (gGraph && gGraph->ActivateShift())
+        SpeakStateAfterChange();
+}
+
 } // namespace
 
 namespace Recipes {
@@ -391,6 +400,9 @@ void Init()
     // CurrentNode reads the already-built graph — activeWhen must never rebuild.
     RegisterClaim({VK_BACK, ModNone, focusedHas(&NodeVtable::OnSecondary), onPress([] { OnSecondaryKey(); }),
         "menu: secondary action"});
+    // Shift+Enter only where the focused node has a second toggle (the inventory's junk mark).
+    RegisterClaim({VK_RETURN, ModShift, focusedHas(&NodeVtable::OnActivateShift), onPress([] { OnActivateShiftKey(); }),
+        "menu: shift activate"});
     // Escape is NOT claimed: it is the game's own back/close key on every screen, and the differ
     // follows whatever it changes.
 

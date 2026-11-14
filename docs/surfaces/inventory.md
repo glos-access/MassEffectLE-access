@@ -1,0 +1,54 @@
+# Inventory (Equipment)
+
+Recipe: `src/navigator/recipes/inventory.cpp` (`kInventoryRecipe`).
+
+- Opened from the pause wheel's Equipment page → panel tag `Inventory`, handler
+  `SFXGame.BioSFHandler_PCInventory` (id 1), movie `GUI_SF_Inventory.PCInventory` (BIOUI.ini).
+  The Upgrades mode runs on the same panel through `BioSFHandler_XMods` (id 14).
+- Script: `reference/extracted/as/PCInventory/scripts/frame_1/DoAction.as` (many functions are
+  defined twice; the later, PC definition wins); handlers
+  `reference/extracted/script/SFXGame/BioSFHandler_{Inventory,PCInventory,XMods}.uc`.
+
+## Movie state
+
+| What | Path |
+|---|---|
+| mode | `guiMode`: 0 equipment, 1 upgrades (`ShowMods` / `CloseMods`) |
+| title / member | `guiTitleText.text` ("Equipment" / "Upgrades"), `nameBox.text` |
+| slot tabs | `ArrowSwitch.sideList.SlotN` (1-based): `.szFilterText`, `.FilterID` (equipment; count `nNumberOfActiveSlots`) or `.szModTypeText`, `.ModTypeID` (upgrades; count `numXMods`); current `nCurrentSlotIndex` |
+| item list | `itemSlider` (`com.PCItemSlider`): `totalBlocks`, `activeIndex`, `blocks.N`; block order is the reverse of the handler's (`getGameSideItemIndex`) |
+| item row | `.ItemName.ItemText.text`, `.ItemName.DescriptionText.text` (type), `.oManufacturer`, `.itemStatName1..3`, `.itemStatAbsolute1..3`, `.isEquippable` (0 = greyed), `.ItemSalvageValue`, `.itemDesc`, `.manufacturerDesc`, `.itemXModInfoArray.N` + `.itemXModIsEmptyArray.N` (0 = installed), `.JunkIcon` frame 1 = junk; upgrades rows: `.ItemType.ItemTXT.text`, last row "[empty]" = uninstall |
+| equipped item | `equippedItemObject`: `ItemName`, `SlotName`, `ManufacturerName`, `StatBarLabel1..3`, `StatAbsolute1..3`, `Description`, `ManufacturerDesc`, `XModInfo0..3`, `XModIsEmpty0..3`; shown while `ArrowSwitch.CharacterInfo.scrollMC._visible` |
+| stats display | first number one decimal, others whole; a list row's bar is coloured greater / lesser against the equipped absolute (`SetItemCompareColor`) |
+| squad tabs | `switchTeam` (visible with >1 member), `switchTeam.subSelectorN.switchChar.switchChar.text`, `CurrentSelectedChar` |
+| buttons | `ArrowSwitch.{equipBtn, salvageBtn, modsBtn, uninstallBtn, confirmBtn}`, `ExitBtn`; frame 31 (`nDisabledFrame`) = disabled; sort `ArrowSwitch.Filter.textMC.textBox.text` ("Sort: Level ▼") |
+| resources | `ArrowSwitch.resourceMC.subResourceMC.{creditsText, medigelsText, medigelsMaxText, grenadesText, grenadesMaxText, salvageText}` |
+
+## Input (PC key listener)
+
+Up/Down = `itemSlider.moveActive`, Left/Right = `MoveSelectedSlot` (SelectIcon: `InvSlotChange` /
+`InvXModSlotChange` sound, fscommand InvSetSlot 16 / SetXModsSlot), Enter = `equipOnPress`, PgUp/PgDn
+scroll, Esc = close details / `CloseMods` / CloseIGG. Everything else (salvage Y, junk R3, sort L3,
+member triggers) is gamepad or mouse only; the recipe calls the click functions instead
+(`salvageOnPress`, `sortOnPress`, `selectCharNOnPress`, `upgradesOnPress`, `uninstallOnPress`,
+`confirmOnPress`, `exitOnPress`, `SlotN.onPress`).
+
+## Flow
+
+- Equip: `EquipItem` → EquipItemConfirmation (14) → Yes/No "transfer upgrades?" message box when the
+  old item has upgrades → `equipItemConfirmation` → animation → EquipItem (6) → list repopulated.
+- Salvage: `SalvageItem` → SalvageItem (7) → Yes / No / Convert all Junk message box.
+- Upgrades: Enter on a row = `EquipXMod` (SwapInXMod, then `CloseMods`); on "[empty]" = uninstall.
+
+## Recipe
+
+Stop 1: the list (Up/Down replayed through `GameList`, Left/Right = the movie's slot change, Enter =
+the movie's Enter, Backspace = salvage once the game's cursor is on the row, Space = details).
+Stop 2: the equipped item (equipment mode). Stop 3: slot tabs. Stop 4: squad tabs. Stop 5: buttons and
+resources. After an equip the new equipped item is spoken.
+
+Junk: the movie marks junk only by mouse (JunkIcon hit test) or R3 (key code 79 = keyboard 'O',
+which the GUI bindings send to the Codex — not injectable). Shift+Enter on a row calls the handler
+instead (`GameUI::InventoryMarkJunk`: `BioSFHandler_Inventory.MarkItemAsJunk` /
+`BioSFHandler_XMods.MarkModAsJunk` with the handler-side index, then `PopulateForCharacter(false)` /
+`PopulateItemList(false)` so the icon is redrawn with the cursor kept).
