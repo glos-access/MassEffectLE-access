@@ -192,12 +192,13 @@ int gOnTargetTicks = 0;
 // turret tries to aim, but outside the cone it stops at the edge and shots go wide.
 bool InTurretCone(ABioVehicleBase* vehicle, const World::Vec& point)
 {
-    if (!vehicle->m_oBehavior)
+    UBioVehicleBehaviorBase* behavior = VEHICLE_FIELD(vehicle, ABioVehicleBase, m_oBehavior);
+    if (!behavior)
         return true;
     UBioVehicleBehaviorBase_execIsWorldLocationWithinTurretCone_Parms p{};
     p.nTurretIndex = 0;
     p.vLocation = World::ToF(point);
-    if (!GameUI::Call(vehicle->m_oBehavior, "Function SFXGame.BioVehicleBehaviorBase.IsWorldLocationWithinTurretCone", &p))
+    if (!GameUI::Call(behavior,"Function SFXGame.BioVehicleBehaviorBase.IsWorldLocationWithinTurretCone", &p))
         return true;
     return p.ReturnValue != 0;
 }
