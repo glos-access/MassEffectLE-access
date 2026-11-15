@@ -274,4 +274,15 @@ bool TakeUseAction();
 /// row so far (the mining laser lights one ring per right press).
 int TakeMinigameFeedback(int& step);
 
+/// Peak 15's Mira core repair (a Tower of Hanoi): four memory modules, 1 the smallest, on three
+/// cores. Read from the level script's own variables. False when the puzzle's level is not loaded.
+struct HanoiPuzzle {
+    int held = 0;                // the module in transit, 0 none
+    std::vector<int> cores[3];   // modules on each core, top first
+};
+bool MiraPuzzle(HanoiPuzzle& out);
+/// The keyboard key the game binds to each Kismet minigame button ("MinigameButton n", the pad's
+/// A B X Y = 0..3) in its minigame mode, as the engine names it ("Left"); empty when unbound.
+std::vector<std::string> MinigameButtonKeys(int buttons);
+
 } // namespace World

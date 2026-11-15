@@ -1969,4 +1969,131 @@ bool FindRoute(void* actor, int index, const Vec& point, std::vector<Vec>& out, 
 
 std::string RouteDiagnostics() { return gRouteDiag; }
 
+// ---- Peak 15's Mira core puzzle (BIOA_ICE50_06_DSG Mira_Core_Puzzle) ----
+//
+// Its state lives in named Kismet ints of that sequence: nMem<core>_<module> is 1 while that module
+// sits on that core (module 1 the smallest; all start on core 1), nMem0 the module in transit (0 none).
+
+namespace {
+
+struct KismetInt {
+    USeqVar_Int* var = nullptr;
+    int index = -1;
+};
+KismetInt gHanoiVars[4][5]; // [core 1-3][module 1-4]; [0][0] = nMem0
+ULONGLONG gHanoiScanAt = 0;
+constexpr ULONGLONG kHanoiRescanMs = 1000;
+
+bool HanoiVarsLive()
+{
+    if (!HandleAlive(gHanoiVars[0][0].var, gHanoiVars[0][0].index))
+        return false;
+    for (int c = 1; c <= 3; c++)
+        for (int m = 1; m <= 4; m++)
+            if (!HandleAlive(gHanoiVars[c][m].var, gHanoiVars[c][m].index))
+                return false;
+    return true;
+}
+
+void ScanHanoiVars()
+{
+    for (auto& row : gHanoiVars)
+        for (KismetInt& k : row)
+            k = {};
+    TArray<UObject*>* objs = UObject::GObjObjects();
+    for (int i = 0; objs && i < objs->Count; i++) {
+        UObject* o = objs->Data[i];
+        if (!o || !o->Class || !o->Outer || !o->IsA(GAME_CLASS(USeqVar_Int)) || ::IsDefaultObject(o))
+            continue;
+        if (strcmp(o->Outer->Name.GetName(), "Mira_Core_Puzzle") != 0)
+            continue;
+        auto* v = static_cast<USeqVar_Int*>(o);
+        // An FName keeps a trailing "_<n>" apart as its Number (n + 1): "nMem1_3" is "nMem1", 4.
+        std::string name = v->VarName.GetName();
+        if (v->VarName.Number > 0)
+            name += "_" + std::to_string(v->VarName.Number - 1);
+        const char* n = name.c_str();
+        int c = 0, m = 0;
+        if (strcmp(n, "nMem0") == 0)
+            gHanoiVars[0][0] = {v, i};
+        else if (sscanf(n, "nMem%d_%d", &c, &m) == 2 && c >= 1 && c <= 3 && m >= 1 && m <= 4)
+            gHanoiVars[c][m] = {v, i};
+    }
+    int found = 0;
+    for (auto& row : gHanoiVars)
+        for (KismetInt& k : row)
+            found += k.var != nullptr;
+    LOG_INFO("World: Mira puzzle variables found: %d of 13", found);
+}
+
+} // namespace
+
+std::vector<std::string> MinigameButtonKeys(int buttons)
+{
+    std::vector<std::string> out(buttons);
+    ABioPlayerController* pc = LivePC();
+    if (!pc)
+        return out;
+    // The minigame mode's own bindings (BIOInput.ini [SFXGame.SFXGameModeMinigame] plus the
+    // keyboard layout's section): "Left" -> "MinigameButton 2", or through an alias
+    // ("A" -> "PC_MinigameX" -> "MinigameButton 2").
+    USFXGameModeBase* mode = nullptr;
+    TArray<UObject*>* objs = UObject::GObjObjects();
+    for (int i = 0; objs && i < objs->Count && !mode; i++) {
+        UObject* o = objs->Data[i];
+        if (o && o->Class && o->Outer == pc && strcmp(o->Class->Name.GetName(), "SFXGameModeMinigame") == 0)
+            mode = static_cast<USFXGameModeBase*>(o);
+    }
+    if (!mode)
+        return out;
+    std::vector<std::pair<std::string, std::string>> binds; // key or alias name -> command
+    for (TArray<FKeyBind>* list : {&mode->Bindings, &mode->LocalizedBindings})
+        for (int i = 0; i < list->Count; i++) {
+            const FKeyBind& b = list->Data[i];
+            if (b.Control || b.Shift || b.Alt)
+                continue;
+            binds.emplace_back(b.Name.GetName(), b.Command.Data && b.Command.Count > 0
+                                                     ? GameUI::Narrow(b.Command.Data, b.Command.Count - 1)
+                                                     : std::string());
+        }
+    auto resolve = [&](std::string cmd) {
+        for (int depth = 0; depth < 4 && cmd.rfind("MinigameButton ", 0) != 0; depth++) {
+            auto it = std::find_if(binds.begin(), binds.end(), [&](const auto& b) { return b.first == cmd; });
+            if (it == binds.end())
+                return std::string();
+            cmd = it->second;
+        }
+        return cmd;
+    };
+    for (const auto& [key, cmd] : binds) {
+        if (key.rfind("Xbox", 0) == 0 || key.rfind("PC_", 0) == 0 || key.rfind("Console_", 0) == 0)
+            continue; // a pad button, or an alias rather than a key
+        const std::string r = resolve(cmd);
+        int n = -1;
+        if (sscanf(r.c_str(), "MinigameButton %d", &n) == 1 && n >= 0 && n < buttons && out[n].empty())
+            out[n] = key;
+    }
+    return out;
+}
+
+bool MiraPuzzle(HanoiPuzzle& out)
+{
+    if (!HanoiVarsLive()) {
+        const ULONGLONG now = GetTickCount64();
+        if (now - gHanoiScanAt < kHanoiRescanMs)
+            return false;
+        gHanoiScanAt = now;
+        ScanHanoiVars();
+        if (!HanoiVarsLive())
+            return false;
+    }
+    out = {};
+    out.held = gHanoiVars[0][0].var->IntValue;
+    for (int c = 1; c <= 3; c++)
+        for (int m = 1; m <= 4; m++)
+            if (gHanoiVars[c][m].var->IntValue && m != out.held)
+                out.cores[c - 1].push_back(m);
+    return true;
+}
+
 } // namespace World

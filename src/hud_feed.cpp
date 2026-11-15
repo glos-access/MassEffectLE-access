@@ -192,12 +192,79 @@ void SayTimer(const std::string& channel, const std::string& text)
     }
 }
 
+// Peak 15's memory core puzzle: the DesignerUI shows only the core buttons; the stacks are 3D
+// models. Say them all when the puzzle opens, then what each pick-up or drop changed.
+std::atomic<bool> gHanoiOn{false}; // read by the re-read key's claim from the window procedure
+std::atomic<bool> gHanoiReread{false};
+World::HanoiPuzzle gHanoi;
+
+void PollHanoi(void* ui, bool shown)
+{
+    World::HanoiPuzzle now;
+    const bool read = shown && World::MiraPuzzle(now);
+    {
+        static int sLogged = -1; // diagnostics: why the puzzle is (not) read, once per change
+        const int why = !shown ? 0 : read ? 2 : 1;
+        if (why != sLogged) {
+            sLogged = why;
+            LOG_INFO("HudFeed: hanoi screen %s", why == 0 ? "not shown" : why == 1 ? "shown, state unreadable" : "read");
+        }
+    }
+    if (!read) {
+        gHanoiOn = false;
+        return;
+    }
+    auto label = [&](int c) {
+        const std::string n = std::to_string(c + 1);
+        std::string t = ElementText(ui, "modalMinigame.core" + n + "mc.core" + n + ".textMC.textBox");
+        return t.empty() ? Vocab::HanoiCoreFallback(c + 1) : t;
+    };
+    auto stack = [&](int c) { return Vocab::HanoiStack(label(c), now.cores[c]); };
+    std::string say;
+    const bool reread = gHanoiReread.exchange(false);
+    if (!gHanoiOn || reread) {
+        say = Vocab::HanoiIntro;
+        if (now.held)
+            say += ". " + Vocab::HanoiHolding(now.held);
+        for (int c = 0; c < 3; c++)
+            say += ". " + stack(c);
+        // The buttons on screen and their keys, in the pad's order A B X Y as the movie wires
+        // them (SetupMiraButtons): shutdown, core 3, core 1, core 2. Said as core 1, 2, 3, exit.
+        const std::vector<std::string> keys = World::MinigameButtonKeys(4);
+        const std::string exitLabel = ElementText(ui, "modalMinigame.shutdownmc.shutdown.shutdownPC.textMC.textBox");
+        say += ". " + Vocab::MinigameButtonKey(label(0), keys[2]) + ". " +
+               Vocab::MinigameButtonKey(label(1), keys[3]) + ". " + Vocab::MinigameButtonKey(label(2), keys[1]);
+        if (!exitLabel.empty())
+            say += ". " + Vocab::MinigameButtonKey(exitLabel, keys[0]);
+        LOG_INFO("HudFeed: hanoi keys A=%s B=%s X=%s Y=%s", keys[0].c_str(), keys[1].c_str(), keys[2].c_str(),
+                 keys[3].c_str());
+    } else {
+        for (int c = 0; c < 3; c++) {
+            if (now.cores[c] == gHanoi.cores[c])
+                continue;
+            if (now.held && now.held != gHanoi.held)
+                say = Vocab::HanoiHolding(now.held) + ". " + stack(c);
+            else
+                say = stack(c);
+        }
+        if (say.empty() && now.held != gHanoi.held && now.held)
+            say = Vocab::HanoiHolding(now.held);
+    }
+    gHanoiOn = true;
+    gHanoi = now;
+    if (say.empty())
+        return;
+    LOG_INFO("HudFeed: hanoi: %s", say.c_str());
+    Speech::Speak(say, reread);
+}
+
 // DesignerUI: the mission text, counter and timer level scripts put over the HUD.
 void PollDesignerUI()
 {
     GameUI::PanelInfo p = GameUI::FindPanelByHandler("BioSFHandler_DesignerUI");
     if (!p.panel || !p.visible) {
         Forget("dui.");
+        gHanoiOn = false;
         return;
     }
     void* ui = p.panel;
@@ -209,6 +276,7 @@ void PollDesignerUI()
     SayOnChange("dui.modal.text", mtext("minigameInfo"));
     SayOnChange("dui.modal.counter", mtext("minigameCounter"));
     SayTimer("dui.modal.timer", mtext("minigameNumber"));
+    PollHanoi(ui, modal && GameUI::FlashAvailable(ui, "modalMinigame.core1mc._visible"));
 }
 
 // HUD state changes: a squad member down or back up, weapon overheated, sprint exhausted.
@@ -315,6 +383,14 @@ void SpeakStatus()
 void Init()
 {
     using namespace InputArbiter;
+    // In the memory core puzzle the status key reads the puzzle's layout and keys instead.
+    // Registered first: the first active claim on a chord takes the key.
+    RegisterClaim({VK_OEM_2, ModNone, [] { return gHanoiOn.load(); },
+                   [](const KeyEvent& e) {
+                       if (e.down && !e.repeat)
+                           gHanoiReread = true;
+                   },
+                   "hud: memory core puzzle layout", false, ModKeys::Chord(ModKeys::Action::HudStatus)});
     RegisterClaim({VK_OEM_2, ModNone, [] { return gHudShown.load(); },
                    [](const KeyEvent& e) {
                        if (e.down && !e.repeat)

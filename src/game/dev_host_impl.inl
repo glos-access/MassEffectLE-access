@@ -512,6 +512,9 @@ std::string Objects(const std::string& classFilter, const std::string& pathFilte
     const std::string cf = Lower(classFilter), pf = Lower(pathFilter);
     std::string out;
     int shown = 0, matched = 0;
+    std::vector<ULevelBase*> live; // the persistent level and the visible streamed chunks
+    if (ABioPlayerController* pc = World::LivePC())
+        World::CollectLevels(pc, live);
     TArray<UObject*>* objs = UObject::GObjObjects();
     for (int i = 0; objs && i < objs->Count; i++) {
         UObject* o = objs->Data[i];
@@ -534,9 +537,11 @@ std::string Objects(const std::string& classFilter, const std::string& pathFilte
                 snprintf(at, sizeof(at), " at (%.0f %.0f %.0f) tag=%s", a->Location.X, a->Location.Y,
                          a->Location.Z, a->Tag.GetName());
                 out += at;
-                // Placed actors only: a prefab archetype (Prefab.X_Arc0) has no owner/world, and its
-                // script (IsInteractive reads Owner.FSM) crashed the game (2026-11-14).
-                if (a->IsA(GAME_CLASS(ABioArtPlaceable)) && a->Outer && a->Outer->IsA(GAME_CLASS(ULevelBase)))
+                // Placed actors in a visible level only: a prefab archetype (Prefab.X_Arc0) has no
+                // owner/world, and its script (IsInteractive reads Owner.FSM) crashed the game
+                // (2026-11-14); so did a placeable of a streamed-out chunk (Peak 15, 2026-11-15).
+                if (a->IsA(GAME_CLASS(ABioArtPlaceable)) && !a->bDeleteMe &&
+                    std::find(live.begin(), live.end(), a->Outer) != live.end())
                     out += PlaceableDetail(static_cast<ABioArtPlaceable*>(a));
             }
             out += "\n";

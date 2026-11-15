@@ -4,6 +4,7 @@
 // labels (TLK) carry the localized content, and these are the glue around them.
 
 #include <string>
+#include <vector>
 
 namespace Vocab {
 
@@ -182,6 +183,32 @@ inline std::string MinigameRight(int step)
     return "Correct, " + std::to_string(step);
 }
 inline constexpr const char* MinigameWrong = "Wrong, start again";
+// Peak 15's memory core puzzle (Tower of Hanoi): one core's stack, top first.
+inline constexpr const char* HanoiIntro = "Memory modules, 1 is the smallest, listed top first";
+inline std::string HanoiCoreFallback(int core) { return "Core " + std::to_string(core); }
+inline std::string HanoiStack(const std::string& core, const std::vector<int>& modules)
+{
+    std::string s = core + ": ";
+    if (modules.empty())
+        return s + "empty";
+    for (size_t i = 0; i < modules.size(); i++)
+        s += (i ? ", " : "") + std::to_string(modules[i]);
+    return s;
+}
+inline std::string HanoiHolding(int module) { return "Holding module " + std::to_string(module); }
+// The engine's name for a key ("Left", "Escape") as said aloud.
+inline std::string GameKeyName(const std::string& key)
+{
+    for (const char* arrow : {"Left", "Right", "Up", "Down"})
+        if (key == arrow)
+            return key + " arrow";
+    return key;
+}
+// A minigame button and the key that presses it: "Core 1, Left arrow".
+inline std::string MinigameButtonKey(const std::string& label, const std::string& key)
+{
+    return key.empty() ? label : label + ", " + GameKeyName(key);
+}
 inline std::string DriveGateClosed(const std::string& panel, int m, const char* dir)
 {
     return "A closed gate blocks the way, auto drive stopped. It opens from " + panel + ", " + Meters(m) + ", " +
