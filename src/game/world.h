@@ -270,6 +270,8 @@ float TurretYawHalfAngle();
 /// A Thresher Maw started an acid spit since the last call (BioToxicSpitScript.StartPhase).
 bool TakeSpitWarning();
 
+/// The crouch toggle (PC_Crouch) changed whether Shepard crouches since the last call; `crouched` = now.
+bool TakeCrouchChange(bool& crouched);
 /// The player used the game's action (PC_Action tap: use, enter the Mako...) since the last call.
 /// Bound to whatever key the player chose: never watch a key for this.
 bool TakeUseAction();

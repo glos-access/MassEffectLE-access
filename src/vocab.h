@@ -159,6 +159,10 @@ inline std::string CategoryCount(const char* category, size_t n)
     return std::string(category) + ", " + std::to_string(n);
 }
 
+// ---- stance ----
+inline constexpr const char* Crouched = "Crouched";
+inline constexpr const char* Standing = "Standing";
+
 // ---- auto-walk ----
 inline constexpr const char* WalkCancelled = "Auto walk cancelled";
 inline constexpr const char* WalkStoppedNoControl = "Auto walk stopped";

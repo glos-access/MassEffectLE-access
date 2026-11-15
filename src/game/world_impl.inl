@@ -596,6 +596,10 @@ UFunction* gDuiLaser = nullptr;
 int gMinigameStep = 0;     // right presses in a row (the laser ring reached)
 int gTapResolveAttempts = 0;
 bool gUseAction = false;
+// ToggleCrouch (PC_Crouch, Left Ctrl by default) ran: whether the pawn wanted to crouch before it.
+UFunction* gToggleCrouch = nullptr;
+bool gCrouchPending = false;
+bool gCrouchBefore = false;
 bool gSpitWarning = false;
 
 void ObserveEventPre(void* object, void* function)
@@ -605,6 +609,16 @@ void ObserveEventPre(void* object, void* function)
         gTapAction = UObject::FindObject<UFunction>(const_cast<char*>("Function SFXGame.SFXGameModeDefault.TapAction"));
     if (function && function == gTapAction)
         gUseAction = true;
+    static int sCrouchResolveAttempts = 0;
+    if (!gToggleCrouch && (++sCrouchResolveAttempts % 2000) == 1)
+        gToggleCrouch =
+            UObject::FindObject<UFunction>(const_cast<char*>("Function SFXGame.SFXGameModeDefault.ToggleCrouch"));
+    if (function && function == gToggleCrouch && !gCrouchPending) {
+        if (ABioPawn* pawn = PlayerPawn()) {
+            gCrouchBefore = FIELD_BOOL(pawn, APawn, bWantsToCrouch);
+            gCrouchPending = true;
+        }
+    }
     // A Thresher Maw's acid spit: its power script starts (the projectile flies a second or so).
     static UFunction* sSpit = nullptr;
     static int sSpitResolveAttempts = 0;
@@ -683,6 +697,18 @@ bool TakeSpitWarning()
     const bool was = gSpitWarning;
     gSpitWarning = false;
     return was;
+}
+
+bool TakeCrouchChange(bool& crouched)
+{
+    if (!gCrouchPending)
+        return false;
+    gCrouchPending = false;
+    ABioPawn* pawn = PlayerPawn();
+    if (!pawn)
+        return false;
+    crouched = FIELD_BOOL(pawn, APawn, bWantsToCrouch);
+    return crouched != gCrouchBefore;
 }
 
 bool TakeUseAction()

@@ -597,6 +597,9 @@ void OnTick()
         WatchSelection();
     if (World::PlayerHasControl())
         WatchUse();
+    // The crouch toggle (Left Ctrl by default, the key that also silences a screen reader).
+    if (bool crouched; World::TakeCrouchChange(crouched))
+        Speech::Speak(crouched ? Vocab::Crouched : Vocab::Standing, true);
     if (gHomeHeld && !gHomeFired && GetTickCount64() - gHomeDownAt >= kHoldMs) {
         gHomeFired = true;
         ToggleWalk();
