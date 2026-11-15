@@ -475,6 +475,8 @@ std::string Stream(const std::string& state, bool on)
     return "state " + state + (on ? " ON" : " OFF") + " (via " + op->GetFullName(false) + ")\n";
 }
 
+std::string EventsDetail(AActor* p);
+
 // What the scanner's placeable checks see on it, and its Kismet events (enabled, fired/max).
 std::string PlaceableDetail(ABioArtPlaceable* p)
 {
@@ -493,6 +495,13 @@ std::string PlaceableDetail(ABioArtPlaceable* p)
                 s += " tip='" + GameUI::TakeFString(tp.strTip) + "'";
         }
     }
+    return s + EventsDetail(p);
+}
+
+// An actor's Kismet events: class, enabled, fired/max, output links.
+std::string EventsDetail(AActor* p)
+{
+    std::string s;
     for (int i = 0; i < p->GeneratedEvents.Count; i++) {
         USequenceEvent* ev = p->GeneratedEvents.Data[i];
         if (!ev)
@@ -543,6 +552,8 @@ std::string Objects(const std::string& classFilter, const std::string& pathFilte
                 if (a->IsA(GAME_CLASS(ABioArtPlaceable)) && !a->bDeleteMe &&
                     std::find(live.begin(), live.end(), a->Outer) != live.end())
                     out += PlaceableDetail(static_cast<ABioArtPlaceable*>(a));
+                else if (!a->bDeleteMe && std::find(live.begin(), live.end(), a->Outer) != live.end())
+                    out += " hidden=" + std::to_string(int(a->bHidden)) + EventsDetail(a);
             }
             out += "\n";
             shown++;

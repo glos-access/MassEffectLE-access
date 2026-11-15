@@ -881,6 +881,23 @@ std::string Route(const Request& req, int& status)
         const int limit = static_cast<int>(QueryInt(req.query, "limit", 200));
         return OnGameThread([cls, path, limit] { return DevHost::Objects(cls, path, limit); });
     }
+    if (req.path == "/sweep") { // one box sweep a->b (half-size ex,ey,ez), actors on: what it hits
+        auto f = [&](const char* k, float d) {
+            const std::string v = QueryParam(req.query, k);
+            return v.empty() ? d : std::strtof(v.c_str(), nullptr);
+        };
+        const World::Vec a{f("ax", 0), f("ay", 0), f("az", 0)}, b{f("bx", 0), f("by", 0), f("bz", 0)},
+            ext{f("ex", 30), f("ey", 30), f("ez", 88)};
+        return OnGameThread([a, b, ext] {
+            World::TraceHit h = World::Trace(a, b, ext, true);
+            char line[320];
+            snprintf(line, sizeof line, "%s at (%.0f, %.0f, %.0f) normal (%.2f, %.2f, %.2f) by %s [%s] soft=%d\n",
+                     h.blocked ? "HIT" : "clear", h.loc.x, h.loc.y, h.loc.z, h.normal.x, h.normal.y, h.normal.z,
+                     h.by ? World::ActorLabel(h.by).c_str() : "-", h.by ? World::ActorPackage(h.by).c_str() : "-",
+                     h.soft ? 1 : 0);
+            return std::string(line);
+        });
+    }
     if (req.path == "/floor") {
         auto f = [&](const char* k, float d) {
             const std::string v = QueryParam(req.query, k);
