@@ -25,6 +25,7 @@ constexpr Def kDefs[] = {
     {Id::SkillTimer, L"SkillGame", L"Timer", Kind::Bool, 0, 0, 1, 1},
     {Id::SkillBlockSpeed, L"SkillGame", L"BlockSpeed", Kind::Percent, 50, 10, 100, 10},
     {Id::SkillMovingBlocks, L"SkillGame", L"MovingBlocks", Kind::Percent, 100, 0, 100, 10},
+    {Id::CureFillSpeed, L"CurePuzzle", L"FillSpeed", Kind::Percent, 50, 10, 100, 10},
 };
 static_assert(std::size(kDefs) == kCount, "one kDefs row per Settings::Id");
 static_assert(std::size(Vocab::Setting) == kCount, "one Vocab::Setting entry per Settings::Id");

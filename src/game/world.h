@@ -286,4 +286,20 @@ bool MiraPuzzle(HanoiPuzzle& out);
 /// A B X Y = 0..3) in its minigame mode, as the engine names it ("Left"); empty when unbound.
 std::vector<std::string> MinigameButtonKeys(int buttons);
 
+/// Rift Station's cure mixing (Noveria, BIOA_ICE60_10_DSG Cure_Puzzle): four vials in turn; for
+/// each a bar fills 0..100 and the vial's button must be pressed while the bar is between the two
+/// markers. A wrong button, a press outside the markers or a full bar fails the cure. Read from the
+/// level script's own variables. False when the puzzle's level is not loaded.
+struct CurePuzzle {
+    int state = 0;         // nPuzzleState: 0 not started ("Start mixing"), 1 mixing
+    int vial = 1;          // nCompletionCount: the vial being mixed, 1..4
+    int button = 0;        // nButtonColor: the vial's button, 1 X, 2 Y, 3 A (MinigameButton 2, 3, 0)
+    int fill = 0;          // nBarFill, percent
+    int low = 0, high = 0; // nLowRange / nHighRange: the markers, percent
+};
+bool RiftCurePuzzle(CurePuzzle& out);
+/// Set the bars' fill speed to `percent` of the game's (the vials' delay per percent, written
+/// absolutely from the script's vanilla values, so repeating it is harmless).
+void TuneCurePuzzle(int percent);
+
 } // namespace World

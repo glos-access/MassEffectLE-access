@@ -209,6 +209,20 @@ inline std::string GameKeyName(const std::string& key)
             return key + " arrow";
     return key;
 }
+// Rift Station's cure mixing: the rules once, then each vial's key as it starts.
+inline constexpr const char* CureIntro =
+    "Mixing the cure, 4 vials in turn. For each, press its key while the bar is between the markers. "
+    "A ticking tone rises as the bar fills and turns steady between the markers";
+inline std::string CureVial(int vial, const std::string& key)
+{
+    return "Vial " + std::to_string(vial) + (key.empty() ? std::string() : ", " + key);
+}
+inline constexpr const char* CureCancelled = "Mixing cancelled";
+inline std::string CureMarkers(int low, int high, int fill)
+{
+    return "Markers " + std::to_string(low) + " to " + std::to_string(high) + " percent, bar at " +
+           std::to_string(fill);
+}
 // A minigame button and the key that presses it: "Core 1, Left arrow".
 inline std::string MinigameButtonKey(const std::string& label, const std::string& key)
 {
@@ -387,6 +401,8 @@ inline constexpr SettingText Setting[] = {
     {"Bypass", "Bypass timer", "On: the bypass mini-game keeps the game's time limit. Off: no time limit."},
     {"Bypass", "Bypass block speed", "Speed of the moving blocks, as a share of the game's speed."},
     {"Bypass", "Bypass moving blocks", "How many of the game's moving blocks remain, as a share."},
+    {"Cure mixing", "Cure mixing speed",
+        "Speed of the filling bar in the Rift Station cure mixing, as a share of the game's speed."},
 };
 
 } // namespace Vocab

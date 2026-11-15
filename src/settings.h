@@ -28,6 +28,7 @@ enum class Id : int {
     SkillTimer,
     SkillBlockSpeed,
     SkillMovingBlocks,
+    CureFillSpeed,
     Count
 };
 inline constexpr int kCount = int(Id::Count);

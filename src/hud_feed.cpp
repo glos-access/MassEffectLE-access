@@ -5,6 +5,8 @@
 #include "input_arbiter.h"
 #include "log.h"
 #include "mod_keys.h"
+#include "settings.h"
+#include "sfx.h"
 #include "speech.h"
 #include "vocab.h"
 
@@ -12,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <map>
 #include <string>
@@ -258,6 +261,100 @@ void PollHanoi(void* ui, bool shown)
     Speech::Speak(say, reread);
 }
 
+// Rift Station's cure mixing: a bar fills per vial and the vial's button must be pressed while it
+// is between the two markers. The bar plays as a tone every frame (CureTick); the poll says the
+// rules and the start key when the layout opens, then each vial's key as it starts.
+std::atomic<bool> gCureOn{false}; // read by the re-read key's claim from the window procedure
+std::atomic<bool> gCureReread{false};
+World::CurePuzzle gCure;
+Sfx::Voice gCureTone;
+
+// The key for a vial's button (nButtonColor 1 X, 2 Y, 3 A), from MinigameButtonKeys' A B X Y.
+std::string CureKey(const std::vector<std::string>& keys, int button)
+{
+    const int pad = button == 1 ? 2 : button == 2 ? 3 : button == 3 ? 0 : -1;
+    return pad >= 0 && pad < int(keys.size()) ? Vocab::GameKeyName(keys[pad]) : std::string();
+}
+
+bool gCureResult = false; // the game showed "Cure created" / "Failed to make cure" this round
+
+// The layout went away. Cancel (the B button) closes it mid-mix without a word on screen: say so.
+void CureClosed()
+{
+    if (gCureOn && gCure.state == 1 && !gCureResult) {
+        LOG_INFO("HudFeed: cure: cancelled at vial %d", gCure.vial);
+        Speech::Speak(Vocab::CureCancelled, true);
+    }
+    gCureOn = false;
+    gCureResult = false;
+    gCureTone.Stop();
+}
+
+void PollCure(void* ui, bool shown)
+{
+    World::CurePuzzle now;
+    const bool read = shown && World::RiftCurePuzzle(now);
+    if (!read) {
+        CureClosed();
+        return;
+    }
+    if (!ElementText(ui, "modalMinigame.minigameInfo").empty())
+        gCureResult = true;
+    World::TuneCurePuzzle(Settings::Get(Settings::Id::CureFillSpeed));
+    const std::vector<std::string> keys = World::MinigameButtonKeys(4);
+    std::string say;
+    const bool reread = gCureReread.exchange(false);
+    const bool opened = !gCureOn;
+    if (opened || reread) {
+        say = Vocab::CureIntro;
+        if (now.state == 0) {
+            std::string start = ElementText(ui, "modalMinigame.AButton.toxinBtnMC.textMC.textBox");
+            say += ". " + Vocab::MinigameButtonKey(start, keys[0]);
+        } else {
+            say += ". " + Vocab::CureVial(now.vial, CureKey(keys, now.button)) + ". " +
+                   Vocab::CureMarkers(now.low, now.high, now.fill);
+        }
+        LOG_INFO("HudFeed: cure keys A=%s B=%s X=%s Y=%s", keys[0].c_str(), keys[1].c_str(), keys[2].c_str(),
+                 keys[3].c_str());
+    } else if (now.state == 1 && (gCure.state != 1 || now.vial != gCure.vial)) {
+        say = Vocab::CureVial(now.vial, CureKey(keys, now.button));
+    }
+    gCureOn = true;
+    gCure = now;
+    if (say.empty())
+        return;
+    LOG_INFO("HudFeed: cure: %s", say.c_str());
+    Speech::Speak(say, true);
+}
+
+// Every frame while the cure layout is up: a ticking tone that rises with the bar (220 Hz empty,
+// 880 Hz full) and turns into a louder steady tone while the bar is between the markers.
+void CureTick()
+{
+    if (!gCureOn) {
+        gCureTone.Stop();
+        return;
+    }
+    World::CurePuzzle now;
+    if (!World::RiftCurePuzzle(now) || now.state != 1 || now.fill <= 0 || now.fill >= 100 || now.low >= now.high) {
+        gCureTone.Stop();
+        return;
+    }
+    const bool inside = now.fill >= now.low && now.fill <= now.high;
+    Sfx::Tone t;
+    t.hz = 220.0f * std::pow(4.0f, now.fill / 100.0f);
+    if (inside) {
+        t.wave = Sfx::Wave::Sine;
+        t.gain = 0.4f;
+    } else {
+        t.wave = Sfx::Wave::Triangle;
+        t.gain = 0.15f;
+        t.pulseHz = 10.0f;
+        t.duty = 0.3f;
+    }
+    gCureTone.Set(t);
+}
+
 // DesignerUI: the mission text, counter and timer level scripts put over the HUD.
 void PollDesignerUI()
 {
@@ -265,6 +362,7 @@ void PollDesignerUI()
     if (!p.panel || !p.visible) {
         Forget("dui.");
         gHanoiOn = false;
+        CureClosed();
         return;
     }
     void* ui = p.panel;
@@ -277,6 +375,7 @@ void PollDesignerUI()
     SayOnChange("dui.modal.counter", mtext("minigameCounter"));
     SayTimer("dui.modal.timer", mtext("minigameNumber"));
     PollHanoi(ui, modal && GameUI::FlashAvailable(ui, "modalMinigame.core1mc._visible"));
+    PollCure(ui, modal && GameUI::FlashAvailable(ui, "modalMinigame.AButton.toxinBtnMC._visible"));
 }
 
 // HUD state changes: a squad member down or back up, weapon overheated, sprint exhausted.
@@ -391,6 +490,13 @@ void Init()
                            gHanoiReread = true;
                    },
                    "hud: memory core puzzle layout", false, ModKeys::Chord(ModKeys::Action::HudStatus)});
+    // Likewise in the cure mixing: the rules, the vial's key and its markers.
+    RegisterClaim({VK_OEM_2, ModNone, [] { return gCureOn.load(); },
+                   [](const KeyEvent& e) {
+                       if (e.down && !e.repeat)
+                           gCureReread = true;
+                   },
+                   "hud: cure mixing layout", false, ModKeys::Chord(ModKeys::Action::HudStatus)});
     RegisterClaim({VK_OEM_2, ModNone, [] { return gHudShown.load(); },
                    [](const KeyEvent& e) {
                        if (e.down && !e.repeat)
@@ -401,6 +507,7 @@ void Init()
 
 void OnTick()
 {
+    CureTick(); // every frame: the bar's tone must follow it closely
     ULONGLONG now = GetTickCount64();
     if (now - gPolledAt < kPollMs)
         return;

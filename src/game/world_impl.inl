@@ -2101,4 +2101,104 @@ bool MiraPuzzle(HanoiPuzzle& out)
     return true;
 }
 
+// ---- Rift Station's cure mixing (BIOA_ICE60_10_DSG Cure_Puzzle) ----
+//
+// Its state is in named Kismet ints of the Cure_Puzzle sequence. Each vial's sub-sequence
+// (Start_Mixing.Vial_<n>) copies one unnamed float literal, the delay between 1% steps, into
+// nFillDelay when that vial starts: scaling those literals changes the bar's speed.
+
+namespace {
+
+constexpr const char* kCureVarNames[] = {"nPuzzleState", "nCompletionCount", "nButtonColor", "nBarFill",
+                                         "nLowRange", "nHighRange"};
+constexpr int kCureVars = int(std::size(kCureVarNames));
+constexpr float kCureVanillaDelay[4] = {0.025f, 0.025f, 0.02f, 0.015f}; // Vial_1..4, seconds per %
+KismetInt gCureVars[kCureVars];
+struct KismetFloat {
+    USeqVar_Float* var = nullptr;
+    int index = -1;
+};
+KismetFloat gCureDelays[4];
+ULONGLONG gCureScanAt = 0;
+
+bool CureVarsLive()
+{
+    for (const KismetInt& k : gCureVars)
+        if (!HandleAlive(k.var, k.index))
+            return false;
+    return true;
+}
+
+void ScanCureVars()
+{
+    for (KismetInt& k : gCureVars)
+        k = {};
+    for (KismetFloat& k : gCureDelays)
+        k = {};
+    TArray<UObject*>* objs = UObject::GObjObjects();
+    for (int i = 0; objs && i < objs->Count; i++) {
+        UObject* o = objs->Data[i];
+        if (!o || !o->Class || !o->Outer || ::IsDefaultObject(o))
+            continue;
+        const char* seq = o->Outer->Name.GetName();
+        if (o->IsA(GAME_CLASS(USeqVar_Int)) && strcmp(seq, "Cure_Puzzle") == 0) {
+            auto* v = static_cast<USeqVar_Int*>(o);
+            if (v->VarName.Number > 0)
+                continue; // none of ours carries a "_<n>" suffix
+            for (int k = 0; k < kCureVars; k++)
+                if (strcmp(v->VarName.GetName(), kCureVarNames[k]) == 0)
+                    gCureVars[k] = {v, i};
+        } else if (o->IsA(GAME_CLASS(USeqVar_Float)) && strcmp(seq, "Vial") == 0 && o->Outer->Outer &&
+                   strcmp(o->Outer->Outer->Name.GetName(), "Start_Mixing") == 0) {
+            // "Vial_3" is the FName "Vial" with Number 4.
+            const int n = o->Outer->Name.Number - 1;
+            if (n >= 1 && n <= 4)
+                gCureDelays[n - 1] = {static_cast<USeqVar_Float*>(o), i};
+        }
+    }
+    int found = 0, delays = 0;
+    for (const KismetInt& k : gCureVars)
+        found += k.var != nullptr;
+    for (const KismetFloat& k : gCureDelays)
+        delays += k.var != nullptr;
+    LOG_INFO("World: cure puzzle variables found: %d of %d, vial delays %d of 4", found, kCureVars, delays);
+}
+
+bool CureReady()
+{
+    if (CureVarsLive())
+        return true;
+    const ULONGLONG now = GetTickCount64();
+    if (now - gCureScanAt < kHanoiRescanMs)
+        return false;
+    gCureScanAt = now;
+    ScanCureVars();
+    return CureVarsLive();
+}
+
+} // namespace
+
+bool RiftCurePuzzle(CurePuzzle& out)
+{
+    if (!CureReady())
+        return false;
+    out.state = gCureVars[0].var->IntValue;
+    out.vial = gCureVars[1].var->IntValue;
+    out.button = gCureVars[2].var->IntValue;
+    out.fill = gCureVars[3].var->IntValue;
+    out.low = gCureVars[4].var->IntValue;
+    out.high = gCureVars[5].var->IntValue;
+    return true;
+}
+
+void TuneCurePuzzle(int percent)
+{
+    if (!CureReady() || percent <= 0)
+        return;
+    for (int n = 0; n < 4; n++)
+        if (HandleAlive(gCureDelays[n].var, gCureDelays[n].index))
+            gCureDelays[n].var->FloatValue =
+                kCureVanillaDelay[n] * 100.0f / float(percent);
+}
+
 } // namespace World
