@@ -1219,32 +1219,47 @@ bool ApplySpot(StreamGate& g, const std::vector<StreamGate>& all, const std::vec
     const int nx = std::clamp(static_cast<int>(2.f * ix / kSpotMinCell), 1, kSpotGrid);
     const int ny = std::clamp(static_cast<int>(2.f * iy / kSpotMinCell), 1, kSpotGrid);
     const float cx = 2.f * ix / nx, cy = 2.f * iy / ny;
-    // The pawn's centre height, kept inside the volume's height.
-    const float z = std::clamp(from.z, g.centre.z - g.extent.z + 1.f, g.centre.z + g.extent.z - 1.f);
     // Nearest the straight line first; the first spot the game would apply it at that has a visible
     // floor with room for the pawn (a corner over a hidden chunk, or inside a wall, cannot be reached).
     std::vector<std::pair<float, Vec>> samples;
     for (int i = 0; i < nx; i++)
         for (int j = 0; j < ny; j++) {
-            Vec s{g.centre.x - ix + cx * (i + 0.5f), g.centre.y - iy + cy * (j + 0.5f), z};
+            Vec s{g.centre.x - ix + cx * (i + 0.5f), g.centre.y - iy + cy * (j + 0.5f), 0.f};
             samples.emplace_back(std::hypot(s.x - from.x, s.y - from.y) + std::hypot(p.x - s.x, p.y - s.y), s);
         }
     std::sort(samples.begin(), samples.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     PawnShape shape;
     Shape(shape);
-    float bestCost = 1e30f;
-    Vec best{};
-    for (const auto& [cost, s] : samples) {
+    // A spot is where the pawn would stand: on a visible floor, its centre inside the volume. The
+    // player's own height says little (a stairwell's volume starts halfway up the stairs, above the
+    // deck the player is on), so each column is searched for floors from the volume's top down.
+    const float top = g.centre.z + g.extent.z + shape.halfHeight, bottom = g.centre.z - g.extent.z - shape.halfHeight;
+    auto applies = [&](const Vec& s) {
         if (!Encompasses(g.actor, s))
-            continue;
+            return false;
         bool beaten = std::any_of(blockers.begin(), blockers.end(), [&](const StreamGate* b) {
             return InGate(*b, s) && Encompasses(b->actor, s);
         });
-        if (beaten || !StandableNear(s, shape))
-            continue;
-        bestCost = cost;
-        best = s;
-        break;
+        return !beaten && StandableNear(s, shape);
+    };
+    float bestCost = 1e30f;
+    Vec best{};
+    for (const auto& [cost, xy] : samples) {
+        float z = top;
+        for (int k = 0; k < 4 && z > bottom; k++) {
+            TraceHit h = Trace({xy.x, xy.y, z}, {xy.x, xy.y, bottom}, {0, 0, 0}, false);
+            if (!h.blocked)
+                break;
+            Vec s{xy.x, xy.y, h.loc.z + shape.halfHeight};
+            if (h.normal.z >= shape.walkableZ && applies(s)) {
+                bestCost = cost;
+                best = s;
+                break;
+            }
+            z = h.loc.z - 20.f;
+        }
+        if (bestCost < 1e30f)
+            break;
     }
     if (bestCost >= 1e30f)
         return false;

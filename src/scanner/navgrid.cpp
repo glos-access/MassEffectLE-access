@@ -158,12 +158,13 @@ bool Clear(const World::Vec& a, const World::Vec& b)
     return !h.blocked || h.soft;
 }
 
-// Clear AND floor all the way: no hole between the two points.
-bool Walkable(const World::Vec& a, const World::Vec& b)
+// Floor all the way from floor a to floor b, probed closer than a cell: the player cannot step off a
+// ledge, so a slot narrower than a cell (the CIC's trench round the galaxy map's platform) stops
+// the pawn at its edge, while the cells either side of it both have floor.
+constexpr float kGapProbe = 25.f;
+bool NoGap(const World::Vec& a, const World::Vec& b)
 {
-    if (!Clear(a, b))
-        return false;
-    int steps = static_cast<int>(Geo::Dist2D(a, b) / kCell);
+    int steps = static_cast<int>(std::ceil(Geo::Dist2D(a, b) / kGapProbe));
     float z = a.z;
     for (int k = 1; k < steps; k++) {
         float t = static_cast<float>(k) / steps;
@@ -173,6 +174,12 @@ bool Walkable(const World::Vec& a, const World::Vec& b)
         z = fz;
     }
     return std::fabs(z - b.z) <= gShape.maxStep + 40.f;
+}
+
+// Clear AND floor all the way: no hole between the two points.
+bool Walkable(const World::Vec& a, const World::Vec& b)
+{
+    return Clear(a, b) && NoGap(a, b);
 }
 
 void Finish(bool reached)
@@ -309,6 +316,11 @@ Status Step(int traceBudget)
             if (!Clear(p, np)) {
                 if (first)
                     LOG_INFO("NavGrid:  (%d,%d) floor z=%.0f but blocked", d[0], d[1], fz);
+                continue;
+            }
+            if (!NoGap(p, np)) {
+                if (first)
+                    LOG_INFO("NavGrid:  (%d,%d) floor z=%.0f but a gap on the way", d[0], d[1], fz);
                 continue;
             }
             if (first)
