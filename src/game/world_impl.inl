@@ -1514,6 +1514,21 @@ std::vector<ClosedGate> ClosedGates()
     return out;
 }
 
+bool AutoDoor(void* actor)
+{
+    auto* a = static_cast<AActor*>(actor);
+    if (!a || !a->IsA(GAME_CLASS(ABioDoor)))
+        return false;
+    auto* door = static_cast<ABioArtPlaceable*>(a);
+    if (!door->m_oBehavior)
+        return false;
+    UBioArtPlaceableBehavior_execGetUseCase_Parms p{};
+    if (!GameUI::Call(door->m_oBehavior, "Function SFXGame.BioArtPlaceableBehavior.GetUseCase", &p))
+        return false;
+    // APL_USE_PROXIMITY, _ENTER, _EXIT: the door opens as the player comes up to it.
+    return p.ReturnValue >= 5 && p.ReturnValue <= 7;
+}
+
 // ---- elevators ----
 
 namespace {

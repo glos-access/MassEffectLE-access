@@ -7,6 +7,8 @@
 // Mako worlds are open terrain with no navigation data, so a route is planned over the terrain
 // first (DriveGrid: slopes the Mako can climb, no rock, no drops, no lava) and then followed.
 // Stuck: back up, plan round the spot, a few times; then stop and say where the target is.
+// A target whose area is streamed out (no ground yet) is reached through the streaming volume that
+// shows it, driven into first; closed doors the game opens on approach count as open.
 //
 // Any real movement key cancels. GAME THREAD ONLY.
 

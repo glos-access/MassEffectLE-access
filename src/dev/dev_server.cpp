@@ -696,6 +696,7 @@ const char* kUsage =
     "  GET  /conversation?end=1    end the current conversation\n"
     "  GET  /nosave[?on=1|0]       block autosaves (auto-on after /exec open or /levels?pkg=)\n"
     "  GET  /invulnerable[?on=1|0] the Mako and Shepard take no damage (MakeInvulnerable)\n"
+    "  GET  /teleport?x=&y=&z=  move the player's pawn (or the Mako) there (SetLocation)\n"
     "  GET  /objects?class=X&path=Y&limit=N          live objects (class / full-path substring)\n"
     "  GET  /reflect?out=DIR                        natives.tsv + types.tsv for Ghidra (tools/ghidra)\n"
     "  GET  /flash?handler=H&path=a,b                Flash variables on handler H's panel (strings)\n"
@@ -845,6 +846,13 @@ std::string Route(const Request& req, int& status)
         const int load = QueryInt(req.query, "load", -1);
         const int visible = QueryInt(req.query, "visible", -1);
         return OnGameThread([pkg, load, visible] { return DevHost::Levels(pkg, load, visible); });
+    }
+    if (req.path == "/teleport") {
+        const std::string xs = QueryParam(req.query, "x"), ys = QueryParam(req.query, "y"), zs = QueryParam(req.query, "z");
+        if (xs.empty() || ys.empty() || zs.empty())
+            return "usage: /teleport?x=&y=&z= (moves the player's pawn or vehicle there)\n";
+        const float x = std::stof(xs), y = std::stof(ys), z = std::stof(zs);
+        return OnGameThread([x, y, z] { return DevHost::Teleport(x, y, z); });
     }
     if (req.path == "/invulnerable") {
         const int on = QueryInt(req.query, "on", -1);

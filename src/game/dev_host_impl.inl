@@ -661,6 +661,31 @@ std::string Invulnerable(int on)
     return report;
 }
 
+std::string Teleport(float x, float y, float z)
+{
+    APawn* pawn = World::ControlledPawn();
+    if (!pawn)
+        return "no player pawn\n";
+    AActor_execSetLocation_Parms p{};
+    p.NewLocation = FVector{x, y, z};
+    const bool called = GameUI::Call(pawn, "Function Engine.Actor.SetLocation", &p);
+    pawn->Velocity = FVector{0, 0, 0};
+    // A vehicle is a rigid body: its physics puts the actor back unless the body moves too.
+    if (UPrimitiveComponent* body = pawn->CollisionComponent) {
+        UPrimitiveComponent_execSetRBPosition_Parms rb{};
+        rb.NewPos = FVector{x, y, z};
+        GameUI::Call(body, "Function Engine.PrimitiveComponent.SetRBPosition", &rb);
+        UPrimitiveComponent_execSetRBLinearVelocity_Parms v{};
+        GameUI::Call(body, "Function Engine.PrimitiveComponent.SetRBLinearVelocity", &v);
+    }
+    char buf[256];
+    std::snprintf(buf, sizeof buf, "%s SetLocation(%.0f, %.0f, %.0f): %s; now at (%.0f, %.0f, %.0f)\n",
+                  pawn->GetName(), x, y, z, !called ? "call failed" : p.ReturnValue ? "moved" : "refused",
+                  pawn->Location.X, pawn->Location.Y, pawn->Location.Z);
+    LOG_INFO("DevHost teleport: %s", buf);
+    return buf;
+}
+
 bool BlockEvent(void* object, void* function)
 {
     if (!gNoSave || !function)

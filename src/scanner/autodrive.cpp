@@ -35,6 +35,7 @@ namespace {
 
 constexpr float kArriveReach = 1500.f;     // 2D distance that counts as arrived (15 m)
 constexpr float kGateMargin = 1200.f;      // a closed gate this near the reached area walls it in
+constexpr float kGateMinWidth = 450.f;     // ...if at least this wide (the hull is about 3 m)
 constexpr int kPlanTraces = 1500;          // raycasts per frame the planner may spend
 constexpr float kPointReach = 700.f;       // a route point this near is passed (7 m)
 constexpr float kOffRoute = 1500.f;        // further than this off the route leg: plan again
@@ -44,6 +45,9 @@ constexpr int kSteerFull = 5461;           // heading error that gets full steer
 // as the Mako can still slow down in time (kDecel).
 constexpr float kCruise = 4000.f;          // no limit of our own: full throttle
 constexpr float kBendSpeed = 900.f;        // facing 60 degrees or more off the route
+// Along a drop-off (Noveria's highway on its cliffs): no boost and this at most. A Mako at full
+// speed that hits a bump on a bend spins, and went over the edge (2026-11-15).
+constexpr float kDropSpeed = 1700.f;
 constexpr float kDecel = 1200.f;           // braking we count on (units/s^2) when slowing for what comes
 constexpr float kCornerAhead = 8000.f;     // corners this far along the route are braked for
 constexpr float kArriveSpeed = 700.f;      // speed at arriving reach of the goal
@@ -75,12 +79,14 @@ constexpr float kBoostGrade = 0.35f;       // an uphill leg steeper than this (a
 constexpr float kPrePlan = 4000.f;         // a partial route's next stretch is planned this far before its end
 constexpr float kPrePlanLift = 150.f;      // ...from just over its end point (the search traces down from there)
 constexpr float kClimbNearMiss = 6000.f;   // a search ending this near the goal (60 m) tries a climb...
+constexpr float kClimbSkipGain = 5000.f;   // a walled-off search that got this much nearer (50 m) is driven, not climbed
 constexpr float kNearestStop = 6000.f;     // ...and giving up this near says it is as close as the Mako gets
 constexpr int kMaxReplans = 4;             // partial routes in a row without getting closer: give up
 constexpr float kStallGain = 2000.f;       // getting this much closer (20 m) forgives stalls and replans
 constexpr float kBrakeSpeed = 150.f;       // arrived: brake until slower than this
 constexpr ULONGLONG kBrakeMs = 1500;
 constexpr float kInputDeadzone = 0.1f;
+constexpr ULONGLONG kGateWaitMs = 6000;     // in a streaming volume: wait this long for its chunks to show
 constexpr ULONGLONG kTelemetryMs = 1000;   // driving state to the log this often
 constexpr ULONGLONG kFlippedMs = 1500;     // upside down this long counts as flipped
 constexpr float kHazardMargin = 350.f;
@@ -160,6 +166,12 @@ ULONGLONG gCircleFlipAt = 0;
 ULONGLONG gCircleBackUntil = 0;
 ULONGLONG gCircleTelemetryAt = 0;
 bool gPlanFromEnd = false;   // ...the end of the route being driven (it continues it)
+// The target's area is streamed out (no ground to plan over): drive into the streaming volume that
+// shows it first, as auto-walk does (Noveria: the road past the garage airlock shows from inside it).
+bool gGating = false;
+World::StreamGate gGate;
+ULONGLONG gGateInAt = 0;          // the Mako got inside the volume at (0: not yet)
+std::vector<void*> gUsedGates;    // volumes driven into on this drive
 
 int Deg(int degrees) { return degrees * 65536 / 360; }
 
@@ -216,6 +228,16 @@ bool TargetPos(World::Vec& out)
     return true;
 }
 
+// Where the current leg heads: the streaming volume while gating, else the target.
+bool LegGoal(World::Vec& out)
+{
+    if (gGating) {
+        out = gGate.centre;
+        return true;
+    }
+    return TargetPos(out);
+}
+
 void ResetProgress(const World::Vec& pos)
 {
     gProgressPos = pos;
@@ -260,12 +282,36 @@ void Plan(const World::Vec& from, bool climb = false, bool hold = true)
     World::Vec goal;
     if (!TargetPos(goal))
         goal = gTarget.pos;
+    if (!gGating) {
+        // The target's area streamed out: its ground is not there to plan over yet.
+        std::vector<World::StreamGate> gates = World::GatesToward(from, goal);
+        std::erase_if(gates, [](const World::StreamGate& g) {
+            return std::find(gUsedGates.begin(), gUsedGates.end(), g.actor) != gUsedGates.end();
+        });
+        if (!gates.empty()) {
+            gGating = true;
+            gGate = std::move(gates.front());
+            gGateInAt = 0;
+            std::string chunks;
+            for (const std::string& c : gGate.missing)
+                chunks += " " + c;
+            LOG_INFO("AutoDrive: %s is streamed out; first into the streaming volume at (%.0f, %.0f, %.0f) half "
+                     "(%.0f, %.0f) to show%s",
+                     gTarget.name.c_str(), gGate.centre.x, gGate.centre.y, gGate.centre.z, gGate.extent.x,
+                     gGate.extent.y, chunks.c_str());
+        }
+    }
+    float reach = kArriveReach * 0.8f;
+    if (gGating) {
+        goal = gGate.centre;
+        reach = std::max(150.f, std::min(gGate.extent.x, gGate.extent.y) - 150.f);
+    }
     gHazards = World::Hazards();
     LOG_INFO("AutoDrive: %zu deadly volume(s)", gHazards.size());
     for (const World::Hazard& h : gHazards)
         LOG_INFO("AutoDrive:   %s%s at (%.0f, %.0f, %.0f) half (%.0f, %.0f, %.0f)", h.why.c_str(), h.shaped ? " [brush]" : "", h.centre.x, h.centre.y,
                  h.centre.z, h.extent.x, h.extent.y, h.extent.z);
-    DriveGrid::Begin(from, goal, kArriveReach * 0.8f, gHazards, gStuckSpots, climb);
+    DriveGrid::Begin(from, goal, reach, gHazards, gStuckSpots, climb);
     if (hold || gNext >= gRoute.size())
         gPhase = Phase::Plan;
     else if (gPhase == Phase::Plan || gPhase == Phase::Reverse)
@@ -321,8 +367,13 @@ bool StopForGate(const World::PlayerView& pv, const World::Vec& goal)
     std::vector<World::ClosedGate> gates = World::ClosedGates();
     for (const World::ClosedGate& g : gates) {
         const bool edge = DriveGrid::Touches(g.door, g.doorExtent, kGateMargin);
-        LOG_INFO("AutoDrive: closed gate %s%s", g.why.c_str(), edge ? ", on the edge of the reached area" : "");
-        if (edge && (!pick || Geo::Dist2D(g.door, goal) < Geo::Dist2D(pick->door, goal)))
+        // Only a gate the Mako fits through, on the way: a person-sized door, or one leading away
+        // from the target (the garage's door back into Port Hanshan), is not what walls it in.
+        const bool wide = std::max(g.doorExtent.x, g.doorExtent.y) * 2.f >= kGateMinWidth;
+        const bool toward = Geo::Dist2D(g.door, goal) < Geo::Dist2D(pv.pos, goal);
+        LOG_INFO("AutoDrive: closed gate %s%s%s%s", g.why.c_str(), edge ? ", on the edge of the reached area" : "",
+                 wide ? "" : ", too narrow for the Mako", toward ? "" : ", away from the target");
+        if (edge && wide && toward && (!pick || Geo::Dist2D(g.door, goal) < Geo::Dist2D(pick->door, goal)))
             pick = &g;
     }
     if (!pick)
@@ -499,6 +550,8 @@ void Start(const Target& target)
     gYawRate = 0;
     gFlippedSince = 0;
     gStuckSpots.clear();
+    gUsedGates.clear();
+    gGating = false;
     gRoute.clear();
     gPausedAt = 0;
     gQuickFails = 0;
@@ -567,6 +620,7 @@ void Stop(const char* say)
     const bool was = gPhase != Phase::Idle;
     gPhase = Phase::Idle;
     gPlanning = false;
+    gGating = false;
     DriveGrid::Cancel();
     if (was)
         LOG_INFO("AutoDrive: stopped%s%s", say ? ": " : "", say ? say : "");
@@ -637,6 +691,32 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         gReplans = 0;
     }
 
+    if (gGating && World::InGate(gGate, pv.pos)) {
+        // Inside the streaming volume: once its chunks show (or after a wait), plan on to the target.
+        if (!gGateInAt) {
+            gGateInAt = now;
+            LOG_INFO("AutoDrive: inside the streaming volume, waiting for its chunks");
+        }
+        if (World::ChunksVisible(gGate.missing) || now - gGateInAt > kGateWaitMs) {
+            LOG_INFO("AutoDrive: %s, planning on to %s",
+                     World::ChunksVisible(gGate.missing) ? "streamed in" : "the chunks did not show",
+                     gTarget.name.c_str());
+            gUsedGates.push_back(gGate.actor);
+            gGating = false;
+            DriveGrid::Cancel();
+            gPlanning = false;
+            gRoutePartial = false;
+            ResetProgress(pv.pos);
+            Plan(pv.pos, false, false);
+            return true;
+        }
+        // Drive on along the route into the volume; at its end, hold still and wait.
+        ResetProgress(pv.pos); // waiting is no stall
+        if (gNext + 1 >= gRoute.size() && (gRoute.empty() || Geo::Dist2D(pv.pos, gRoute.back()) < kPointReach)) {
+            Put(pv, 0, pv.speed > kBrakeSpeed ? (pv.forwardVel >= 0 ? -1.f : 1.f) : 0.f, inj);
+            return true;
+        }
+    }
     if (gRetryAt && now >= gRetryAt)
         Plan(pv.pos, false, gPhase == Phase::Plan);
     if (gPhase == Phase::Plan) {
@@ -823,7 +903,11 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
             ahead = std::min(ahead, CornerSpeed(turn * 360.f / 65536.f));
         }
         float along = Geo::Dist2D(pv.pos, aim);
+        if (DriveGrid::AlongDrop(aim))
+            ahead = std::min(ahead, kDropSpeed);
         for (size_t k = gNext; k + 1 < gRoute.size() && along < kCornerAhead; k++) {
+            if (DriveGrid::AlongDrop(gRoute[k + 1]))
+                ahead = std::min(ahead, BrakeFor(kDropSpeed, along));
             const World::Vec& prev = k > 0 ? gRoute[k - 1] : pv.pos;
             const int turn = std::abs(Geo::YawDelta(Geo::YawTo(prev, gRoute[k]), Geo::YawTo(gRoute[k], gRoute[k + 1])));
             ahead = std::min(ahead, BrakeFor(CornerSpeed(turn * 360.f / 65536.f), along - look));
@@ -863,7 +947,7 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     if (now - gBoostSeenAt > 250)
         gBoosting = false, gBoostChangedAt = 0; // not driving a moment ago (turning, backing up)
     gBoostSeenAt = now;
-    const bool uphill = absErr < Deg(45) && grade > kBoostGrade;
+    const bool uphill = absErr < Deg(45) && grade > kBoostGrade && pv.speed < ahead;
     const bool straight = !gClimbRoute && absErr < Deg(15) && ahead >= kBoostClearSpeed && pv.speed < ahead;
     const bool stopReason = absErr > Deg(30) || (ahead < kBoostClearSpeed * 0.8f && pv.speed > ahead - 100.f);
     if (gBoosting) {
@@ -960,8 +1044,15 @@ void OnTick(bool scannerActive)
             return false;
         World::PlayerView pv;
         World::Vec goal;
-        if (!World::Player(pv) || !TargetPos(goal))
+        if (!World::Player(pv) || !LegGoal(goal))
             return false;
+        // Ran out of ground far on toward the target: not walled in here, the road ahead is just not
+        // streamed in yet (Noveria's highway shows a stretch at a time). Drive it; its end plans on.
+        if (DriveGrid::Exhausted() && DriveGrid::EndDistance() < Geo::Dist2D(gPlanFrom, goal) - kClimbSkipGain) {
+            LOG_INFO("AutoDrive: the search ran out of ground %.0f m on toward the target: driving that far",
+                     (Geo::Dist2D(gPlanFrom, goal) - DriveGrid::EndDistance()) / 100.f);
+            return false;
+        }
         if (StopForGate(pv, goal))
             return true; // a closed gate is the wall: the drive stopped at it
         LOG_INFO("AutoDrive: %s, looking for a way to climb", DriveGrid::Exhausted()
@@ -997,7 +1088,7 @@ void OnTick(bool scannerActive)
             // A found route ends within the search's reach of the goal, which can be just outside
             // arriving reach of it: drive on to the goal itself (arriving stops short of it).
             World::Vec goalPos;
-            if (st == DriveGrid::Status::Found && !gRoute.empty() && TargetPos(goalPos))
+            if (st == DriveGrid::Status::Found && !gRoute.empty() && LegGoal(goalPos))
                 gRoute.push_back({goalPos.x, goalPos.y, gRoute.back().z});
             gNext = havePv && gPhase != Phase::Plan ? JoinAt(now_pv.pos) : 0;
             if (gNext > 0)

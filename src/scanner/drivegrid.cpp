@@ -23,6 +23,7 @@ constexpr float kCell = 400.f;         // grid spacing (4 m)
 constexpr float kHalf = kCell / 2.f;   // ground probes also sit between cells (2 m resolution)
 constexpr float kZBucket = 400.f;      // ground closer than this in height is the same cell
 constexpr float kProbeUp = 500.f;      // ground probes start this far above the last ground (its band)...
+constexpr float kLowProbeUp = 200.f;  // ...or this far, when that start is inside solid
 constexpr float kProbeBand = 100.f;   // ... rounded up to this (the probe cache key)
 constexpr float kProbeDown = 1600.f;   // ...and reach this far below it
 constexpr float kGroundZ = 0.55f;      // ground normal at least this upright (about 57 degrees)
@@ -66,7 +67,10 @@ struct Node {
     float g = 0;
     int parent = -1;
     bool closed = false;
+    bool edge = false; // within 8 m of a drop-off (EdgeCost)
 };
+
+std::vector<World::Vec> gDropEnds; // the finished route's legs that run along a drop-off (their ends)
 
 Status gStatus = Status::Idle;
 World::Vec gGoal;
@@ -77,6 +81,7 @@ std::vector<Node> gNodes;
 std::unordered_map<long long, int> gIndex;
 std::unordered_map<long long, float> gProbe; // ground probe results (NAN = none)
 std::unordered_map<long long, bool> gShapeCache; // shaped hazard tests per 2 m lattice point
+std::unordered_map<void*, bool> gAutoDoors;      // blockers checked for being a door that opens itself
 std::priority_queue<std::pair<float, int>, std::vector<std::pair<float, int>>, std::greater<>> gOpen;
 std::vector<World::Vec> gPath;
 int gBest = 0;
@@ -112,6 +117,20 @@ int Bucket(float z) { return static_cast<int>(std::floor(z / kZBucket)); }
 float Heuristic(const World::Vec& p) { return Geo::Dist2D(p, gGoal); }
 
 bool gEscape = false; // the Mako starts in lava: lava cells only cost more, so it can drive out
+
+// A closed door the game opens as the Mako comes up to it (Noveria's garage airlock): not a wall.
+bool IsAutoDoor(void* actor)
+{
+    if (!actor)
+        return false;
+    auto it = gAutoDoors.find(actor);
+    if (it == gAutoDoors.end()) {
+        it = gAutoDoors.emplace(actor, World::AutoDoor(actor)).first;
+        if (it->second)
+            LOG_INFO("DriveGrid: a door (in %s) opens by itself: driving through it", World::ActorPackage(actor).c_str());
+    }
+    return it->second;
+}
 
 // Extra cost per unit of distance for ground over a lava box: the lower above the lava, the more.
 // Lava boxes are loose bounds round whole lakes; the road through them is the higher ground.
@@ -182,6 +201,13 @@ bool Ground(float x, float y, float refZ, float& z)
     // and tunnel ceilings (Therum's gatehouse and tunnel) instead of landing on them.
     const float top = (band + 1) * kProbeBand + gProbeUp;
     World::TraceHit h = World::Trace({px, py, top}, {px, py, refZ - kProbeDown}, {}, false);
+    // Started inside solid (the wall over a doorway lower than the probe's start: Noveria's garage
+    // airlock): it reports a hit where it began. Probe again from just over a climbable step.
+    if (h.blocked && h.loc.z > top - 5.f)
+        h = World::Trace({px, py, refZ + kLowProbeUp}, {px, py, refZ - kProbeDown}, {}, false);
+    // A closed door that opens by itself is no ground: probe on from inside it to the floor under it.
+    for (int i = 0; i < 4 && h.blocked && IsAutoDoor(h.by); i++)
+        h = World::Trace({px, py, h.loc.z - 5.f}, {px, py, refZ - kProbeDown}, {}, false);
     float r = NAN;
     if (h.blocked && h.normal.z >= gGroundZ)
         r = h.loc.z;
@@ -243,7 +269,7 @@ bool Drivable(const World::Vec& a, const World::Vec& b)
     // and structures (the ground probes judge the slope itself).
     World::TraceHit h = World::Trace({a.x, a.y, a.z + kSweepLift}, {b.x, b.y, b.z + kSweepLift},
                                      gClimb ? kClimbSweepExtent : kSweepExtent, false);
-    if (h.blocked && h.normal.z < (gClimb ? kClimbGroundZ : kSweepWallZ)) {
+    if (h.blocked && h.normal.z < (gClimb ? kClimbGroundZ : kSweepWallZ) && !IsAutoDoor(h.by)) {
         gLastWhy = kWall;
         gWhyWall++;
         return false;
@@ -320,9 +346,14 @@ void WriteMap(const std::vector<World::Vec>& route)
 void Finish(bool reached)
 {
     std::vector<World::Vec> raw;
-    for (int i = gBest; i >= 0; i = gNodes[i].parent)
+    std::vector<bool> edge; // near a drop-off
+    for (int i = gBest; i >= 0; i = gNodes[i].parent) {
         raw.push_back(gNodes[i].p);
+        edge.push_back(gNodes[i].edge);
+    }
     std::reverse(raw.begin(), raw.end());
+    std::reverse(edge.begin(), edge.end());
+    gDropEnds.clear();
 
     gPath.clear();
     if (raw.size() > 1) {
@@ -351,6 +382,11 @@ void Finish(bool reached)
                 }
             }
             out.push_back(raw[next]);
+            for (size_t k = i; k <= next; k++)
+                if (edge[k]) {
+                    gDropEnds.push_back(raw[next]);
+                    break;
+                }
             i = next;
         }
         gPath.assign(out.begin() + 1, out.end()); // the first point is where the Mako stands
@@ -399,6 +435,7 @@ void Begin(const World::Vec& from, const World::Vec& goal, float reach, std::vec
     gEscape = false;
     gExhausted = false;
     gShapeCache.clear();
+    gAutoDoors.clear();
     gExpansions = gTraces = 0;
     gWhyNoGround = gWhySteep = gWhyWall = gWhyHazard = 0;
     gMarks.clear();
@@ -470,8 +507,9 @@ Status Step(int traceBudget)
             const float step = Geo::Dist2D(p, np);
             const float grade = std::fabs(fz - p.z) / std::max(step, 1.f);
             const float climb = gClimb && grade > kMaxGrade ? kClimbCost * (grade - kMaxGrade) : 0.f;
+            const float edge = EdgeCost(np);
             const float g =
-                gNodes[i].g + step * (1.f + HazardShy(np) + EdgeCost(np) + climb) + 2.f * std::fabs(fz - p.z);
+                gNodes[i].g + step * (1.f + HazardShy(np) + edge + climb) + 2.f * std::fabs(fz - p.z);
             if (it != gIndex.end() && g >= gNodes[it->second].g)
                 continue;
             if (!Drivable(p, np)) {
@@ -482,7 +520,12 @@ Status Step(int traceBudget)
             int idx;
             if (it == gIndex.end()) {
                 idx = static_cast<int>(gNodes.size());
-                gNodes.push_back({np, g, i, false});
+                Node n;
+                n.p = np;
+                n.g = g;
+                n.parent = i;
+                n.edge = edge > 0;
+                gNodes.push_back(n);
                 gIndex.emplace(key, idx);
             } else {
                 idx = it->second;
@@ -496,6 +539,14 @@ Status Step(int traceBudget)
 }
 
 const std::vector<World::Vec>& Path() { return gPath; }
+
+bool AlongDrop(const World::Vec& legEnd)
+{
+    for (const World::Vec& q : gDropEnds)
+        if (Geo::Dist2D(legEnd, q) < 1.f)
+            return true;
+    return false;
+}
 
 float MaxGrade() { return kMaxGrade; }
 

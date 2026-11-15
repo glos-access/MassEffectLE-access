@@ -218,6 +218,10 @@ struct ClosedGate {
 };
 std::vector<ClosedGate> ClosedGates();
 
+/// A door the game opens by itself as the player comes near (use case APL_USE_PROXIMITY*): the
+/// Mako airlock at Noveria's Port Hanshan garage. The drive planner drives through it closed.
+bool AutoDoor(void* actor);
+
 // ---- elevators ----
 
 /// An elevator, read from its Kismet prefab instance (the HUB elevator sequences link the car, the

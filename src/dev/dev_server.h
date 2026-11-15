@@ -96,6 +96,9 @@ std::string NoSave(int on);
 /// report (-1).
 std::string Invulnerable(int on);
 
+/// Move the player's pawn (the vehicle when driving) to a point: Actor.SetLocation, velocity zeroed.
+std::string Teleport(float x, float y, float z);
+
 /// Called from the ProcessEvent hook after every event: while recording, hides the subtitle
 /// line right after the conversation panel's per-frame Update puts it up.
 void AfterEvent(void* object, void* function);

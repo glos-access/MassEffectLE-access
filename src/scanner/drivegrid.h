@@ -35,6 +35,10 @@ Status Step(int traceBudget);
 /// reachable cell nearest the goal).
 const std::vector<World::Vec>& Path();
 
+/// The route leg ending at this point runs within 8 m of a drop-off (a road along a cliff): the
+/// driver keeps it slow, since a spin there goes over the edge.
+bool AlongDrop(const World::Vec& legEnd);
+
 /// Cells the last search expanded (a search that dies within a few: the start had no ground).
 int Expansions();
 
