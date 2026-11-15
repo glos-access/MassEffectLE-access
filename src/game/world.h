@@ -121,6 +121,7 @@ bool DirectlyReachable(void* actor, int index, const Vec& point);
 struct TraceHit {
     bool blocked = false;
     bool soft = false;   // the first blocker moves out of the way: a door (auto-opens) or a character
+    bool mover = false;  // the actor reported is a moving part (an elevator car, a door): floor that rides
     Vec loc;
     Vec normal;
     void* by = nullptr;  // the actor the trace reported (not always the blocker: merged geometry has none)

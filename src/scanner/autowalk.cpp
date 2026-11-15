@@ -722,6 +722,16 @@ void PumpPlanner()
             BeginGate(pv, goal);
             return;
         }
+        // No volume within the grid's reach (a shut door on the way): the game's own route, partial
+        // since the goal's chunk is hidden, still leads toward it, usually through that volume (Peak
+        // 15: from the reactor lift round to the roof lift). Walk it; its end plans the next leg.
+        // Plan tried it only for a complete route.
+        gGating = false;
+        if (TryNodes(goal)) {
+            BeginWalking(pv, goal);
+            return;
+        }
+        gGating = true;
         if (TryDetour(pv, goal))
             return;
     }

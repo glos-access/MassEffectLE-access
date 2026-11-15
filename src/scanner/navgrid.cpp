@@ -34,7 +34,7 @@ float gReach = 0;
 World::PawnShape gShape;
 std::vector<Node> gNodes;
 std::unordered_map<long long, int> gIndex;
-std::unordered_map<long long, float> gProbe; // floor probe results (NAN = no floor)
+std::unordered_map<long long, World::Vec> gProbe; // a cell's floor point (z NAN = no floor)
 using QE = std::pair<float, int>;
 std::priority_queue<QE, std::vector<QE>, std::greater<QE>> gOpen;
 int gExpansions = 0;
@@ -86,7 +86,7 @@ bool Reached(const World::Vec& floor)
 
 // The floor under (x, y) within a step up or a short step down of `fromFloor`. False for a hole,
 // a drop, or a slope too steep to walk.
-bool ProbeFloor(float x, float y, float fromFloor, float& outZ)
+bool ProbeFloor(float x, float y, float fromFloor, float& outZ, bool* mover = nullptr)
 {
     gTraces++;
     World::Vec s{x, y, fromFloor + gShape.maxStep + 20.f};
@@ -95,22 +95,36 @@ bool ProbeFloor(float x, float y, float fromFloor, float& outZ)
     if (!h.blocked || h.normal.z < gShape.walkableZ)
         return false;
     outZ = h.loc.z;
+    if (mover)
+        *mover = h.mover;
     return true;
 }
 
-bool ProbeCached(int cx, int cy, float wx, float wy, float fromFloor, float& outZ)
+// The cell's floor point: under its centre, or when that is a hole, under a point off the centre (a
+// cell whose centre falls in the slot between a lift car and its landing still has floor at the
+// slot's edges). NoGap decides whether the way to it is open.
+constexpr float kOffCentre = kCell * 0.35f;
+bool ProbeCached(int cx, int cy, float wx, float wy, float fromFloor, World::Vec& out)
 {
     long long key = Key(cx, cy, Bucket(fromFloor));
     auto it = gProbe.find(key);
     if (it != gProbe.end()) {
-        if (std::isnan(it->second))
+        if (std::isnan(it->second.z))
             return false;
-        outZ = it->second;
+        out = it->second;
         return true;
     }
-    bool ok = ProbeFloor(wx, wy, fromFloor, outZ);
-    gProbe.emplace(key, ok ? outZ : NAN);
-    return ok;
+    static const float kOff[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (auto& o : kOff) {
+        float x = wx + o[0] * kOffCentre, y = wy + o[1] * kOffCentre, z;
+        if (ProbeFloor(x, y, fromFloor, z)) {
+            out = {x, y, z};
+            gProbe.emplace(key, out);
+            return true;
+        }
+    }
+    gProbe.emplace(key, World::Vec{wx, wy, NAN});
+    return false;
 }
 
 // Characters to route round (Avoid): pawn centres. A way passing closer than kAvoidClear (the two
@@ -163,17 +177,76 @@ bool Clear(const World::Vec& a, const World::Vec& b)
 // Floor all the way from floor a to floor b, probed closer than a cell: the player cannot step off a
 // ledge, so a slot narrower than a cell (the CIC's trench round the galaxy map's platform) stops
 // the pawn at its edge, while the cells either side of it both have floor.
+// A lift is the exception: the slot between its car (or the car door's sill) and the landing, about
+// as wide as that trench, is stepped over (Peak 15's reactor lift: 22 and 32 units). A slot no wider
+// than kLiftSlot with a moving part's floor at one edge passes.
 constexpr float kGapProbe = 25.f;
+constexpr float kSlotStep = 4.f;
+constexpr float kLiftSlot = 45.f;
+
+// From floor at distance `from` along a->b (z there `z`, riding `beforeMover`), in fine steps to the
+// slot and across it: the floor after it. False when that floor is more than kLiftSlot past the
+// slot's start. `beforeMover` ends as the slot's near edge.
+bool SlotAcross(const World::Vec& a, const World::Vec& b, float len, float from, float z, bool& beforeMover,
+                float& slotEnd, float& endZ, bool& endMover)
+{
+    float d = from, slotStart = -1.f;
+    while (d < len) {
+        d = std::min(d + kSlotStep, len);
+        float t = d / len, fz;
+        bool mover = false;
+        if (!ProbeFloor(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, z, fz, &mover)) {
+            if (slotStart < 0)
+                slotStart = d;
+            else if (d - slotStart > kLiftSlot)
+                return false;
+            continue;
+        }
+        if (slotStart < 0) { // floor still: the slot is further on
+            z = fz;
+            beforeMover = mover;
+            continue;
+        }
+        slotEnd = d;
+        endZ = fz;
+        endMover = mover;
+        return true;
+    }
+    return false;
+}
+
 bool NoGap(const World::Vec& a, const World::Vec& b)
 {
-    int steps = static_cast<int>(std::ceil(Geo::Dist2D(a, b) / kGapProbe));
+    float len = Geo::Dist2D(a, b);
+    int steps = static_cast<int>(std::ceil(len / kGapProbe));
     float z = a.z;
+    float lastD = 0.f;      // where the last floor was probed
+    bool lastMover = false; // and whether it rides (a car, a door)
+    bool knowA = steps <= 1;
     for (int k = 1; k < steps; k++) {
-        float t = static_cast<float>(k) / steps;
+        float d = len * k / steps;
+        if (d <= lastD)
+            continue; // already crossed by a slot measurement
         float fz;
-        if (!ProbeFloor(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, z, fz))
+        bool mover = false;
+        if (ProbeFloor(a.x + (b.x - a.x) * (d / len), a.y + (b.y - a.y) * (d / len), z, fz, &mover)) {
+            z = fz;
+            lastD = d;
+            lastMover = mover;
+            continue;
+        }
+        if (lastD == 0.f && !knowA) { // the slot comes right after a: does a's floor ride?
+            float az;
+            ProbeFloor(a.x, a.y, z, az, &lastMover);
+            knowA = true;
+        }
+        float end, endZ;
+        bool endMover = false;
+        if (!SlotAcross(a, b, len, lastD, z, lastMover, end, endZ, endMover) || !(lastMover || endMover))
             return false;
-        z = fz;
+        z = endZ;
+        lastD = end;
+        lastMover = endMover;
     }
     return std::fabs(z - b.z) <= gShape.maxStep + 40.f;
 }
@@ -300,18 +373,18 @@ Status Step(int traceBudget)
         for (auto& d : kDirs) {
             int nx = cx + d[0], ny = cy + d[1];
             float wx = (nx + 0.5f) * kCell, wy = (ny + 0.5f) * kCell;
-            float fz;
+            World::Vec np;
             bool first = gExpansions == 1; // log the start cell's neighbours: why a search dies at once
-            if (!ProbeCached(nx, ny, wx, wy, p.z, fz)) {
+            if (!ProbeCached(nx, ny, wx, wy, p.z, np)) {
                 if (first)
                     LOG_INFO("NavGrid:  (%d,%d) no floor near z=%.0f", d[0], d[1], p.z);
                 continue;
             }
+            float fz = np.z;
             long long key = Key(nx, ny, Bucket(fz));
             auto it = gIndex.find(key);
             if (it != gIndex.end() && gNodes[it->second].closed)
                 continue;
-            World::Vec np{wx, wy, fz};
             float g = gNodes[i].g + Geo::Dist2D(p, np) + std::fabs(fz - p.z);
             if (it != gIndex.end() && g >= gNodes[it->second].g)
                 continue;

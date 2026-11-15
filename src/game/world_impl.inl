@@ -1003,6 +1003,7 @@ TraceHit Trace(const Vec& start, const Vec& end, const Vec& extent, bool actors)
     if (AActor* by = p.ReturnValue) {
         hit.by = by;
         hit.soft = by->IsA(GAME_CLASS(ABioDoor)) || by->IsA(GAME_CLASS(APawn));
+        hit.mover = by->IsA(GAME_CLASS(AInterpActor)) || by->IsA(GAME_CLASS(ABioDoor));
     }
     return hit;
 }
@@ -1742,6 +1743,10 @@ void BuildNavGraph(ABioPlayerController* pc, float pawnRadius, NavGraph& g)
         for (int i = 0; i < level->Actors.Count; i++) {
             AActor* a = level->Actors.Data[i];
             if (!a || !a->Class || a->bDeleteMe || ::IsDefaultObject(a) || !a->IsA(GAME_CLASS(ANavigationPoint)))
+                continue;
+            // Hopper waypoints (floor, wall, ceiling) are the leaping enemies' own network, up walls
+            // and across the ceiling (Peak 15's reactor level): no way for the player.
+            if (a->IsA(GAME_CLASS(ABioWP_Hopper)))
                 continue;
             auto* n = static_cast<ANavigationPoint*>(a);
             if (slot.emplace(n, static_cast<int>(g.nodes.size())).second) {
