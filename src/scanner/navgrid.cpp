@@ -43,6 +43,12 @@ int gBest = 0;
 float gBestH = 0;
 int gTraces = 0;
 std::vector<World::Vec> gPath;
+// Squeeze: plan as the narrowest Shepard's collision cylinder is seen to get (20 against 30
+// standing; it changes with stance), through gaps the usual width leaves out (Peak 15's quarantine
+// lab: 40 units between a cargo crate and the pit rail). A last resort: a gap too tight after all
+// ends as a stall.
+constexpr float kSqueezeRadius = 20.f;
+bool gSqueeze = false;
 
 long long Key(int x, int y, int zb)
 {
@@ -359,6 +365,8 @@ void Begin(const World::Vec& from, const World::Vec& goal, float reach, int maxE
     // filling every hollow near the start. Weighted toward the goal it gets far, a little less short.
     gWeight = maxExpansions >= kWideExpansions ? kWideWeight : 1.f;
     World::Shape(gShape);
+    if (gSqueeze && gShape.radius > kSqueezeRadius)
+        gShape.radius = kSqueezeRadius;
     gGoal = goal;
     gReach = reach;
     gBoxGoal = false;
@@ -460,6 +468,8 @@ Status Step(int traceBudget)
 const std::vector<World::Vec>& Path() { return gPath; }
 
 void Avoid(std::vector<World::Vec> pawns) { gAvoid = std::move(pawns); }
+
+void Squeeze(bool on) { gSqueeze = on; }
 
 bool ClearBetween(const World::Vec& fromCentre, const World::Vec& toCentre)
 {

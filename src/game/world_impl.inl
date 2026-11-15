@@ -143,6 +143,20 @@ bool PlaceableInteractive(UBioArtPlaceableBehavior* behavior)
 
 // Whether the selection reticle may land on it (BioActorBehavior.GetTargetable). Level scripts
 // switch this on when an object becomes usable; until then the use key cannot reach it.
+// Weapons can destroy it: the game gives it health (GetMaxHealth, which applies the health
+// override) and some is left. Logged once per object with its numbers.
+bool PlaceableDestructible(UBioArtPlaceableBehavior* behavior, AActor* actor)
+{
+    UBioArtPlaceableBehavior_execGetMaxHealth_Parms p{};
+    if (!GameUI::Call(behavior, "Function SFXGame.BioArtPlaceableBehavior.GetMaxHealth", &p))
+        return false;
+    const float current = FIELD_GET(behavior, UBioArtPlaceableBehavior, m_fCurrentHealth);
+    static std::set<void*> sLogged;
+    if (sLogged.insert(actor).second)
+        LOG_INFO("World: inert %s health %.0f of %.0f", actor->GetFullName(false), current, p.ReturnValue);
+    return p.ReturnValue > 0.f && current > 0.f;
+}
+
 bool PlaceableTargetable(UBioArtPlaceableBehavior* behavior)
 {
     UBioActorBehavior_execGetTargetable_Parms p{};
@@ -511,7 +525,13 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
         if (a->IsA(GAME_CLASS(ABioDoor))) {
             e.kind = Kind::Door;
         } else if (!selectable) {
-            return; // the reticle never lands on it: nothing the player can use (yet)
+            // Not usable, but breakable: a cargo crate with health left. Peak 15's quarantine lab:
+            // one knocked into the only walkway to the lab door had to be shot away. Listed so the
+            // player can face it and fire.
+            if (!a->IsA(GAME_CLASS(ABioInert)) || a->bHidden || !a->bCollideActors || b->m_bIsDead ||
+                !PlaceableDestructible(b, a))
+                return; // the reticle never lands on it: nothing the player can use (yet)
+            e.kind = Kind::Obstacle;
         } else if (a->IsA(GAME_CLASS(ABioContainer)) || PlaceableHasTreasure(b)) {
             e.kind = Kind::Container;
         } else if (PlaceableInteractive(b)) {

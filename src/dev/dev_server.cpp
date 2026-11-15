@@ -553,12 +553,14 @@ std::string FloorProbe(const World::Vec& a, const World::Vec& b, int n, float up
 }
 
 // Run the walk planner's grid search from the player to a pawn-centre point, all in one frame.
-std::string GridPlan(const World::Vec& goal, float reach, bool wide)
+std::string GridPlan(const World::Vec& goal, float reach, bool wide, bool squeeze)
 {
     World::PlayerView pv;
     if (!World::Player(pv))
         return "no player pawn\n";
+    NavGrid::Squeeze(squeeze);
     NavGrid::Begin(pv.pos, goal, reach, wide ? NavGrid::kWideExpansions : NavGrid::kUsualExpansions);
+    NavGrid::Squeeze(false);
     NavGrid::Status st = NavGrid::Step(1 << 30);
     static const char* kNames[] = {"idle", "running", "found", "partial", "failed"};
     char line[160];
@@ -608,7 +610,7 @@ std::string DrivePlan(bool haveFrom, World::Vec from, const World::Vec& goal, fl
 // What the scanner sees: every census entity with kind, name, state, position.
 std::string CensusText()
 {
-    static const char* kKinds[] = {"squad", "person", "enemy", "body", "door", "container", "interactive", "mapnote", "vehicle"};
+    static const char* kKinds[] = {"squad", "person", "enemy", "body", "door", "container", "interactive", "mapnote", "vehicle", "obstacle"};
     std::string out;
     char line[400];
     for (const World::Entity& e : World::Census()) {
@@ -906,7 +908,8 @@ std::string Route(const Request& req, int& status)
         const World::Vec goal{f("x", 0), f("y", 0), f("z", 0)};
         const float reach = f("reach", 120);
         const bool wide = !QueryParam(req.query, "wide").empty();
-        return OnGameThread([goal, reach, wide] { return GridPlan(goal, reach, wide); });
+        const bool squeeze = !QueryParam(req.query, "squeeze").empty();
+        return OnGameThread([goal, reach, wide, squeeze] { return GridPlan(goal, reach, wide, squeeze); });
     }
     if (req.path == "/census")
         return OnGameThread(CensusText);

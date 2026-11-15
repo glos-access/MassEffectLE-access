@@ -94,6 +94,7 @@ std::vector<World::StreamGate> gGates; // candidates after gGate, best first
 constexpr float kDetourGateCost = 2500.f; // a detour volume within this straight-line detour (25 m)
 std::vector<void*> gDetoured;             // volumes already walked into for that, this journey
 bool gWideTried = false;
+bool gSqueezed = false; // the narrow-gap search (NavGrid::Squeeze) ran this walk
 ULONGLONG gGateWaitAt = 0;  // 0 = still walking to the gate
 ULONGLONG gGateCheckAt = 0;
 
@@ -425,8 +426,19 @@ bool TryDetour(const World::PlayerView& pv, const World::Vec& goal)
         BeginGate(pv, goal);
         return true;
     }
-    if (gWideTried)
-        return false;
+    if (gWideTried) {
+        // Last: as narrow as Shepard gets, through a gap the usual width leaves out.
+        if (gSqueezed)
+            return false;
+        gSqueezed = true;
+        NavGrid::Squeeze(true);
+        gGating = false;
+        gRoute.clear();
+        LOG_INFO("AutoWalk: no way to %s yet; wide grid search through narrow gaps", gTarget.name.c_str());
+        NavGrid::Begin(pv.pos, goal, kArriveReach - 40.f, NavGrid::kWideExpansions);
+        gPhase = Phase::Planning;
+        return true;
+    }
     gWideTried = true;
     gGating = false;
     gRoute.clear();
@@ -779,6 +791,8 @@ void PlanJourney(const World::PlayerView& pv, const World::Vec& target)
     gTriedNodes = false;
     gDetoured.clear();
     gWideTried = false;
+    gSqueezed = false;
+    NavGrid::Squeeze(false);
     NavGrid::Avoid({});
     gAvoiding = false;
     gLift = Lift::None;

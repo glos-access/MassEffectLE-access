@@ -28,6 +28,7 @@ enum class Kind {
     Interactive, // any other placeable the game currently allows the player to use
     MapNote,     // a named area-map marker (BioMapNote)
     Vehicle,     // the Mako and other vehicles
+    Obstacle,    // a placeable the game lets weapons destroy (cargo crates), not destroyed yet
 };
 
 struct Entity {

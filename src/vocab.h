@@ -114,11 +114,11 @@ inline constexpr const char* NoCareers = "No careers"; // Select Career with non
 
 // Category names, in cycle order (scanner.cpp's Category enum).
 inline constexpr const char* ScanCategory[] = {
-    "All", "Interactive", "People", "Squad", "Enemies", "Doors", "Loot", "Map markers", "Vehicles",
+    "All", "Interactive", "People", "Squad", "Enemies", "Doors", "Loot", "Map markers", "Vehicles", "Obstacles",
 };
 // Fallback names when the game gives an object none, by World::Kind.
 inline constexpr const char* ScanKindName[] = {
-    "Squad member", "Person", "Enemy", "Body", "Door", "Container", "Object", "Marker", "Vehicle",
+    "Squad member", "Person", "Enemy", "Body", "Door", "Container", "Object", "Marker", "Vehicle", "Obstacle",
 };
 inline constexpr const char* ScanDead = "dead";
 // Placeable FSM state names (the game's data) and what to say for each; other names are spoken

@@ -28,7 +28,7 @@ namespace {
 
 using World::Kind;
 
-enum Category { CatAll, CatInteractive, CatPeople, CatSquad, CatEnemies, CatDoors, CatLoot, CatMapNotes, CatVehicles, CatCount };
+enum Category { CatAll, CatInteractive, CatPeople, CatSquad, CatEnemies, CatDoors, CatLoot, CatMapNotes, CatVehicles, CatObstacles, CatCount };
 
 bool InCategory(Category c, Kind k)
 {
@@ -42,6 +42,7 @@ bool InCategory(Category c, Kind k)
     case CatLoot: return k == Kind::Container || k == Kind::Body;
     case CatMapNotes: return k == Kind::MapNote;
     case CatVehicles: return k == Kind::Vehicle;
+    case CatObstacles: return k == Kind::Obstacle;
     default: return false;
     }
 }

@@ -33,6 +33,10 @@ void BeginBox(const World::Vec& from, const World::Vec& centre, const World::Vec
 /// let characters pass, as they usually move aside; one standing still in a narrow way does not.
 void Avoid(std::vector<World::Vec> pawns);
 
+/// From the next Begin on, until set again: plan as the narrowest body Shepard's collision cylinder
+/// takes, through gaps the usual width leaves out. A last resort once nothing else found a way.
+void Squeeze(bool on);
+
 /// Spend up to `traceBudget` raycasts on the search. Found/Partial/Failed are final.
 Status Step(int traceBudget);
 
