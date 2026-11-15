@@ -352,6 +352,132 @@ std::string SaveLoadName()
     return {};
 }
 
+// ---- select career (BioSFHandler_ReplayCharacterSelect on GUI_SF_ReplayCharacterSelect) ----
+//
+// docs/surfaces/select-career.md. New career → an existing character: a PCItemSlider of careers
+// (itemSlider; AddCharacterEntry stores charName, charLevel, … on each block, LoadBox shows
+// "name\nLevel: n"), the right pane (rightPaneChara, same fields as save/load's career view) showing
+// the active one. Up/Down = moveActive (SaveLoadMove), replayed through GameList; Enter / Start game
+// = loadPress, which loads the ACTIVE career, so it waits for the game's cursor like save/load's
+// Enter. Back = exit (LoadGameQuitToMain). Esc reaches the movie (exit).
+
+struct CareerPress {
+    bool armed = false;
+    int index = -1; // the career to start; -1 = the game's active one once our presses landed
+    uint64_t until = 0;
+    bool resynced = false;
+};
+CareerPress gCareerPress;
+
+std::unique_ptr<GraphRender> BuildSelectCareer()
+{
+    void* panel = gScreen;
+    const int total = GameUI::FlashInt(panel, "itemSlider.totalBlocks");
+    const int active = GameUI::FlashInt(panel, "itemSlider.activeIndex");
+
+    // The list is filled from the movie's first frame (InitializeReplayCharacterSelect); give it a
+    // moment before settling on "no careers".
+    static void* sPanel = nullptr;
+    static uint64_t sSeen = 0;
+    if (panel != sPanel) {
+        sPanel = panel;
+        sSeen = GetTickCount64();
+        gCareerPress = {};
+    }
+    if (total <= 0 && GetTickCount64() - sSeen < 1000)
+        return nullptr;
+
+    if (gCareerPress.armed) {
+        const int want = gCareerPress.index;
+        if (GetTickCount64() > gCareerPress.until) {
+            LOG_WARN("SelectCareer: cursor never reached career %d (at %d) — Enter dropped", want, active);
+            gCareerPress = {};
+        } else if (GameList::St().expectKey.empty() && active >= 0) {
+            if (want < 0 || active == want) {
+                gCareerPress = {};
+                GameUI::FlashInvoke(panel, "loadPress");
+            } else if (!gCareerPress.resynced) {
+                LOG_INFO("SelectCareer: game cursor at %d, Enter on %d — moving it", active, want);
+                gCareerPress.resynced = true;
+                GameList::St().haveGame = true;
+                GameList::St().gameOrdinal = active;
+                GameList::StepTo(want, "careers/" + std::to_string(want));
+            }
+        }
+    }
+
+    GraphBuilder b(&gState.Expanded);
+    GameList::Begin();
+    std::string subtitle = FlashText(panel, "subTitleTxt.text");
+    b.PushContext(subtitle);
+    b.BeginStop("list");
+    for (int i = 0; i < total && i < 1000; i++) {
+        std::string label = FlashText(panel, FlashElement(panel, "itemSlider.blocks", i) + ".LoadBox.textBox.text");
+        for (std::size_t p; (p = label.find_first_of("\r\n")) != std::string::npos;)
+            label.replace(p, label[p] == '\r' && p + 1 < label.size() && label[p + 1] == '\n' ? 2 : 1, ", ");
+        if (label.empty())
+            label = Vocab::UnnamedItem(i);
+        const std::string key = "careers/" + std::to_string(i);
+
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        vt.OnActivate = [i]() { gCareerPress = {true, i, GetTickCount64() + 2000}; };
+        vt.OnTooltip = [panel]() {
+            if (!GameList::St().expectKey.empty())
+                return; // the right pane still shows the previous career
+            std::string text = RightPane(panel, /*profiles*/ true);
+            if (!text.empty())
+                Speech::Speak(text, /*interrupt*/ true);
+        };
+        GameList::AddRow(b, key, std::move(vt), i == active, 0);
+    }
+    if (total <= 0)
+        b.AddLabel(ControlId::Structural("careers/empty"), []() -> std::string { return Vocab::NoCareers; });
+    b.PopContext();
+
+    b.BeginStop("buttons");
+    struct Button {
+        const char* mc;
+        const char* press;
+    };
+    for (const Button& btn : {Button{"LoadBtn", "loadPress"}, Button{"ExitBtn", "exit"}}) {
+        if (!FlashVisible(panel, btn.mc))
+            continue;
+        const bool load = std::string(btn.mc) == "LoadBtn";
+        if (load && total <= 0)
+            continue;
+        std::string label = FlashText(panel, std::string(btn.mc) + ".textMC.textBox.text");
+        if (label.empty())
+            label = load ? GameUI::StringRef(171462) : std::string(Vocab::Back);
+        NodeVtable vt;
+        vt.Type = &ButtonType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        if (load)
+            vt.OnActivate = []() { gCareerPress = {true, -1, GetTickCount64() + 2000}; };
+        else
+            vt.OnActivate = [panel, press = btn.press]() { GameUI::FlashInvoke(panel, press); };
+        b.AddItem(ControlId::Structural(std::string("careers/btn/") + btn.mc), std::move(vt));
+    }
+    return b.Build();
+}
+
+void* ProbeSelectCareer()
+{
+    GameUI::PanelInfo info = GameUI::FindPanelByHandler("BioSFHandler_ReplayCharacterSelect");
+    if (!info.panel || !info.focus || !info.visible || info.inputDisabled)
+        return nullptr;
+    return info.panel;
+}
+
+// "Select Career"; the list's context is the subtitle ("Careers available for replay").
+std::string SelectCareerName()
+{
+    return GameUI::StringRef(166172);
+}
+
 // ---- journal (BioSFHandler_Journal on GUI_SF_Journal.PC_Journal) ----
 //
 // docs/surfaces/journal.md. Two tabs (Missions / Assignments, bInMissions), each a PCItemSlider of
@@ -1090,6 +1216,7 @@ const Recipe kPauseMenuRecipe{"pause menu", ProbePauseMenu, BuildPauseMenu, Paus
 const Recipe kJournalRecipe{"journal", ProbeJournal, BuildJournal, JournalName, JournalEdge};
 const Recipe kCodexRecipe{"codex", ProbeCodex, BuildCodex, CodexName, CodexEdge};
 const Recipe kSaveLoadRecipe{"save/load", ProbeSaveLoad, BuildSaveLoad, SaveLoadName};
+const Recipe kSelectCareerRecipe{"select career", ProbeSelectCareer, BuildSelectCareer, SelectCareerName};
 const Recipe kModSettingsRecipe{"mod settings", ProbeModSettings, BuildModSettings, ModSettingsName, GameList::OnEdge};
 
 } // namespace Recipes

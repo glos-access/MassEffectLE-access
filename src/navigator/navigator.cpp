@@ -111,6 +111,8 @@ const Recipe* const kRecipes[] = {
     &kPauseMenuRecipe,
     // Achievements replace the main menu panel (closing them creates a new one).
     &kAchievementsRecipe,
+    // Select Career (new game with an existing character) replaces the character creator.
+    &kSelectCareerRecipe,
     &kMainMenuRecipe,
     &kOptionsRecipe,
     &kNewCharacterRecipe,

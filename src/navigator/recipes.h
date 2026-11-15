@@ -35,6 +35,7 @@ void ConversationTick();                 // every frame, from Navigator::OnTick:
 // ---- in-game menus (recipes/ingame_menu.cpp) — docs/surfaces/pause-menu.md ----
 extern const Recipe kPauseMenuRecipe; // the Esc browser wheel (BioSFHandler_BrowserWheel)
 extern const Recipe kSaveLoadRecipe;  // GUI_SF_SaveLoad.PCLoadSave (BioSFHandler_SaveGame / _LoadGame)
+extern const Recipe kSelectCareerRecipe; // GUI_SF_ReplayCharacterSelect (new game, existing character) — docs/surfaces/select-career.md
 extern const Recipe kJournalRecipe;   // GUI_SF_Journal.PC_Journal (BioSFHandler_Journal) — docs/surfaces/journal.md
 extern const Recipe kCodexRecipe;     // GUI_SF_Journal.PC_Codex (BioSFHandler_DataCodex) — docs/surfaces/codex.md
 extern const Recipe kModSettingsRecipe; // LE1 Community Patch Mod Settings Menu — docs/surfaces/mod-settings-menu.md
@@ -68,7 +69,7 @@ extern const Recipe kPlanetPanelRecipe; // GUI_SF_GalaxyMap planet panel (the ma
 // ---- area map (recipes/area_map.cpp) — docs/surfaces/area-map.md ----
 extern const Recipe kAreaMapRecipe; // GUI_SF_AreaMap.PCMap (BioSFHandler_PCAreaMap)
 
-constexpr std::size_t kRecipeCount = 24;
+constexpr std::size_t kRecipeCount = 25;
 
 } // namespace Recipes
 } // namespace Navigator

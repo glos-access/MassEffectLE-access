@@ -108,6 +108,7 @@ inline constexpr const char* PlotItemMissing = "not obtained";
 inline constexpr const char* ExitGame = "Exit game";
 inline constexpr const char* MainMenu = "Main menu";
 inline constexpr const char* EmptyList = "No saved games";
+inline constexpr const char* NoCareers = "No careers"; // Select Career with none to replay
 
 // ---- object scanner ----
 
