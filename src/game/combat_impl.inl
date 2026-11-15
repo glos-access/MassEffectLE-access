@@ -188,6 +188,7 @@ constexpr int kSearchTicks = 30;
 // In the Mako both mouse buttons fire (machine gun, cannon), so zoom cannot arm the lock: E (unbound
 // while driving) toggles it, and leaving the vehicle turns it off. The game's own zoom is untouched.
 std::atomic<bool> gVehicleAim{false};
+bool gVehicleInCone = true; // the locked target was inside the Mako's turret cone last tick
 int gOnTargetTicks = 0;
 
 // The Mako's turret can turn onto `point` (its yaw/pitch cone): where the camera points is where the
@@ -702,6 +703,13 @@ void Tick()
     FRotator rot;
     if (!ours || !CameraView(pc, cam, rot))
         return;
+    if (!gArmed) {
+        ABioWeaponRanged* w = player && player->Weapon && player->Weapon->IsA(GAME_CLASS(ABioWeaponRanged))
+                                  ? static_cast<ABioWeaponRanged*>(player->Weapon) : nullptr;
+        LOG_INFO("Combat: armed (vehicle %d, zoomed %d, rmb %d, weapon zoomed %d, controller %s)", vehicle != nullptr,
+                 Zoomed(pc), rmbHeld, w ? static_cast<int>(w->bIsZoomed) : -1,
+                 pc->Pawn ? pc->Pawn->Class->GetName() : "none");
+    }
     gArmed = true;
     // Everything is measured from the shot's real origin (both fire along the camera's rotation from
     // there), not the camera: the Mako's chase camera sits low behind it and terrain right in front of
@@ -802,6 +810,7 @@ void Tick()
         // The turrets swing after the camera and stop at the edge of their cone: on target only once
         // the point is inside the cone and the aim has held for a moment.
         inCone = InTurretCone(vehicle, point);
+        gVehicleInCone = inCone;
         onTarget = onTarget && inCone;
         gOnTargetTicks = onTarget ? gOnTargetTicks + 1 : 0;
         onTarget = gOnTargetTicks >= kVehicleSettleTicks;
@@ -835,3 +844,29 @@ void Tick()
 }
 
 } // namespace Combat
+
+namespace World {
+
+bool VehicleTarget(Vec& out, bool& inCone)
+{
+    if (!Combat::gVehicleAim.load() || !PlayerVehicle() || !Combat::gTarget ||
+        !HandleAlive(Combat::gTarget, Combat::gTargetIndex) || Combat::gTarget->bDeleteMe)
+        return false;
+    out = ToVec(Combat::gTarget->Location);
+    inCone = Combat::gVehicleInCone;
+    return true;
+}
+
+float TurretYawHalfAngle()
+{
+    ABioVehicleBase* v = PlayerVehicle();
+    UBioVehicleBehaviorBase* b = v ? FIELD_GET(v, ABioVehicleBase, m_oBehavior) : nullptr;
+    if (!b)
+        return 180.f;
+    const TArray<FBioVehicleWeaponInfo>* info = FIELD_PTR(b, UBioVehicleBehaviorBase, m_aVehicleWeaponInfo);
+    if (!info || info->Count <= 0 || !info->Data)
+        return 180.f;
+    return info->Data[0].fTurretYawHalfAngleInDeg;
+}
+
+} // namespace World

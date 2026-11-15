@@ -3,7 +3,11 @@
 #include "drivegrid.h"
 #include "geometry.h"
 #include "scanner.h"
+#include "../input_arbiter.h"
+#include "../input_arbiter.h"
 #include "../log.h"
+#include "../sfx.h"
+#include "../sfx.h"
 #include "../speech.h"
 #include "../vocab.h"
 
@@ -85,6 +89,19 @@ constexpr int kQuickFailRetries = 3;       // a search dead at once (mid-jump: n
 constexpr ULONGLONG kRetryMs = 600;
 constexpr float kHazardSteps[] = {300.f, 700.f, 1100.f, 1500.f, 1900.f}; // points checked along a heading
 
+// Circling (ToggleCircle).
+constexpr float kCircleRadius = 4500.f;    // orbit this far from the target (45 m)...
+constexpr float kCircleMin = 2000.f;       // ...and nearer than this, head straight out
+constexpr float kCircleCorrMax = 50.f;     // degrees of the heading spent pulling back onto the radius
+constexpr ULONGLONG kCircleLostMs = 2500;  // no target this long: stop
+constexpr ULONGLONG kDodgeMs = 1300;       // a spit warned: swerve out with boost this long
+constexpr float kDodgeOut = 55.f;          // ...this many degrees outward of the orbit
+constexpr ULONGLONG kCircleProbeMs = 250;  // rock / lava ahead checked this often
+constexpr float kCircleProbe = 1600.f;     // ...this far ahead
+constexpr ULONGLONG kCircleFlipMs = 2500;  // the orbit turns round at most this often
+constexpr ULONGLONG kCircleStallMs = 2000; // moved less than kStallProgress in this long: stuck
+constexpr ULONGLONG kCircleBackMs = 1000;  // stuck: back away this long, then orbit the other way
+
 enum class Phase { Idle, Plan, Drive, Turn, Reverse, Brake };
 
 // The speed to take a corner of this many degrees at: none below 35, 1300 at 60, 700 at 110 and up.
@@ -132,6 +149,15 @@ bool gClimbRoute = false;    // the route being driven came from one
 bool gPlanning = false;      // a search is running (in Phase::Plan, or behind the driving)
 bool gRoutePartial = false;  // the route being driven ends short of the goal
 World::Vec gPlanFrom;        // where the running search starts
+bool gCircle = false;        // circling the auto-aim target
+World::Vec gCircleCentre;    // where the target was last seen
+ULONGLONG gCircleSeenAt = 0;
+int gCircleDir = 1;          // +1: the orbit runs clockwise seen from above (yaw grows), -1 the other way
+ULONGLONG gDodgeUntil = 0;
+ULONGLONG gCircleProbeAt = 0;
+ULONGLONG gCircleFlipAt = 0;
+ULONGLONG gCircleBackUntil = 0;
+ULONGLONG gCircleTelemetryAt = 0;
 bool gPlanFromEnd = false;   // ...the end of the route being driven (it continues it)
 
 int Deg(int degrees) { return degrees * 65536 / 360; }
@@ -321,6 +347,129 @@ void Brake(ULONGLONG now)
     gPhaseUntil = now + kBrakeMs;
 }
 
+int DegF(float degrees) { return static_cast<int>(degrees * 65536.f / 360.f); }
+
+void UpdateYawRate(const World::PlayerView& pv, ULONGLONG now)
+{
+    if (gLastYawAt && now > gLastYawAt) {
+        const float rate = Geo::YawDelta(gLastBodyYaw, pv.bodyYaw) * 1000.f / float(now - gLastYawAt);
+        gYawRate += (rate - gYawRate) * 0.3f;
+    }
+    gLastBodyYaw = pv.bodyYaw;
+    gLastYawAt = now;
+}
+
+void StopCircle(const char* say)
+{
+    if (!gCircle)
+        return;
+    gCircle = false;
+    LOG_INFO("AutoDrive: circling stopped%s%s", say ? ": " : "", say ? say : "");
+    if (say)
+        Speech::Speak(say, true);
+}
+
+// Rock or lava on this heading just ahead?
+bool CircleBlocked(const World::PlayerView& pv, int heading)
+{
+    if (HazardAhead(pv.pos, heading))
+        return true;
+    const World::Vec to = Ahead(pv.pos, heading, kCircleProbe);
+    const World::TraceHit h = World::Trace({pv.pos.x, pv.pos.y, pv.pos.z + 100.f}, {to.x, to.y, pv.pos.z + 100.f},
+                                           {150.f, 150.f, 60.f}, false);
+    return h.blocked && h.normal.z < 0.6f;
+}
+
+// One frame of circling: the orbit's tangent, pulled back onto its radius, kept so the target stays
+// inside the turret's cone; a swerve outward with boost after a spit warning; the other way round
+// when rock or lava lies ahead or the Mako stalls.
+bool SteerCircle(const World::PlayerView& pv, ULONGLONG now, World::MoveAxes& inj)
+{
+    World::Vec t;
+    bool inCone = true;
+    if (World::VehicleTarget(t, inCone)) {
+        gCircleCentre = t;
+        gCircleSeenAt = now;
+    } else if (now - gCircleSeenAt > kCircleLostMs) {
+        StopCircle(Vocab::CircleTargetGone);
+        return false;
+    }
+    UpdateYawRate(pv, now);
+
+    if (now < gCircleBackUntil) {
+        Put(pv, gCircleDir > 0 ? -1.f : 1.f, -1.f, inj);
+        return true;
+    }
+    if (Geo::Dist2D(pv.pos, gProgressPos) > kStallProgress)
+        ResetProgress(pv.pos);
+    if (now - gProgressAt > kCircleStallMs) {
+        LOG_INFO("AutoDrive: circling stalled, backing off and turning round");
+        gCircleDir = -gCircleDir;
+        gCircleFlipAt = now;
+        gCircleBackUntil = now + kCircleBackMs;
+        ResetProgress(pv.pos);
+        Put(pv, 0, -1.f, inj);
+        return true;
+    }
+
+    const float dist = Geo::Dist2D(pv.pos, gCircleCentre);
+    const int out = Geo::YawTo(gCircleCentre, pv.pos); // from the target out to the Mako
+    // Degrees of the heading past the tangent toward the target: + pulls in, - pushes out.
+    float corr = std::clamp((dist - kCircleRadius) / kCircleRadius * 90.f, -kCircleCorrMax, kCircleCorrMax);
+    // A turret that cannot turn to the side keeps the target only with the nose more toward it.
+    const float cone = World::TurretYawHalfAngle();
+    if (cone < 100.f)
+        corr = std::max(corr, 100.f - cone);
+    if (dist < kCircleMin)
+        corr = -60.f; // too near (its melee, its spit at point blank): out
+    const bool dodging = now < gDodgeUntil;
+    if (dodging)
+        corr = -kDodgeOut;
+    int heading = out + gCircleDir * DegF(90.f + corr);
+    if (now - gCircleProbeAt >= kCircleProbeMs) {
+        gCircleProbeAt = now;
+        if (now - gCircleFlipAt >= kCircleFlipMs && CircleBlocked(pv, heading)) {
+            const int other = out - gCircleDir * DegF(90.f + corr);
+            if (!CircleBlocked(pv, other)) {
+                gCircleDir = -gCircleDir;
+                gCircleFlipAt = now;
+                heading = other;
+                LOG_INFO("AutoDrive: circling: blocked ahead, turning round");
+            }
+        }
+    }
+    const int err = Geo::YawDelta(pv.bodyYaw, heading & 0xFFFF);
+    const int absErr = std::abs(err);
+    const float steer = std::clamp((float(err) - kYawDamp * gYawRate) / kSteerFull, -1.f, 1.f);
+    float throttle = 1.f;
+    if (absErr > Deg(70) && pv.speed > 1300.f)
+        throttle = -0.3f; // a hard turn at speed: ease off so it bites instead of sliding
+    // Boost: on a dodge always; otherwise on the tangent while slow, with the usual minimum times.
+    if (now - gBoostSeenAt > 250)
+        gBoosting = false, gBoostChangedAt = 0;
+    gBoostSeenAt = now;
+    const bool want = dodging || (absErr < Deg(20) && pv.speed < 2400.f);
+    if (gBoosting) {
+        if (!want && now - gBoostChangedAt >= kBoostMinOnMs)
+            gBoosting = false, gBoostChangedAt = now;
+    } else if (want && (dodging || now - gBoostChangedAt >= kBoostMinOffMs)) {
+        gBoosting = true, gBoostChangedAt = now;
+    }
+    if (gBoosting)
+        throttle = 1.f;
+    Put(pv, steer, throttle, inj);
+    inj.boost = gBoosting;
+
+    if (now - gCircleTelemetryAt >= kTelemetryMs) {
+        gCircleTelemetryAt = now;
+        LOG_INFO("AutoDrive: circling %s at %.0f m from the target (want %.0f), speed %.0f, hull %d want %d, %s%s%s",
+                 gCircleDir > 0 ? "clockwise" : "anticlockwise", dist / 100.f, kCircleRadius / 100.f, pv.speed,
+                 (pv.bodyYaw & 0xFFFF) * 360 / 65536, (heading & 0xFFFF) * 360 / 65536,
+                 inCone ? "in cone" : "OUT of cone", dodging ? ", dodging" : "", gBoosting ? ", boost" : "");
+    }
+    return true;
+}
+
 } // namespace
 
 void Start(const Target& target)
@@ -361,6 +510,57 @@ void Start(const Target& target)
     Plan(pv.pos);
 }
 
+void Init()
+{
+    InputArbiter::RegisterClaim({'C', InputArbiter::ModNone,
+                                 []() { return World::InVehicle() && World::PlayerHasControl(); },
+                                 [](const InputArbiter::KeyEvent& e) {
+                                     if (e.down && !e.repeat)
+                                         ToggleCircle();
+                                 },
+                                 "auto-drive: Mako circling toggle"});
+}
+
+bool Circling() { return gCircle; }
+
+void ToggleCircle()
+{
+    if (gCircle) {
+        StopCircle(Vocab::CircleOff);
+        return;
+    }
+    World::PlayerView pv;
+    World::Vec t;
+    bool inCone = true;
+    if (!World::PlayerHasControl() || !World::Player(pv) || !pv.vehicle) {
+        Speech::Speak(Vocab::DriveCannotNow, true);
+        return;
+    }
+    if (!World::VehicleTarget(t, inCone)) {
+        Speech::Speak(Vocab::CircleNoTarget, true);
+        return;
+    }
+    Stop(nullptr); // a drive in progress
+    const ULONGLONG now = GetTickCount64();
+    gCircle = true;
+    gCircleCentre = t;
+    gCircleSeenAt = now;
+    gHazards = World::Hazards();
+    // The way round that needs the least turning from the hull's heading.
+    const int out = Geo::YawTo(t, pv.pos);
+    const int cw = std::abs(Geo::YawDelta(pv.bodyYaw, (out + DegF(90.f)) & 0xFFFF));
+    const int ccw = std::abs(Geo::YawDelta(pv.bodyYaw, (out - DegF(90.f)) & 0xFFFF));
+    gCircleDir = cw <= ccw ? 1 : -1;
+    gDodgeUntil = gCircleBackUntil = gCircleFlipAt = 0;
+    gLastYawAt = 0;
+    gYawRate = 0;
+    ResetProgress(pv.pos);
+    LOG_INFO("AutoDrive: circling the target %.0f m away, %s; turret yaw half angle %.0f; %zu deadly volume(s)",
+             Geo::Dist2D(pv.pos, t) / 100.f, gCircleDir > 0 ? "clockwise" : "anticlockwise",
+             World::TurretYawHalfAngle(), gHazards.size());
+    Speech::Speak(Vocab::CircleOn, true);
+}
+
 void Stop(const char* say)
 {
     const bool was = gPhase != Phase::Idle;
@@ -377,6 +577,16 @@ bool Driving() { return gPhase != Phase::Idle; }
 
 bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
 {
+    if (gCircle) {
+        if (std::fabs(real.forward) > kInputDeadzone || std::fabs(real.strafe) > kInputDeadzone) {
+            StopCircle(Vocab::CircleOff);
+            return false;
+        }
+        World::PlayerView pv;
+        if (!World::Player(pv) || !pv.vehicle)
+            return false;
+        return SteerCircle(pv, GetTickCount64(), inj);
+    }
     if (gPhase == Phase::Idle || gPausedAt)
         return false;
     if (std::fabs(real.forward) > kInputDeadzone || std::fabs(real.strafe) > kInputDeadzone) {
@@ -692,6 +902,20 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
 
 void OnTick(bool scannerActive)
 {
+    // A Thresher Maw's acid spit: warn (a sighted driver sees it rear up), and swerve when circling.
+    if (World::TakeSpitWarning() && World::InVehicle()) {
+        LOG_INFO("AutoDrive: acid spit%s", gCircle ? ", dodging" : "");
+        Sfx::Tone tone;
+        tone.wave = Sfx::Wave::Square;
+        tone.hz = 990.f;
+        tone.gain = 0.25f;
+        tone.pulseHz = 12.f;
+        Sfx::Beep(tone, 450);
+        if (gCircle)
+            gDodgeUntil = GetTickCount64() + kDodgeMs;
+    }
+    if (gCircle && (!World::InVehicle() || !World::PlayerHasControl()))
+        StopCircle(nullptr);
     if (gPhase == Phase::Idle)
         return;
     if (!World::InVehicle() || gPhase == Phase::Brake) {

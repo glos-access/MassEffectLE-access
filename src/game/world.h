@@ -254,6 +254,14 @@ void SetMoveHook(MoveHook hook);
 /// Called from the ProcessEvent hook BEFORE the original runs.
 void ObserveEventPre(void* object, void* function);
 
+/// Mako auto-aim's locked target (E on, a target held): where it is, and whether it sat inside the
+/// turret's cone last tick (outside it the gun cannot come onto it). False when there is none.
+bool VehicleTarget(Vec& out, bool& inCone);
+/// The Mako's main turret: how far (degrees) either side of the hull's heading it can turn.
+float TurretYawHalfAngle();
+/// A Thresher Maw started an acid spit since the last call (BioToxicSpitScript.StartPhase).
+bool TakeSpitWarning();
+
 /// The player used the game's action (PC_Action tap: use, enter the Mako...) since the last call.
 /// Bound to whatever key the player chose: never watch a key for this.
 bool TakeUseAction();

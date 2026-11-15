@@ -37,4 +37,15 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& injected);
 /// Per-frame bookkeeping from the game tick (stops on loss of control or leaving the vehicle).
 void OnTick(bool scannerActive);
 
+/// Key claims (C: circling). Called once from Scanner::Init.
+void Init();
+
+// ---- circling: the Mako drives round auto-aim's target at speed, as a sighted driver fights a
+// Thresher Maw or a turret (a moving Mako is hard to hit; standing still to shoot loses). The turret
+// keeps the target while the hull turns. A Maw's acid spit (a tone) makes it swerve out with boost.
+// C toggles it; any movement key, leaving the Mako or losing the target stops it.
+
+void ToggleCircle();
+bool Circling();
+
 } // namespace AutoDrive

@@ -576,6 +576,7 @@ UFunction* gDuiLaser = nullptr;
 int gMinigameStep = 0;     // right presses in a row (the laser ring reached)
 int gTapResolveAttempts = 0;
 bool gUseAction = false;
+bool gSpitWarning = false;
 
 void ObserveEventPre(void* object, void* function)
 {
@@ -584,6 +585,14 @@ void ObserveEventPre(void* object, void* function)
         gTapAction = UObject::FindObject<UFunction>(const_cast<char*>("Function SFXGame.SFXGameModeDefault.TapAction"));
     if (function && function == gTapAction)
         gUseAction = true;
+    // A Thresher Maw's acid spit: its power script starts (the projectile flies a second or so).
+    static UFunction* sSpit = nullptr;
+    static int sSpitResolveAttempts = 0;
+    if (!sSpit && (++sSpitResolveAttempts % 2000) == 1) // its package loads with the Maw
+        sSpit = UObject::FindObject<UFunction>(
+            const_cast<char*>("Function SFXGameContent_Powers.BioToxicSpitScript.StartPhase"));
+    if (function && function == sSpit)
+        gSpitWarning = true;
     // Kismet code minigames (Therum's mining laser) flash the panel green or red per button press:
     // a DUISetElementColor op inside the CheckInput sequence's Success or Failure subsequence.
     static int sDuiResolveAttempts = 0;
@@ -647,6 +656,13 @@ int TakeMinigameFeedback(int& step)
     gMinigameFeedback = 0;
     step = gMinigameStep;
     return r;
+}
+
+bool TakeSpitWarning()
+{
+    const bool was = gSpitWarning;
+    gSpitWarning = false;
+    return was;
 }
 
 bool TakeUseAction()

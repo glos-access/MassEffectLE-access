@@ -225,6 +225,11 @@ inline constexpr const char* TargetUnnamed = "Enemy";
 inline constexpr const char* NoTargets = "No targets";
 inline constexpr const char* AutoAimOn = "Auto aim on";
 inline constexpr const char* AutoAimOff = "Auto aim off";
+// The Mako's automatic circling round the auto-aim target (C).
+inline constexpr const char* CircleOn = "Circling";
+inline constexpr const char* CircleOff = "Circling off";
+inline constexpr const char* CircleNoTarget = "No target to circle. Auto aim, E, picks one";
+inline constexpr const char* CircleTargetGone = "Target gone, circling off";
 inline constexpr const char* ZoomOff = "Zoom off";
 // Something changed after the player used an object (a gate panel opened a gate).
 inline std::string UseChanged(const std::string& label, const std::string& state, int m)

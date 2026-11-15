@@ -543,6 +543,7 @@ void Init()
                    },
                    "scanner: face object (tap) / auto-walk (hold)"});
     AutoWalk::Init();
+    AutoDrive::Init();
     LOG_INFO("Scanner: initialized");
 }
 
