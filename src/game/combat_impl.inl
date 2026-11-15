@@ -663,30 +663,33 @@ void Tick()
     const bool rmbHeld = fgPid == GetCurrentProcessId() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
     // Leaving the Mako with its magnification on keeps the player zoomed on foot (UNC90
     // 2026-11-15: "Zoom 1", exit, then IsZoomed true for 14 minutes with nobody aiming): auto-aim
-    // armed and said "No targets", and the reticle only took combat targets. For a few seconds
-    // after the exit, drop a zoom the player is not holding.
-    static bool sHadVehicle = false;
-    static int sUnzoomTicks = 0;
-    if (sHadVehicle && !vehicle)
-        sUnzoomTicks = 120; // ~2 s at 60 fps: the exit runs over several frames
-    sHadVehicle = vehicle != nullptr;
-    if (sUnzoomTicks > 0) {
-        sUnzoomTicks--;
-        if (pc && player && !vehicle && !rmbHeld && Zoomed(pc)) {
+    // armed and said "No targets", and the reticle only took combat targets. After the exit
+    // (however long the exit animation runs), a zoom still on is the Mako's: it
+    // never arms the on-foot aim, and is dropped while the player is not holding right mouse. A
+    // zoom the player starts on foot (it went off first) counts again.
+    static bool sVehicleZoom = false;
+    bool zoomed = pc && Zoomed(pc);
+    if (vehicle) {
+        sVehicleZoom = true;
+    } else if (sVehicleZoom) {
+        if (!zoomed) {
+            sVehicleZoom = false;
+        } else if (pc && player && !rmbHeld) {
             struct {
                 ABioPlayerController_eventSetZoomed_Parms p;
                 unsigned char locals[32];
             } z{};
             z.p.bZoomState = 0;
             GameUI::Call(pc, "Function SFXGame.BioPlayerController.SetZoomed", &z);
-            const bool still = Zoomed(pc);
-            if (!still || sUnzoomTicks == 0)
-                LOG_INFO("Combat: cleared the zoom left over from the Mako (%s)", still ? "still zoomed" : "ok");
-            if (!still)
-                sUnzoomTicks = 0;
+            static ULONGLONG sLoggedAt = 0;
+            if (GetTickCount64() - sLoggedAt > 5000) {
+                sLoggedAt = GetTickCount64();
+                LOG_INFO("Combat: cleared the zoom left over from the Mako (%s)", Zoomed(pc) ? "still zoomed" : "ok");
+            }
         }
+        zoomed = false;
     }
-    const bool armedNow = vehicle ? gVehicleAim.load() : player && (Zoomed(pc) || (gArmed && rmbHeld));
+    const bool armedNow = vehicle ? gVehicleAim.load() : player && (zoomed || (gArmed && rmbHeld));
     const bool aiming = Settings::On(Settings::Id::AutoAim) && pc && !pc->bCinematicMode && armedNow;
     if (!aiming) {
         if (gArmed) {
