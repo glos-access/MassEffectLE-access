@@ -10,7 +10,9 @@
 #include "navigator/recipes/flash_util.h"
 
 #include "game/game_ui.h"
+#include "input_arbiter.h"
 #include "log.h"
+#include "mod_keys.h"
 #include "vocab.h"
 
 #include <cstdio>
@@ -186,6 +188,236 @@ void BuildOpenDropdown(GraphBuilder& b, void* panel, const std::string& prefix, 
     b.PopContext();
 }
 
+// ---- the key bindings page (5) ----
+//
+// A PCItemSlider of DataBlocks, MasterItemsList[5] (AddControlHeader / AddControl, AS:1173-1320):
+// header blocks (bIsHeader) and action blocks with two key buttons, primaryCustom and
+// secondaryCustom, each showing its key in `.input.text`. Up/Down move the movie's cursor
+// (KeyboardHighlightControl), so rows are GameList rows. The blocks have no IsEnabled, so the
+// movie's key listener never hands them Left/Right/Enter: in vanilla a key is rebound only by
+// CLICKING its button. We do the same — Enter calls the slot's onPress (DoClickBinding: its sound,
+// its "selected" animation, fscommand SetBinding → CaptureNewBinding). The game then takes the
+// next key released (native 0x140a8b820): Escape cancels, a key bound elsewhere raises the
+// ConfirmKeybindOverwrite message box, a fixed key says CannotBindConstantKey in the story box
+// and keeps waiting; either end calls ReleaseControlsClickWall. While mc_ClickWall shows, every
+// key goes to the game (Recipe::KeysToGame).
+
+constexpr const char* kClickWall = "mc_ClickWall";
+
+int gSlot = 0; // which key of the focused action Enter rebinds: 0 primary, 1 secondary (ours)
+
+// A rebind we started: what to say when the game is done with it.
+struct Capture {
+    bool pending = false;
+    std::string block; // its DataBlock path
+    int slot = 0;
+    std::string keyBefore;   // the slot's key before the click (DoClickBinding blanks it)
+    std::string storyBefore; // the story box then; the game writes its verdict there
+};
+Capture gCapture;
+
+std::string SlotPath(const std::string& block, int slot)
+{
+    return block + (slot == 0 ? ".primaryCustom" : ".secondaryCustom");
+}
+
+std::string SlotKey(void* panel, const std::string& block, int slot)
+{
+    return FlashText(panel, SlotPath(block, slot) + ".input.text");
+}
+
+bool Capturing(void* panel)
+{
+    return FlashVisible(panel, kClickWall);
+}
+
+// "key 1: W" — or, while the game waits on this very slot, what to do.
+std::string SlotText(void* panel, const std::string& block, int slot)
+{
+    if (gCapture.pending && gCapture.block == block && gCapture.slot == slot && Capturing(panel))
+        return Vocab::KeySlot(slot, Vocab::KeyWaiting);
+    std::string key = SlotKey(panel, block, slot);
+    return Vocab::KeySlot(slot, key.empty() ? std::string(Vocab::KeyNotBound) : key);
+}
+
+const ControlType& BindingType()
+{
+    static const ControlType& t = MakeType("binding", "");
+    return t;
+}
+
+// The game's verdict on a rebind is its story-box line (KeyHasBeenBound / KeyHasBeenUnbound /
+// CannotBindConstantKey). Speak it when it appears; at the end of a capture, also when it is the
+// same line as last time but the key did change (a second bind in a row). A cancel changes
+// neither and says nothing — the slot's key, back on screen, is spoken by its live part.
+void WatchCapture(void* panel)
+{
+    if (!gCapture.pending)
+        return;
+    const std::string story = FlashText(panel, kStoryPath);
+    const bool capturing = Capturing(panel);
+    const bool changed = story != gCapture.storyBefore;
+    if (capturing) {
+        if (changed && !story.empty())
+            Speech::Speak(story); // "cannot bind" — still waiting
+        gCapture.storyBefore = story;
+        return;
+    }
+    if (!story.empty() && (changed || SlotKey(panel, gCapture.block, gCapture.slot) != gCapture.keyBefore))
+        Speech::Speak(story);
+    gCapture.pending = false;
+}
+
+// ---- the mod's own keys (mod_keys.h): a group of our rows after the game's ----
+//
+// The game's capture can't take them (it binds game aliases), so they use the arbiter's: Enter
+// arms InputArbiter::BeginCapture, the next key-down with its modifiers is the answer — Escape
+// cancels, Backspace clears, anything else binds (a key another mod action had is taken from it).
+
+struct ModCapture {
+    bool active = false;
+    ModKeys::Action action = ModKeys::Action::Count;
+};
+ModCapture gModCapture;
+
+std::string ModKeyText(ModKeys::Action action)
+{
+    if (gModCapture.active && gModCapture.action == action)
+        return Vocab::ModKeyWaiting;
+    const std::string text = ModKeys::ChordText(ModKeys::Get(action));
+    return text.empty() ? std::string(Vocab::KeyNotBound) : text;
+}
+
+void CancelModCapture()
+{
+    if (gModCapture.active)
+        InputArbiter::CancelCapture();
+    gModCapture = {};
+}
+
+// From every build of the page: the answer, once the player has given it.
+void WatchModCapture()
+{
+    uint16_t chord = 0;
+    if (!gModCapture.active || !InputArbiter::TakeCapture(chord))
+        return;
+    const ModKeys::Action action = gModCapture.action;
+    gModCapture = {};
+    const uint8_t vk = InputArbiter::ChordVk(chord);
+    const bool plain = InputArbiter::ChordMods(chord) == InputArbiter::ModNone;
+    if (plain && vk == VK_ESCAPE)
+        return; // the row's live part says the old key again
+    ModKeys::Action displaced = ModKeys::Action::Count;
+    ModKeys::Set(action, plain && vk == VK_BACK ? 0 : chord, displaced);
+    if (displaced != ModKeys::Action::Count)
+        Speech::Speak(Vocab::ModKeyDisplaced(ModKeys::Name(displaced)));
+}
+
+void BuildModKeys(GraphBuilder& b, const std::string& prefix)
+{
+    WatchModCapture();
+    b.SetRegion("modkeys");
+    b.PushContext(Vocab::ModKeysGroup);
+    for (int i = 0; i < ModKeys::kCount; i++) {
+        const auto action = static_cast<ModKeys::Action>(i);
+        NodeVtable vt;
+        vt.Type = &BindingType();
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(ModKeys::Name(action)));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        vt.Announcements.emplace_back(
+            NodeAnnouncement([action]() { return ModKeyText(action); }, /*live*/ true, AnnouncementKinds::Value));
+        vt.OnActivate = [action]() {
+            if (gModCapture.active)
+                return;
+            gModCapture = {true, action};
+            InputArbiter::BeginCapture();
+        };
+        GameList::AddRow(b, prefix + "mod/" + std::to_string(i), std::move(vt), false, GameList::kOffList);
+    }
+    NodeVtable reset;
+    reset.Type = &ButtonType();
+    reset.Announcements.emplace_back(NodeAnnouncement::Static(Vocab::ModKeysReset));
+    reset.Announcements.back().Kind = AnnouncementKinds::Label;
+    reset.OnActivate = []() {
+        CancelModCapture();
+        ModKeys::ResetAll();
+        Speech::Speak(Vocab::ModKeysResetDone, /*interrupt*/ true);
+    };
+    GameList::AddRow(b, prefix + "mod/reset", std::move(reset), false, GameList::kOffList);
+    b.PopContext();
+}
+
+// Rows for every block, in the movie's order; returns the block count (the buttons' base index).
+// The page is one list (one stop: arrows walk it in the game's order); each heading opens a group
+// — a region named by the heading, which is not a row of its own. Ctrl+Up/Down jump between groups.
+int BuildControls(GraphBuilder& b, void* panel, const std::string& prefix, int selected)
+{
+    const std::string blocks = FlashElement(panel, "MasterItemsList", kPanelControls);
+    const int count = GameUI::FlashInt(panel, blocks + ".length");
+    WatchCapture(panel);
+    bool inGroup = false;
+    b.BeginStop("controls");
+    b.SetRegion("group/start"); // rows before the first heading, if any
+    for (int i = 0; i < count && i < 256; i++) {
+        const std::string block = FlashElement(panel, blocks, i);
+        std::string label = FlashText(panel, block + ".ItemName.ItemText.text");
+        if (label.empty())
+            label = Vocab::UnnamedItem(i);
+        if (GameUI::FlashBool(panel, block + ".bIsHeader")) {
+            if (inGroup)
+                b.PopContext();
+            b.SetRegion("group/" + std::to_string(i));
+            b.PushContext(label, Vocab::RoleHeading);
+            inGroup = true;
+            GameList::SkipRow(i == selected);
+            continue;
+        }
+        const std::string key = prefix + std::to_string(i);
+        NodeVtable vt;
+        vt.Announcements.emplace_back(NodeAnnouncement::Static(label));
+        vt.Announcements.back().Kind = AnnouncementKinds::Label;
+        vt.Type = &BindingType();
+        // The slot Enter acts on, live: Left/Right and the game's new key are spoken as they change.
+        vt.Announcements.emplace_back(NodeAnnouncement(
+            [panel, block]() { return SlotText(panel, block, gSlot); }, /*live*/ true, AnnouncementKinds::Value));
+        vt.Announcements.emplace_back(NodeAnnouncement(
+            [panel, block]() { return SlotText(panel, block, 1 - gSlot); }, false, "other"));
+        vt.OnAdjust = [panel, block](int sign, bool) {
+            const int slot = sign > 0 ? 1 : 0;
+            if (slot == gSlot) // already there: say it again rather than nothing
+                Speech::Speak(SlotText(panel, block, slot), /*interrupt*/ true);
+            gSlot = slot; // otherwise the live part speaks the change
+        };
+        vt.OnActivate = [panel, block]() {
+            if (Capturing(panel))
+                return;
+            gCapture = {true, block, gSlot, SlotKey(panel, block, gSlot), FlashText(panel, kStoryPath)};
+            GameUI::FlashInvoke(panel, SlotPath(block, gSlot) + ".onPress");
+        };
+        GameList::AddRow(b, key, std::move(vt), i == selected, GameList::kActivate);
+    }
+    if (inGroup)
+        b.PopContext();
+    BuildModKeys(b, prefix);
+    return count;
+}
+
+bool OptionsKeysToGame()
+{
+    void* panel = gScreen;
+    return panel && GameUI::FlashInt(panel, "nCurrentPanelID") == kPanelControls && Capturing(panel);
+}
+
+// The controls page's first row sits under a heading the graph does not show: an Up handed to the
+// game there would move its cursor onto that heading (with a move sound) — keep the edge silent.
+// Elsewhere the game answers as vanilla.
+void OptionsOnEdge(GraphDir dir)
+{
+    if (gScreen && GameUI::FlashInt(gScreen, "nCurrentPanelID") == kPanelControls)
+        return;
+    GameList::OnEdge(dir);
+}
+
 std::unique_ptr<GraphRender> BuildOptions()
 {
     void* panel = gScreen;
@@ -226,10 +458,15 @@ std::unique_ptr<GraphRender> BuildOptions()
     std::string title = FlashText(panel, "title.titleInfo.infoTextTop.text");
     b.PushContext(title.empty() ? Vocab::ScreenOptions : title);
 
+    if (panelId != kPanelControls) {
+        gCapture = {};
+        CancelModCapture();
+    }
     if (panelId == kPanelControls) {
-        // Key bindings live in a PCItemSlider of DataBlocks — not mapped yet (docs/surfaces/options.md).
-        b.AddLabel(ControlId::Structural(prefix + "todo"), []() -> std::string { return Vocab::NotYetReadable; });
+        const int count = BuildControls(b, panel, prefix, selected);
         b.PopContext();
+        b.SetRegion("buttons");
+        AddButtons(b, panel, prefix, count, selected);
         return b.Build();
     }
 
@@ -291,7 +528,8 @@ std::string OptionsName()
 
 } // namespace
 
-const Recipe kOptionsRecipe{"options", ProbeOptions, BuildOptions, OptionsName, GameList::OnEdge};
+const Recipe kOptionsRecipe{"options", ProbeOptions, BuildOptions, OptionsName, OptionsOnEdge, false, true, false,
+    /*KeysToGame*/ OptionsKeysToGame};
 
 } // namespace Recipes
 } // namespace Navigator

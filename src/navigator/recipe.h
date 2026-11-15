@@ -44,6 +44,11 @@ struct Recipe {
     // the object scanner keeps its keys, PageUp/PageDown and Alt+PageUp/PageDown, which the
     // graph does not use. Home/End stay the graph's.
     bool allowScanner = false;
+
+    // True while the screen is capturing "the next key the player presses" (the options' key
+    // rebinding): the mod claims no key at all, so any key, arrows and Enter included, reaches the
+    // game. Read on the game tick after every build; null = never.
+    bool (*KeysToGame)() = nullptr;
 };
 
 // The screen the attached recipe was probed onto — what every Build() reads.

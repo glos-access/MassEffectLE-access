@@ -4,6 +4,7 @@
 #include "../game/game_ui.h"
 #include "../input_arbiter.h"
 #include "../log.h"
+#include "../mod_keys.h"
 #include "../navigator/navigator.h"
 #include "../speech.h"
 #include "../vocab.h"
@@ -366,12 +367,12 @@ void Init()
                 fn();
         };
     };
-    RegisterClaim({VK_NEXT, ModNone, active, onPress([] { StepItem(1); }), "galaxy map: next object"});
-    RegisterClaim({VK_PRIOR, ModNone, active, onPress([] { StepItem(-1); }), "galaxy map: previous object"});
+    RegisterClaim({VK_NEXT, ModNone, active, onPress([] { StepItem(1); }), "galaxy map: next object", false, ModKeys::Chord(ModKeys::Action::NextObject)});
+    RegisterClaim({VK_PRIOR, ModNone, active, onPress([] { StepItem(-1); }), "galaxy map: previous object", false, ModKeys::Chord(ModKeys::Action::PreviousObject)});
     RegisterClaim({VK_DOWN, ModNone, active, onPress([] { StepItem(1); }), "galaxy map: next object"});
     RegisterClaim({VK_UP, ModNone, active, onPress([] { StepItem(-1); }), "galaxy map: previous object"});
-    RegisterClaim({VK_NEXT, ModAlt, active, onPress([] { StepCategory(1); }), "galaxy map: next category"});
-    RegisterClaim({VK_PRIOR, ModAlt, active, onPress([] { StepCategory(-1); }), "galaxy map: previous category"});
+    RegisterClaim({VK_NEXT, ModAlt, active, onPress([] { StepCategory(1); }), "galaxy map: next category", false, ModKeys::Chord(ModKeys::Action::NextCategory)});
+    RegisterClaim({VK_PRIOR, ModAlt, active, onPress([] { StepCategory(-1); }), "galaxy map: previous category", false, ModKeys::Chord(ModKeys::Action::PreviousCategory)});
     // Enter = a left click on the hovered object, not the movie's own Enter: that one always sends
     // Select, which the game refuses on an undiscovered object (error sound), while the click turns
     // into Scan whenever the game offers it. Keyboard-only vanilla has no way to scan at all.
@@ -381,8 +382,8 @@ void Init()
                            SelectHovered();
                    },
                    "galaxy map: select / scan (left click)"});
-    RegisterClaim({VK_END, ModNone, active, onPress(AnnounceAgain), "galaxy map: announce again"});
-    RegisterClaim({VK_END, ModAlt, active, onPress(JumpToQuestMarker), "galaxy map: quest marker"});
+    RegisterClaim({VK_END, ModNone, active, onPress(AnnounceAgain), "galaxy map: announce again", false, ModKeys::Chord(ModKeys::Action::AnnounceAgain)});
+    RegisterClaim({VK_END, ModAlt, active, onPress(JumpToQuestMarker), "galaxy map: quest marker", false, ModKeys::Chord(ModKeys::Action::Objective)});
     RegisterClaim({VK_HOME, ModNone, active,
                    [](const KeyEvent& e) {
                        if (e.repeat)
@@ -397,7 +398,7 @@ void Init()
                            SayPosition();
                        gHomeHeld = false;
                    },
-                   "galaxy map: position (tap) / select (hold)"});
+                   "galaxy map: position (tap) / select (hold)", false, ModKeys::Chord(ModKeys::Action::ObjectAction)});
     LOG_INFO("GalaxyMap: initialized");
 }
 

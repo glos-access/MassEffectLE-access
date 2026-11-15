@@ -13,6 +13,7 @@
 // from the game tick, and may well decide the chord did nothing. The two may disagree at hard
 // edges — that is correct.
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 
@@ -65,7 +66,19 @@ struct Claim {
     /// (the game saw the down, so the game owns the up). Reach for this, never a swallow, on a
     /// modifier the engine's own Alt+key handling depends on.
     bool passThrough = false;
+
+    /// A REBINDABLE claim: when set, the chord is read from here at every match instead of
+    /// vk/mods — PackChord(vk, mods), 0 = unbound (never matches). The player's key settings
+    /// (mod_keys.h) own the storage and must outlive the claim.
+    const std::atomic<uint16_t>* chord = nullptr;
 };
+
+constexpr uint16_t PackChord(uint8_t vk, uint8_t mods)
+{
+    return static_cast<uint16_t>(vk | (mods << 8));
+}
+constexpr uint8_t ChordVk(uint16_t chord) { return static_cast<uint8_t>(chord & 0xFF); }
+constexpr uint8_t ChordMods(uint16_t chord) { return static_cast<uint8_t>(chord >> 8); }
 
 void RegisterClaim(Claim claim);
 
@@ -93,6 +106,21 @@ struct Observer {
 
 /// Register BEFORE the game hooks go live, or from the game thread — same contract as claims.
 void RegisterObserver(Observer observer);
+
+/// While on, no claim takes a new key-down: every key reaches the game, the way it would without
+/// the mod. For a screen that is capturing "the next key the player presses" (the options' key
+/// rebinding), where any key we swallowed is a key the player cannot bind. Latches still hold, so
+/// a down swallowed before the switch still has its up swallowed. Game thread only.
+void SetPassAll(bool on);
+
+/// Key capture for rebinding the mod's own keys: the next non-modifier key-down, with the
+/// modifiers held, is taken (swallowed with its repeats and release, before any claim) and kept
+/// for TakeCapture. Modifiers alone never end it. Game thread only.
+void BeginCapture();
+void CancelCapture();
+bool Capturing();
+/// The captured chord (PackChord), once: true and clears it.
+bool TakeCapture(uint16_t& chord);
 
 /// The pure claim predicate the chokepoint evaluates. True when some registered claim with an
 /// exact (vk, mods) match is currently active.

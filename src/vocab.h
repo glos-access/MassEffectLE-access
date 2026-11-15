@@ -23,7 +23,33 @@ inline constexpr const char* ScreenOptions = "Options";
 inline constexpr const char* ScreenNewCharacter = "New career";
 inline constexpr const char* Back = "Back";
 inline constexpr const char* PleaseWait = "Please wait";
-inline constexpr const char* NotYetReadable = "This page is not readable yet.";
+
+// Options → key bindings: each action has two key slots (the movie's primary / secondary).
+inline constexpr const char* RoleHeading = "heading";
+inline constexpr const char* KeyNotBound = "not bound";
+inline constexpr const char* KeyWaiting = "press the new key, Escape cancels";
+inline std::string KeySlot(int slot, const std::string& key)
+{
+    return "key " + std::to_string(slot + 1) + ": " + key;
+}
+// The mod's own keys, a group of their own on the same page (mod_keys.h; same order as Action).
+inline constexpr const char* ModKeysGroup = "LE1Access keys";
+inline constexpr const char* ModKey[] = {
+    "Next object",
+    "Previous object",
+    "Next category",
+    "Previous category",
+    "Announce object again",
+    "Current objective",
+    "Face object, hold to walk to it",
+    "Status report",
+    "Mako: circle the target",
+    "Mako: auto-aim",
+};
+inline constexpr const char* ModKeysReset = "Reset LE1Access keys";
+inline constexpr const char* ModKeyWaiting = "press the new key, Backspace clears, Escape cancels";
+inline constexpr const char* ModKeysResetDone = "LE1Access keys reset";
+inline std::string ModKeyDisplaced(const char* action) { return std::string(action) + ": " + KeyNotBound; }
 
 // Conversation wheel. Slot order matches the Flash movie's Con0..Con5.
 inline constexpr const char* ScreenReplies = "Replies";

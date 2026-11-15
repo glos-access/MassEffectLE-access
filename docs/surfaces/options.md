@@ -39,8 +39,21 @@ Description of the highlighted row: `infoBoxMC.storyBoxMC.subStoryBoxMC.textBoxS
 Buttons after the list, at cursor indices `len`, `len+1`, `len+2`: `defaultBTN` (174645), `applyBTN` (177145)
 or `acceptBTN` (174599) — labels at `<btn>.textMC.textBox.text` — and `BackBtn` (static art, no text field).
 
-Controls page (5): a `PCItemSlider` of DataBlocks (`StartControlList` / `AddControl` / `AddControlHeader`,
-AS:1173-1320) — not mapped yet.
+Controls page (5, key bindings): a `PCItemSlider` of DataBlocks (`StartControlList` / `AddControl` /
+`AddControlHeader`, AS:1173-1320), `MasterItemsList[5]` = `itemSlider.getBlocksArray()`, cursor
+`nSelectedEntry[5]` = block index (headers included; Up/Down → `KeyboardHighlightControl`).
+- Block: name `<block>.ItemName.ItemText.text`, header flag `<block>.bIsHeader`, keys
+  `<block>.primaryCustom.input.text` / `<block>.secondaryCustom.input.text` (localized key names).
+- The blocks have no `IsEnabled`, so the key listener never forwards Left/Right/Enter to their
+  `ProcessInput`: in vanilla a binding changes only by clicking a key button —
+  `<slot>.onPress` → `DoClickBinding(index, slot)`: blanks the slot, shows `mc_ClickWall`, disables the
+  key listener, `fscommand SetBinding "i,slot"` → `CaptureNewBinding` (hooks
+  `PlayerInput.OnReceivedNativeInputKey`).
+- Capture (native 0x140a8b820): skips the first event, then acts on the next key RELEASE. Escape → cancel;
+  the key already in that slot → cancel; a fixed key → story box `CannotBindConstantKey`, keeps waiting;
+  a key bound to another action → `ConfirmKeybindOverwrite` message box (0x140a80220 finishes it); otherwise
+  binds, story box `KeyHasBeenBound`. Two other special keys clear the slot (`KeyHasBeenUnbound`). Every end
+  calls `UpdateKeyToSF` and `ReleaseControlsClickWall` and unhooks the input delegate.
 
 ## Input
 
@@ -66,3 +79,17 @@ Buttons (Default / Apply or Accept / Back) are `kDetached` rows: focusing them m
 Enter runs `<btn>.onPress` (the mouse click path, with its own sound). Verified in game 2026-11-12: from the
 gameplay page's last row the movie's keyboard cursor bounces back (Option08/09 hidden), so injected Down never
 reached them. Fast repeats occasionally drop an injected press; the follow logic re-sends the remainder once.
+
+Controls page: one stop; each header block opens a group — a region (`SetRegion`) with the header as
+context (role "heading"), announced on entry. The header is not a node but keeps its ordinal
+(`GameList::SkipRow`), so presses step over it and a game cursor resting on it is still known. Arrows walk
+the whole list in the game's order; Ctrl+Up/Down (navigator → `KeyGraph::MoveRegion`) jump to the previous /
+next group's first row. The top edge is silent (handing Up to the game would move its cursor onto the first
+heading). After the game's groups comes "LE1Access keys" (`kOffList` rows, outside the game's order): the mod's rebindable world keys
+(`src/mod_keys.h`, `LE1Access.ini [Keys]`), captured by `InputArbiter::BeginCapture` — Escape cancels,
+Backspace clears, a key another mod action had is taken from it — plus "Reset LE1Access keys". Then the
+Default / Apply / Back buttons, a group of their own. An action row reads "name, key 1: W, key 2: Up" with the slot Enter acts on first; Left/Right pick
+key 1 / key 2 (our own state: vanilla has no keyboard path to it). Enter calls that slot's `onPress`. While
+`mc_ClickWall` shows, `Recipe::KeysToGame` turns on `InputArbiter::SetPassAll`, so every key, arrows and
+Enter included, reaches the capture. The slot reads "press the new key, Escape cancels" until the game is done; then
+the new key is spoken (live part) and the game's story-box verdict.

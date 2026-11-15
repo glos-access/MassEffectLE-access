@@ -6,6 +6,7 @@
 #include "../input_arbiter.h"
 #include "../input_arbiter.h"
 #include "../log.h"
+#include "../mod_keys.h"
 #include "../sfx.h"
 #include "../sfx.h"
 #include "../speech.h"
@@ -518,7 +519,7 @@ void Init()
                                      if (e.down && !e.repeat)
                                          ToggleCircle();
                                  },
-                                 "auto-drive: Mako circling toggle"});
+                                 "auto-drive: Mako circling toggle", false, ModKeys::Chord(ModKeys::Action::MakoCircle)});
 }
 
 bool Circling() { return gCircle; }

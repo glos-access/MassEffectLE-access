@@ -109,6 +109,9 @@ enum Flags : unsigned {
     // edge stays silent rather than nudging the game's cursor somewhere else. It still counts in
     // the order, so a game that DOES put its cursor there is followed and stepped from correctly.
     kDetached = 4,
+    // Not the game's row at all (the mod's own rows on a game screen): takes no place in the
+    // game's order, so the rows after it keep their ordinals. Implies kDetached.
+    kOffList = 8,
 };
 
 struct State {
@@ -196,8 +199,27 @@ inline void ObserveGameCursor(GraphBuilder& b, const std::string& key, int ordin
 }
 
 // One row, in the game's own order. `current` = the movie's cursor is on it.
+// A row of the game's list that is not a graph node (a heading the graph shows as a group): it
+// keeps its place in the order, so presses step over it, and the game's cursor resting on it is
+// still known — the next move counts from there.
+inline void SkipRow(bool current)
+{
+    State& st = St();
+    const int ordinal = st.buildOrdinal++;
+    if (!current)
+        return;
+    st.haveGame = true;
+    if (st.expectKey.empty())
+        st.gameOrdinal = ordinal;
+}
+
 inline void AddRow(GraphBuilder& b, const std::string& key, NodeVtable vt, bool current, unsigned flags)
 {
+    if (flags & kOffList) {
+        St().detached.insert(key);
+        b.AddItem(ControlId::Structural(key), std::move(vt));
+        return;
+    }
     const int ordinal = St().buildOrdinal++;
     if (flags & kDetached)
         St().detached.insert(key);

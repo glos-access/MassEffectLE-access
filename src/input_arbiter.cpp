@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <array>
+#include <atomic>
 #include <deque>
 #include <mutex>
 #include <vector>
@@ -142,12 +143,29 @@ uint8_t OwnModifierBit(uint8_t vk)
     }
 }
 
+// SetPassAll: written on the game tick, read inside the window procedure.
+std::atomic<bool> sPassAll{false};
+
+// Key capture (BeginCapture): armed on the tick, ended by the window procedure, result read back
+// on the tick. A captured key's latch is kCaptureLatch, so its repeats and release are swallowed
+// without a claim behind them.
+constexpr int kCaptureLatch = -2;
+std::atomic<bool> sCaptureArmed{false};
+std::atomic<uint16_t> sCaptured{0}; // 0 = nothing yet
+
 int FindClaim(uint8_t vk, uint8_t mods)
 {
+    if (sPassAll.load(std::memory_order_relaxed))
+        return -1;
     for (size_t i = 0; i < sClaims.size(); i++) {
         const Claim& c = sClaims[i];
-        if (c.vk != vk || c.mods != mods)
+        if (c.chord) {
+            const uint16_t chord = c.chord->load(std::memory_order_relaxed);
+            if (chord == 0 || ChordVk(chord) != vk || ChordMods(chord) != mods)
+                continue;
+        } else if (c.vk != vk || c.mods != mods) {
             continue;
+        }
         // No host callback may leak a throw into the frame path (spec §7.9); a throwing
         // predicate reads as "not active".
         try {
@@ -213,6 +231,21 @@ LRESULT CALLBACK ArbiterProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
         bool repeat = (lParam & 0x40000000) != 0;
         uint8_t mods = CurrentMods();
+
+        // Key capture comes before every claim and observer: the key is the player's answer to
+        // "press the new key", not a command to anyone.
+        if (repeat && sDownClaim[vk] == kCaptureLatch) {
+            sSwallowChars = true;
+            return 0;
+        }
+        if (!repeat && sCaptureArmed.exchange(false)) {
+            sDownClaim[vk] = kCaptureLatch;
+            sSwallowChars = true;
+            sCaptured = PackChord(vk, mods);
+            LOG_INFO("InputArbiter: captured vk 0x%02X mods 0x%X", vk, mods);
+            return 0;
+        }
+
         NotifyKey(KeyEvent{vk, mods, /*down*/ true, repeat});
 
         // Claims are decided at the PRESS; repeats follow the down's fate in BOTH directions. A
@@ -271,6 +304,10 @@ LRESULT CALLBACK ArbiterProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         }
         sSwallowChars = false;
         int claim = sDownClaim[vk];
+        if (claim == kCaptureLatch) {
+            sDownClaim[vk] = -1;
+            return 0;
+        }
         if (claim < 0)
             break; // the game saw the down — it gets the up, claimed or not
         sDownClaim[vk] = -1;
@@ -371,6 +408,35 @@ void RegisterObserver(Observer observer)
     LOG_INFO("InputArbiter: observer registered (%s)",
              observer.description ? observer.description : "");
     sObservers.push_back(std::move(observer));
+}
+
+void BeginCapture()
+{
+    sCaptured = 0;
+    sCaptureArmed = true;
+}
+
+void CancelCapture()
+{
+    sCaptureArmed = false;
+    sCaptured = 0;
+}
+
+bool Capturing()
+{
+    return sCaptureArmed.load();
+}
+
+bool TakeCapture(uint16_t& chord)
+{
+    chord = sCaptured.exchange(0);
+    return chord != 0;
+}
+
+void SetPassAll(bool on)
+{
+    if (sPassAll.exchange(on) != on)
+        LOG_INFO("InputArbiter: %s", on ? "passing every key to the game" : "claims active again");
 }
 
 bool IsClaimed(uint8_t vk, uint8_t mods)

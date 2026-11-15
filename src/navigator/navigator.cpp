@@ -190,6 +190,7 @@ void Detach()
     gLastSpoken = {};
     gSettle = 0;
     gDetachMs = GetTickCount64();
+    InputArbiter::SetPassAll(false);
     LOG_INFO("Navigator: detached from %s", name);
 }
 
@@ -346,6 +347,19 @@ void OnStop(int dir)
     }
 }
 
+// Ctrl+Up/Down: the previous / next group (region) of the current stop, landing on its first
+// node. Silent where the screen has no regions, or at the first / last group.
+void OnRegion(int dir)
+{
+    if (!ScreenStillUp())
+        return;
+    MoveResult r = gGraph->MoveRegion(dir);
+    if (r.Moved) {
+        WriteBackFocus(r.To);
+        SpeakMove(r.From, r.To, "");
+    }
+}
+
 void OnTooltipKey()
 {
     if (ScreenStillUp())
@@ -409,6 +423,8 @@ void Init()
     RegisterClaim({VK_END, ModNone, attached, onDown([] { OnEdgeJump(GraphDir::Down); }), "menu: last"});
     RegisterClaim({VK_TAB, ModNone, attached, onDown([] { OnStop(1); }), "menu: next stop"});
     RegisterClaim({VK_TAB, ModShift, attached, onDown([] { OnStop(-1); }), "menu: previous stop"});
+    RegisterClaim({VK_UP, ModCtrl, attached, onDown([] { OnRegion(-1); }), "menu: previous group"});
+    RegisterClaim({VK_DOWN, ModCtrl, attached, onDown([] { OnRegion(1); }), "menu: next group"});
     // Enter and Space only where the focused node has something for them; elsewhere they stay
     // the game's ("press any key", a notice the game dismisses itself). activeWhen reads the
     // already-built graph and never rebuilds.
@@ -495,6 +511,7 @@ void OnTick()
             Detach();
             return;
         }
+        InputArbiter::SetPassAll(gActive->KeysToGame && gActive->KeysToGame());
         GraphNode* node = gGraph->CurrentNode();
         if (node && !(node->Id == gLastSpoken)) {
             GraphNode* from = gGraph->Current()->NodeAt(gLastSpoken);

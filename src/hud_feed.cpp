@@ -4,6 +4,7 @@
 #include "game/world.h"
 #include "input_arbiter.h"
 #include "log.h"
+#include "mod_keys.h"
 #include "speech.h"
 #include "vocab.h"
 
@@ -319,7 +320,7 @@ void Init()
                        if (e.down && !e.repeat)
                            SpeakStatus();
                    },
-                   "hud: status report"});
+                   "hud: status report", false, ModKeys::Chord(ModKeys::Action::HudStatus)});
 }
 
 void OnTick()

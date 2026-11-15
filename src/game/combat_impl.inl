@@ -10,6 +10,7 @@
 //
 // GAME THREAD ONLY.
 
+#include "mod_keys.h"
 #include "settings.h"
 #include "sfx.h"
 
@@ -621,7 +622,7 @@ void Init()
                                      LOG_INFO("Combat: vehicle auto-aim %s", on ? "on" : "off");
                                      Speech::Speak(on ? Vocab::AutoAimOn : Vocab::AutoAimOff, true);
                                  },
-                                 "combat: Mako auto-aim toggle"});
+                                 "combat: Mako auto-aim toggle", false, ModKeys::Chord(ModKeys::Action::MakoAutoAim)});
 }
 
 // The Mako's magnification (Ctrl, SFXGameModeVehicle.ToggleVehicleAim cycles off, 1, 2): the screen

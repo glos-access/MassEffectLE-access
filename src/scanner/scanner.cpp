@@ -7,6 +7,7 @@
 #include "../game/world.h"
 #include "../input_arbiter.h"
 #include "../log.h"
+#include "../mod_keys.h"
 #include "../navigator/navigator.h"
 #include "../speech.h"
 #include "../vocab.h"
@@ -516,16 +517,16 @@ void Init()
                 fn();
         };
     };
-    RegisterClaim({VK_NEXT, ModNone, active, onPress([] { StepItem(1); }), "scanner: next object"});
-    RegisterClaim({VK_PRIOR, ModNone, active, onPress([] { StepItem(-1); }), "scanner: previous object"});
-    RegisterClaim({VK_NEXT, ModAlt, active, onPress([] { StepCategory(1); }), "scanner: next category"});
-    RegisterClaim({VK_PRIOR, ModAlt, active, onPress([] { StepCategory(-1); }), "scanner: previous category"});
+    RegisterClaim({VK_NEXT, ModNone, active, onPress([] { StepItem(1); }), "scanner: next object", false, ModKeys::Chord(ModKeys::Action::NextObject)});
+    RegisterClaim({VK_PRIOR, ModNone, active, onPress([] { StepItem(-1); }), "scanner: previous object", false, ModKeys::Chord(ModKeys::Action::PreviousObject)});
+    RegisterClaim({VK_NEXT, ModAlt, active, onPress([] { StepCategory(1); }), "scanner: next category", false, ModKeys::Chord(ModKeys::Action::NextCategory)});
+    RegisterClaim({VK_PRIOR, ModAlt, active, onPress([] { StepCategory(-1); }), "scanner: previous category", false, ModKeys::Chord(ModKeys::Action::PreviousCategory)});
     RegisterClaim({VK_END, ModNone, active, onPress([] {
                        Refresh(true);
                        AnnounceCurrent();
                    }),
-                   "scanner: announce again"});
-    RegisterClaim({VK_END, ModAlt, active, onPress(JumpToObjective), "scanner: current objective"});
+                   "scanner: announce again", false, ModKeys::Chord(ModKeys::Action::AnnounceAgain)});
+    RegisterClaim({VK_END, ModAlt, active, onPress(JumpToObjective), "scanner: current objective", false, ModKeys::Chord(ModKeys::Action::Objective)});
     RegisterClaim({VK_HOME, ModNone, active,
                    [](const KeyEvent& e) {
                        if (e.repeat)
@@ -541,7 +542,7 @@ void Init()
                            FaceSelected();
                        gHomeHeld = false;
                    },
-                   "scanner: face object (tap) / auto-walk (hold)"});
+                   "scanner: face object (tap) / auto-walk (hold)", false, ModKeys::Chord(ModKeys::Action::ObjectAction)});
     AutoWalk::Init();
     AutoDrive::Init();
     LOG_INFO("Scanner: initialized");
