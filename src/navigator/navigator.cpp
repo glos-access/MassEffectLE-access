@@ -468,6 +468,7 @@ void OnTick()
     if (GameUI::Ready()) {
         ConversationTick(); // every frame: deferred picks and the conversation-key predicates
         SkillGameTick();    // every frame: the rings game's tuning and audio radar
+        CreditsTick();      // the credits, read along as they play (not a graph screen)
     }
 
     uint64_t now = GetTickCount64();

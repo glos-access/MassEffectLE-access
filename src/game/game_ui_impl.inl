@@ -554,6 +554,27 @@ bool InventoryMarkJunk(bool upgrades, int index, bool junk)
     return Call(p.handler, "Function SFXGame.BioSFHandler_XMods.PopulateItemList", &refresh);
 }
 
+// ---- credits ----
+
+CreditsData Credits(void* handler)
+{
+    CreditsData out;
+    if (!handler)
+        return out;
+    const auto* h = static_cast<UBioSFHandler_Credits*>(handler);
+    auto read = [](const TArray<FBioCreditsDetails>& list, std::vector<CreditSection>& dst) {
+        for (int i = 0; i < list.Count && i < 1000; i++) {
+            const FBioCreditsDetails& d = list.Data[i];
+            dst.push_back({d.srHeading ? StringRef(d.srHeading) : std::string(), StringRef(d.srTitle),
+                StringRef(d.srNames)});
+        }
+    };
+    read(h->lstFlashingCredits, out.flashing);
+    read(h->lstScrollingCredits, out.scrolling);
+    out.flashIndex = h->nCreditIndex;
+    return out;
+}
+
 // ---- achievements ----
 
 std::vector<AchievementInfo> Achievements(void* handler)

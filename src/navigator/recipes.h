@@ -18,6 +18,9 @@ extern const Recipe kSplashRecipe;     // "PRESS ANY KEY" + legal blurb (BioSFHa
 extern const Recipe kMessageBoxRecipe; // gui_sf_utility.WindowPop (BioSFHandler_MessageBox)
 extern const Recipe kGameOverRecipe;   // death screen, GUI_SF_GameOver.GameOver — docs/surfaces/game-over.md
 
+// ---- credits (recipes/credits.cpp) — docs/surfaces/credits.md ----
+void CreditsTick(); // every frame, from Navigator::OnTick: reads the credits along as they play
+
 // ---- achievements (recipes/achievements.cpp) — docs/surfaces/achievements.md ----
 extern const Recipe kAchievementsRecipe; // the main menu's medal carousel (BioSFHandler_Achievement)
 

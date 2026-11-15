@@ -132,6 +132,19 @@ void BrowserWheelAim(void* handler, int degrees);
 /// in Upgrades mode). The movie's own path is mouse / right stick only.
 bool InventoryMarkJunk(bool upgrades, int index, bool junk);
 
+// ---- credits (docs/surfaces/credits.md) ----
+
+/// BioSFHandler_Credits' sections, resolved: the fading cards, then the scrolling sections, in the
+/// order the movie shows them. `names` is the TLK string as sent to the movie ("|" between names).
+struct CreditSection {
+    std::string heading, title, names;
+};
+struct CreditsData {
+    std::vector<CreditSection> flashing, scrolling;
+    int flashIndex = 0; // nCreditIndex: the card on screen while the cards play
+};
+CreditsData Credits(void* handler);
+
 // ---- achievements (docs/surfaces/achievements.md) ----
 
 /// One medal of BioSFHandler_Achievement.m_lstAchievements, in the handler's order: its title and
