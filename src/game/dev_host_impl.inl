@@ -613,6 +613,54 @@ std::string NoSave(int on)
     return std::string("no-save: ") + (gNoSave ? "on (autosaves blocked)\n" : "off\n");
 }
 
+namespace {
+// Behaviors made invulnerable by the switch (the game counts MakeInvulnerable calls: undo each once).
+std::vector<std::pair<UBioActorBehavior*, int>> gInvulnerable; // behavior, its GObjects slot
+}
+
+std::string Invulnerable(int on)
+{
+    auto make = [](UBioActorBehavior* b, bool v) {
+        UBioActorBehavior_execMakeInvulnerable_Parms p{};
+        p.B = v ? 1 : 0;
+        return GameUI::Call(b, "Function SFXGame.BioActorBehavior.MakeInvulnerable", &p);
+    };
+    auto isLive = [](UBioActorBehavior* b, int index) {
+        return index >= 0 && index < UObject::GObjObjects()->Count && UObject::GObjObjects()->Data[index] == b;
+    };
+    std::string out;
+    if (on == 0) {
+        for (auto& [b, index] : gInvulnerable)
+            if (isLive(b, index) && make(b, false))
+                out += "  off: " + std::string(b->GetFullName(false)) + '\n';
+        gInvulnerable.clear();
+    } else if (on == 1) {
+        std::vector<UBioActorBehavior*> targets;
+        if (ABioVehicleBase* v = World::PlayerVehicle())
+            if (UBioVehicleBehaviorBase* b = FIELD_GET(v, ABioVehicleBase, m_oBehavior))
+                targets.push_back(b);
+        if (ABioPawn* s = World::Shepard())
+            if (s->oBioComponent && s->oBioComponent->IsA(GAME_CLASS(UBioActorBehavior)))
+                targets.push_back(static_cast<UBioActorBehavior*>(s->oBioComponent));
+        for (UBioActorBehavior* b : targets) {
+            const bool already = std::any_of(gInvulnerable.begin(), gInvulnerable.end(),
+                                             [&](const auto& e) { return e.first == b; });
+            if (!already && make(b, true)) {
+                gInvulnerable.emplace_back(b, b->ObjectInternalInteger);
+                out += "  on: " + std::string(b->GetFullName(false)) + '\n';
+            }
+        }
+    }
+    LOG_INFO("DevHost invulnerable %d: %zu behavior(s)", on, gInvulnerable.size());
+    std::string report = "invulnerable: " + std::to_string(gInvulnerable.size()) + " behavior(s)" + '\n' + out;
+    for (auto& [b, index] : gInvulnerable) {
+        UBioActorBehavior_execIsInvulnerable_Parms p{};
+        if (isLive(b, index) && GameUI::Call(b, "Function SFXGame.BioActorBehavior.IsInvulnerable", &p))
+            report += "  " + std::string(b->GetFullName(false)) + (p.ReturnValue ? " is invulnerable" : " is NOT invulnerable") + '\n';
+    }
+    return report;
+}
+
 bool BlockEvent(void* object, void* function)
 {
     if (!gNoSave || !function)

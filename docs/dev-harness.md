@@ -37,6 +37,7 @@ testing in it. Ask first.
 | `/levels[?pkg=P&load=1\|0&visible=1\|0]` | game | the persistent world's `StreamingLevels` with their flags; with `pkg` (substring), sets `bShouldBeLoaded`/`bShouldBeVisible` on the matches and the engine streams them on its next update. No trigger volume involved, but the map's own Kismet can switch them back. Turns `/nosave` on |
 | `/conversation?end=1` | game | `BioWorldInfo.EndCurrentConversation` (ends the current conversation; a chain may start the next one) |
 | `/nosave[?on=1\|0]` | game | block autosaves (`BioSeqAct_AutoSave.Activated` is skipped and its Success output fired). A map opened from the menu has no career and the game crashes after autosaving there |
+| `/invulnerable[?on=1\|0]` | game | `BioActorBehavior.MakeInvulnerable` on the player's Mako (when driving) and Shepard, or undo it; reports which behaviors are invulnerable. Lasts until a load; turn it off before saving |
 | `/objects?class=X&path=Y&limit=N` | game | live objects by class-name / full-path substring, with addresses |
 | `/floor?ax=&ay=&bx=&by=&z=[&n=20&up=600&down=1200]` | game | the walk planner's view along a line: the floor under each sample (height, slope, owning streaming level) and whether the pawn's box sweeps clear between them |
 | `/plan?x=&y=&z=[&reach=120&wide=1]` | game | run the walk planner (`wide`: the long weighted search auto-walk falls back to)'s grid search from the player to that pawn-centre point in one frame: found / partial / failed and the route (end point in the log) |

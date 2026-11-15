@@ -92,6 +92,10 @@ bool BlockEvent(void* object, void* function);
 /// (/exec open, /levels with a package); -1 = just report.
 std::string NoSave(int on);
 
+/// Cheat for testing a fight: MakeInvulnerable on the player's vehicle and Shepard (1), undo (0),
+/// report (-1).
+std::string Invulnerable(int on);
+
 /// Called from the ProcessEvent hook after every event: while recording, hides the subtitle
 /// line right after the conversation panel's per-frame Update puts it up.
 void AfterEvent(void* object, void* function);

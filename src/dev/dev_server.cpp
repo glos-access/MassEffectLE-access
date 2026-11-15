@@ -695,6 +695,7 @@ const char* kUsage =
     "  GET  /levels[?pkg=P&load=1|0&visible=1|0]  world streaming levels; with pkg, set their flags\n"
     "  GET  /conversation?end=1    end the current conversation\n"
     "  GET  /nosave[?on=1|0]       block autosaves (auto-on after /exec open or /levels?pkg=)\n"
+    "  GET  /invulnerable[?on=1|0] the Mako and Shepard take no damage (MakeInvulnerable)\n"
     "  GET  /objects?class=X&path=Y&limit=N          live objects (class / full-path substring)\n"
     "  GET  /reflect?out=DIR                        natives.tsv + types.tsv for Ghidra (tools/ghidra)\n"
     "  GET  /flash?handler=H&path=a,b                Flash variables on handler H's panel (strings)\n"
@@ -844,6 +845,10 @@ std::string Route(const Request& req, int& status)
         const int load = QueryInt(req.query, "load", -1);
         const int visible = QueryInt(req.query, "visible", -1);
         return OnGameThread([pkg, load, visible] { return DevHost::Levels(pkg, load, visible); });
+    }
+    if (req.path == "/invulnerable") {
+        const int on = QueryInt(req.query, "on", -1);
+        return OnGameThread([on] { return DevHost::Invulnerable(on); });
     }
     if (req.path == "/nosave") {
         const int on = QueryInt(req.query, "on", -1);
