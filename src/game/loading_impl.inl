@@ -4,46 +4,102 @@
 // LE1's loading screen is a Bink movie (the relay, the Mako drop) under the GFx movie
 // GUI_SF_LoadScreenToolTips, which shows the word "Loading" (LoadScreenContinueStrref, TLK 170447)
 // or a subtitle. It runs on the render thread while the game thread is blocked in LoadMap: no
-// tick, no ProcessEvent. So "Loading" is spoken from a hook on the native that starts the movie
-// (0x140cb7310, called by SFXLoadMovieManager.PlayLoadingMovie and by UGameEngine::LoadMap before
-// it blocks), and when the movie has stopped (the manager's PlaybackState) and a player pawn
-// stands in the world, the tick speaks where the player is: the title of the area map
-// (BIOG_2DA_AreaMap_X.AreaMap_AreaMap, the same strref the area map and the save slots show).
+// tick, no ProcessEvent. So a watcher thread polls the SFXLoadMovieManager instances'
+// PlaybackState (1 = the movie plays; set by the native 0x140cb7310 that starts it) and speaks
+// "Loading" when one starts. When the movie has stopped and a player pawn stands in the world, the
+// tick speaks where the player is: the title of the area map (BIOG_2DA_AreaMap_X.AreaMap_AreaMap,
+// the same strref the area map and the save slots show).
+//
+// NOT a hook on 0x140cb7310: with even a pass-through detour on it the loading movie played
+// without its sound (2026-11-16, A/B tested live; cause unknown). Don't hook it again.
 
 namespace Loading {
 namespace {
 
-// Starts the loading movie: (USFXLoadMovieManager*, FString* levelName) -> TRUE when it started.
-// Unique in the LE1 exe (Ghidra search, 2026-11-15).
-constexpr const char* kPlayLoadingMoviePattern =
-    "40 55 56 57 41 56 41 57 48 8D 6C 24 C9 48 81 EC A0 00 00 00 48 C7 45 D7 FE FF FF FF 48 89 9C 24 D0 00 00 00 "
-    "48 8B D9 48 8B 0D ?? ?? ?? ?? 48 8B 01 48 8D 35 ?? ?? ?? ?? 48 8B D6 FF 50 58 85 C0";
 constexpr int kSrLoading = 170447;    // LoadScreenContinueStrref (BIOGame.ini [BIOGame.Movies])
 constexpr ULONGLONG kGiveUpMs = 20000; // no pawn this long after the movie stopped: a menu, say nothing
+constexpr ULONGLONG kRefreshMs = 2000; // the tick re-finds the managers this often
+constexpr DWORD kPollMs = 50;          // the watcher's period
+constexpr int kMaxManagers = 4;
 
-using tHook4 = uintptr_t (*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
-tHook4 gPlayOrig = nullptr;
+// The live managers, found by the tick (game thread), polled by the watcher. Each entry is
+// re-checked through its GObjects slot before the watcher reads it.
+struct Watched {
+    std::atomic<USFXLoadMovieManager*> obj{nullptr};
+    std::atomic<int> slot{-1};
+};
+Watched gWatched[kMaxManagers];
+std::mutex gTextLock;
+std::string gLoadingText; // TLK 170447, read by the tick (StringRef needs the game thread)
 
-// Written by the hook (game thread, inside LoadMap), read by the tick (game thread).
-std::atomic<USFXLoadMovieManager*> gManager{nullptr};
+std::atomic<USFXLoadMovieManager*> gManager{nullptr}; // the one that played, for the tick
 std::atomic<bool> gLoading{false};
-ULONGLONG gStoppedAt = 0;
+ULONGLONG gStoppedAt = 0; // game thread only
+ULONGLONG gNextRefresh = 0;
 
-uintptr_t PlayLoadingMovie_hook(uintptr_t manager, uintptr_t levelName, uintptr_t c, uintptr_t d)
+HANDLE gThread = nullptr;
+HANDLE gStopEvent = nullptr;
+
+// True when `obj` still sits in GObjects at `slot` (not collected).
+bool StillLive(UObject* obj, int slot)
 {
-    CoreCalls::Scope inCore; // le1a_core_stop waits for this (hot reload)
-    const uintptr_t started = gPlayOrig(manager, levelName, c, d);
-    if ((started & 0xFF) && manager) {
-        gManager = reinterpret_cast<USFXLoadMovieManager*>(manager);
-        gStoppedAt = 0;
-        if (!gLoading.exchange(true)) {
-            std::string text = GameUI::StringRef(kSrLoading);
+    TArray<UObject*>* objs = UObject::GObjObjects();
+    return objs && slot >= 0 && slot < objs->Count && objs->Data[slot] == obj;
+}
+
+DWORD WINAPI Watcher(void*)
+{
+    while (WaitForSingleObject(gStopEvent, kPollMs) == WAIT_TIMEOUT) {
+        if (gLoading)
+            continue;
+        for (Watched& w : gWatched) {
+            USFXLoadMovieManager* m = w.obj;
+            if (!m || !StillLive(m, w.slot))
+                continue;
+            if (reinterpret_cast<volatile uint8_t&>(m->PlaybackState) != 1)
+                continue;
+            gManager = m;
+            gLoading = true;
+            std::string text;
+            {
+                std::lock_guard lock(gTextLock);
+                text = gLoadingText;
+            }
             LOG_INFO("Loading: movie started");
             if (!text.empty())
                 Speech::Speak(text);
+            break;
         }
     }
-    return started;
+    return 0;
+}
+
+// Game thread: the live (non-default) managers, newest first, and the "Loading" text.
+void RefreshManagers()
+{
+    {
+        std::lock_guard lock(gTextLock);
+        if (gLoadingText.empty())
+            gLoadingText = GameUI::StringRef(kSrLoading);
+    }
+    USFXLoadMovieManager* found[kMaxManagers] = {};
+    int slots[kMaxManagers] = {};
+    int n = 0;
+    if (TArray<UObject*>* objs = UObject::GObjObjects()) {
+        UClass* cls = GAME_CLASS(USFXLoadMovieManager);
+        for (int i = objs->Count - 1; i >= 0 && n < kMaxManagers && cls; i--) {
+            UObject* o = objs->Data[i];
+            if (o && o->Class && o->IsA(cls) && strncmp(o->Name.GetName(), "Default__", 9) != 0) {
+                found[n] = static_cast<USFXLoadMovieManager*>(o);
+                slots[n++] = i;
+            }
+        }
+    }
+    for (int i = 0; i < kMaxManagers; i++) {
+        gWatched[i].obj = nullptr; // never a stale (obj, slot) pair
+        gWatched[i].slot = slots[i];
+        gWatched[i].obj = found[i];
+    }
 }
 
 // Column index of a 2DA column by its name, -1 when there is none.
@@ -139,25 +195,43 @@ std::string AreaTitle()
 
 } // namespace
 
-void Init(bool (*routeHook)(const char*, void*, void*, void**), ISharedProxyInterface* spi)
+void Init()
 {
-    void* target = nullptr;
-    if (spi->FindPattern(&target, const_cast<char*>(kPlayLoadingMoviePattern)) != SPIReturn::Success || !target) {
-        LOG_WARN("Loading: load-movie start not found, loading screens stay silent");
-        return;
-    }
-    if (routeHook("LE1Access_PlayLoadingMovie", target, reinterpret_cast<void*>(&PlayLoadingMovie_hook),
-                  reinterpret_cast<void**>(&gPlayOrig)))
-        LOG_INFO("Loading: load-movie start hooked (target %p)", target);
-    else
-        LOG_WARN("Loading: could not hook the load-movie start (see LE1Access.stub.log)");
+    gStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    gThread = gStopEvent ? CreateThread(nullptr, 0, &Watcher, nullptr, 0, nullptr) : nullptr;
+    if (!gThread)
+        LOG_WARN("Loading: no watcher thread, loading screens stay silent");
 }
 
-// Game tick: once the movie has stopped and a player stands in the world, say where.
+// exiting = under the loader lock (process exit): the thread cannot finish, don't wait for it.
+void Shutdown(bool exiting)
+{
+    if (gThread) {
+        SetEvent(gStopEvent);
+        if (!exiting)
+            WaitForSingleObject(gThread, 2000);
+        CloseHandle(gThread);
+        gThread = nullptr;
+    }
+    if (gStopEvent) {
+        CloseHandle(gStopEvent);
+        gStopEvent = nullptr;
+    }
+}
+
+// Game tick: keep the watched managers current; once the movie has stopped and a player stands in
+// the world, say where.
 void Tick()
 {
-    if (!gLoading)
+    if (!gLoading) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= gNextRefresh) {
+            gNextRefresh = now + kRefreshMs;
+            RefreshManagers();
+        }
+        gStoppedAt = 0;
         return;
+    }
     USFXLoadMovieManager* m = gManager;
     if (m && m->PlaybackState == 1)
         return; // still on the loading screen

@@ -24,12 +24,20 @@ text field) or a subtitle (`SubtitleText`). The pause wheel's tips (`BioSFHandle
 - `execIsLoadingMoviePlaying` (0x140b960c0) = `PlaybackState == 1`.
 
 The game thread is blocked inside `LoadMap` while the movie plays: no `GameViewportClient.Tick`, no
-`ProcessEvent`. So the start can only be seen from a native hook; the end from the first ticks after.
+`ProcessEvent`. So the start can only be seen off the game thread; the end from the first ticks
+after.
+
+**Never hook 0x140cb7310.** With a pass-through detour on it (the stub's `routeHook`, handler
+cleared, nothing but forwarding the one argument) the loading movie played without its sound;
+taking the hook out brought the sound back (A/B tested live, 2026-11-16; cause not found).
 
 ## What the mod does
 
-- Hook on 0x140cb7310 (byte pattern, unique; through the stub's `routeHook`, never removed): when it
-  returns TRUE, speak TLK 170447 "Loading" once per load.
+- A watcher thread (`Loading::Init`, stopped in `le1a_core_stop`) polls every 50 ms the
+  `PlaybackState` (byte, 0x80) of the live `SFXLoadMovieManager` instances, which the tick re-finds
+  in GObjects every 2 s (newest first, at most 4, each re-checked through its GObjects slot before a
+  read). When one reads 1, it speaks TLK 170447 "Loading" (read on the game thread beforehand)
+  once per load.
 - Tick: once `PlaybackState` is no longer 1 and a player pawn exists, speak the title of the area map
   the player stands in: `World::CurrentAreaMap` (the movie, e.g. `MapPRO02`) → the row of
   `BIOG_2DA_AreaMap_X.AreaMap_AreaMap` whose `Label` is that name → its `Title` strref (the area
@@ -37,5 +45,6 @@ The game thread is blocked inside `LoadMap` while the movie plays: no `GameViewp
 - Log lines: `Loading: movie started`, `Loading: AreaMap 2DA columns Label N, Title N`,
   `Loading: area map <movie>, title strref <n>`, `Loading: done after N ms, area '<title>'`.
 
-**verify** live: that every load (travel, save load, galaxy map landing) passes 0x140cb7310; that
+**verify** live: that every load (travel, save load, galaxy map landing) is seen by the watcher
+(the global manager `LoadMap` uses is among the instances found); that
 the 2DA's `Label` is a column (else the row name is used); areas without an area map say nothing.

@@ -43,7 +43,7 @@
 namespace AudioDescription { void OnTick(); }  // audio_description_impl.inl, included below
 namespace Combat { void Init(); void ResolveFunctions(); void Tick(); }  // combat_impl.inl, included below
 namespace SquadCommand { void Init(); void Tick(); }      // command_impl.inl, included below
-namespace Loading { void Tick(); }                       // loading_impl.inl, included below
+namespace Loading { void Init(); void Tick(); void Shutdown(bool exiting); } // loading_impl.inl, included below
 
 // This is LE1Access.core.dll: LEBinkProxy loads the stub (LE1Access.asi, src/stub/stub.cpp), which
 // loads this module and calls le1a_core_start / le1a_core_stop at the bottom of this file, and
@@ -321,9 +321,10 @@ extern "C" __declspec(dllexport) bool le1a_core_start(const Stub::Api* api)
     AdPlayer::Init();
     Sfx::Init();
 
+    Loading::Init(); // the loading-screen watcher thread
+
     // Through the stub, which never removes them (stub_api.h, routeHook).
     gRouteHook = api->routeHook;
-    Loading::Init(gRouteHook, InterfacePtr);
 
 #ifdef LE1ACCESS_DEVSERVER
     {
@@ -354,6 +355,7 @@ extern "C" __declspec(dllexport) bool le1a_core_stop(bool exiting)
     DevServer::Stop(exiting);
     Recorder::Shutdown();
 #endif
+    Loading::Shutdown(exiting);
     bool unloadable = InputArbiter::Shutdown();
     if (!exiting) {
         const ULONGLONG deadline = GetTickCount64() + 5000;
