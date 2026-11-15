@@ -30,6 +30,9 @@ constexpr float kWaypointReach = 110.f;    // 2D distance at which a route point
 constexpr float kWaypointClose = 40.f;     // ...if the next is in the clear; this close, always
 constexpr float kArriveReach = 160.f;      // 2D distance to the goal that counts as arrived
 constexpr float kArriveHeight = 220.f;     // ...if also within this height
+constexpr float kArriveAbove = 150.f;      // ...and no more than this above the pawn centre (a walkway overhead)
+constexpr int kCoverLoop = 3;              // snapped into cover this often at one spot: a stall (a shut door)
+constexpr float kCoverLoopNear = 150.f;
 constexpr float kRetargetMove = 300.f;     // a moving target this far from the planned goal: re-plan
 constexpr float kStallProgress = 40.f;     // must move this far...
 constexpr ULONGLONG kStallWindowMs = 1500; // ...within this long, or the walk is stalled
@@ -74,6 +77,8 @@ ULONGLONG gProgressAt = 0;
 ULONGLONG gPlannedAt = 0;
 World::Vec gProgressPos;
 bool gInCover = false; // snapped into cover this walk and not out yet (logs entry / exit once)
+int gCoverSnaps = 0;   // times snapped into cover near gCoverSnapAt
+World::Vec gCoverSnapAt;
 bool gAvoiding = false; // the grid routes round the characters near (set after a stall)
 
 // The goal sits in a part of the level that is streamed out (no collision: the grid cannot see
@@ -177,6 +182,13 @@ void BeginLift()
     LOG_INFO("AutoWalk: by elevator from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f), car %s", gElev.stop[gSide].x,
              gElev.stop[gSide].y, gElev.stop[gSide].z, gElev.stop[1 - gSide].x, gElev.stop[1 - gSide].y,
              gElev.stop[1 - gSide].z, gLift == Lift::ToPanel ? "here" : "away");
+}
+
+// Close enough to the goal, on its floor: a target on a walkway overhead is not reached from below.
+bool Near(const World::Vec& pos, const World::Vec& goal, float reach)
+{
+    float dz = goal.z - pos.z;
+    return Geo::Dist2D(pos, goal) < reach && dz < kArriveAbove && dz > -kArriveHeight;
 }
 
 void ResetProgress(const World::Vec& pos)
@@ -538,7 +550,7 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         World::Selection sel;
         usable = World::CurrentSelection(sel) && sel.actor == gTarget.actor && !sel.combat && sel.inUseRange;
     }
-    if (usable || (Geo::Dist2D(pv.pos, goal) < reach && std::fabs(goal.z - pv.pos.z) < kArriveHeight)) {
+    if (usable || Near(pv.pos, goal, reach)) {
         Arrive(pv, goal);
         return false;
     }
@@ -637,8 +649,20 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     // cannot get out still ends as a stall (re-plan, then "stuck") instead of standing there.
     World::Vec away;
     if (World::LeaveCoverIfIn(away)) {
-        if (!gInCover)
+        if (!gInCover) {
             LOG_INFO("AutoWalk: snapped into cover at (%.0f, %.0f), leaving it", pv.pos.x, pv.pos.y);
+            // Snapping back into the same cover again and again (pressing on a door that stays
+            // shut) moves the pawn to and fro too far for the stall test: count it as a stall.
+            if (gCoverSnaps > 0 && Geo::Dist2D(pv.pos, gCoverSnapAt) > kCoverLoopNear)
+                gCoverSnaps = 0;
+            if (gCoverSnaps++ == 0)
+                gCoverSnapAt = pv.pos;
+            if (gCoverSnaps >= kCoverLoop) {
+                LOG_INFO("AutoWalk: back in that cover %d times: stalled", gCoverSnaps);
+                gCoverSnaps = 0;
+                gProgressAt = 0;
+            }
+        }
         gInCover = true;
         World::Vec off{pv.pos.x + away.x * 100.f, pv.pos.y + away.y * 100.f, pv.pos.z};
         float rel = Geo::YawToRadians(Geo::YawDelta(pv.cameraYaw, Geo::YawTo(pv.pos, off)));
@@ -741,6 +765,7 @@ void PlanJourney(const World::PlayerView& pv, const World::Vec& target)
     gReplans = 0;
     gLegs = 0;
     gInCover = false;
+    gCoverSnaps = 0;
     gTriedNodes = false;
     gDetoured.clear();
     gWideTried = false;
@@ -835,7 +860,7 @@ void Start(const Target& target)
         Speech::Speak(Vocab::WalkTargetGone, true);
         return;
     }
-    if (Geo::Dist2D(pv.pos, goal) < kArriveReach && std::fabs(goal.z - pv.pos.z) < kArriveHeight) {
+    if (Near(pv.pos, goal, kArriveReach)) {
         Arrive(pv, goal);
         return;
     }

@@ -15,7 +15,8 @@ namespace {
 
 constexpr float kCell = 50.f;          // grid spacing, Unreal units (0.5 m)
 constexpr float kZBucket = 60.f;       // floors closer than this in height are the same cell
-constexpr float kGoalHeight = 250.f;   // goal counts as reached within this height of the pawn centre
+constexpr float kGoalHeight = 250.f;   // goal counts as reached within this height below the pawn centre...
+constexpr float kGoalAbove = 150.f;    // ...or this much above it (more is a walkway overhead: Noveria's kit)
 constexpr int kSmoothSpan = 16;        // furthest raw point a straightened leg may skip to
 constexpr float kWideWeight = 2.f;     // wide searches: weighted A*
 float gWeight = 1.f;
@@ -79,7 +80,8 @@ bool Reached(const World::Vec& floor)
     World::Vec g = Nearest(centre);
     if (gBoxGoal)
         return Geo::Dist2D(centre, g) < 1.f && std::fabs(centre.z - g.z) < 1.f;
-    return Geo::Dist2D(floor, g) <= gReach && std::fabs(centre.z - g.z) < kGoalHeight;
+    float dz = g.z - centre.z;
+    return Geo::Dist2D(floor, g) <= gReach && dz < kGoalAbove && dz > -kGoalHeight;
 }
 
 // The floor under (x, y) within a step up or a short step down of `fromFloor`. False for a hole,
