@@ -132,6 +132,17 @@ void BrowserWheelAim(void* handler, int degrees);
 /// in Upgrades mode). The movie's own path is mouse / right stick only.
 bool InventoryMarkJunk(bool upgrades, int index, bool junk);
 
+// ---- area map (docs/surfaces/area-map.md) ----
+
+/// The area-map handler's m_levelBox: the world X/Y rectangle the movie's 0..1 map coordinates
+/// span. When exactly one axis runs backwards (Max <= Min) the native swaps them: map x is then
+/// world Y and map y world X (0x140af6290, Initialize and SetDestination alike).
+struct AreaMapBox {
+    float minX = 0, minY = 0, maxX = 0, maxY = 0;
+    bool valid = false;
+};
+AreaMapBox AreaMapLevelBox(void* handler);
+
 // ---- store (docs/surfaces/store.md) ----
 
 /// Mark or unmark the store's current item (the handler's m_currentGUIIndex, which follows the

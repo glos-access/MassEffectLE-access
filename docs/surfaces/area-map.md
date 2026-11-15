@@ -1,6 +1,6 @@
 # Navigation aids: area map, HUD radar, journal objectives
 
-Exploration notes (2026-11-13). No recipe yet.
+Exploration notes (2026-11-13). Recipe: `src/navigator/recipes/area_map.cpp` (below).
 
 ## What a sighted player gets
 
@@ -89,3 +89,37 @@ Script: `reference/extracted/as/GUI_SF_AreaMap.PCMap/scripts/__Packages/PC_Map.a
 `removeRadarElement`, `updateRadarArrow(dir 0..359, show)` (destination arrow),
 `updateNorthIndicator(dir)`, `setRadarParameters(range, FOV, bg, jammed)` (jammed → TLK 172912).
 Icon order `lstRadarIcons` matches `EBioRadarType` minus None.
+
+## Recipe (src/navigator/recipes/area_map.cpp)
+
+Movie paths (instance tree `reference/extracted/swfxml/GUI_SF_AreaMap.PCMap.xml`): title `AreaMapName.text`;
+notes `map.nMapNotes`, arrays `map.aMapNotesType` / `aMapNotesName` / `aMapNotesJournalTask` /
+`aMapNotesLinkedQuest`; note clip i = `map.mapLoader.playerPositionContainer.MapNote<i>` (its `_x`/`_y`
+are map pixels, `map.ORIG_W`/`ORIG_H` the map size, 0 until `initPos` ran); buttons
+`PCButtons.returnNormandy` (`map.returnOnPress`, native asks Yes/No) and `PCButtons.ExitBtn` (`map.ExitMap`).
+A pin placed by `setDestination` has no `aMapNotesPositionX` entry (and a reused pin slot keeps a stale
+one): read positions from the clip. Hidden types (neutral 2, hostile 3) and a cleared pin have `_visible` false.
+
+Native Initialize (0x140af6290): `setPlanetName` start x/y is the **player's** map position; then squad
+members (type 13), then other radar actors of the map, then the map notes (`m_sMapNoteName`,
+`m_sJournalTask`, `m_nLinkedQuest`, -1 for Destination notes). Map x/y = world X/Y normalised by the
+handler's `m_levelBox` (0x9C Min, 0xA8 Max); when exactly one axis has Max <= Min the axes are swapped.
+SetDestination "x y" inverts the same mapping.
+
+One list, nearest first (the Destination pin on top): name, legend word (TLK 164219..164229), journal
+task, meters and direction from the player (the scanner's camera-relative sectors, the note's map
+position mapped back through `m_levelBox` — `GameUI::AreaMapLevelBox`), then the on-screen hint
+"Set Destination" / "Clear Destination", and "Open Journal, Backspace" on objective notes. Enter =
+`map.setDestination` with `map.cursorPosition._x/_y` set to the note clip's and `map.nSelected` -1 (on
+the pin: `nSelected` = the pin, which clears it); Backspace = `map.onButtonY` with `nSelected` = the
+note. Both are the movie's own paths (sounds, pin, fscommand). Then a buttons stop: Return To
+Normandy (when shown) and Back. Arrows no longer pan the picture (the graph owns them).
+
+## Destination pin in the world (scanner, auto-walk, auto-drive)
+
+The native SetDestination writes `BioWorldInfo.m_vDestination` (0xAD0, X/Y; Z 0) and
+`m_sDestinationAreaMap` (0x938, the map's name; empty after a clear). `World::Census` adds it as a
+map marker without an actor ("Destination", TLK 164221) while that name is the area map the player
+stands in, its height the floor under it (trace down from the player's height, else from 200 m up).
+The scanner's map-marker category lists it right after the current objective's marker; Home faces
+it (tap) and walks or drives there (hold) like any other entry. Logged as "World: destination pin …".

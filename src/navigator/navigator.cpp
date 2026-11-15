@@ -88,6 +88,9 @@ const Recipe* const kRecipes[] = {
     &kJournalRecipe,
     // The codex opens from the pause wheel (or the main menu's manual), same as the journal.
     &kCodexRecipe,
+    // The area map opens from the pause wheel (or its key) over the world; the journal it opens
+    // and its Return to Normandy Yes/No are probed first.
+    &kAreaMapRecipe,
     // Loot opens over the world (or the inventory); its salvage Yes/No is a message box above.
     &kLootRecipe,
     // The store opens from a merchant's conversation; its Yes/No, "Insufficient Credits" and

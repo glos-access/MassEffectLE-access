@@ -554,6 +554,22 @@ bool InventoryMarkJunk(bool upgrades, int index, bool junk)
     return Call(p.handler, "Function SFXGame.BioSFHandler_XMods.PopulateItemList", &refresh);
 }
 
+// ---- area map ----
+
+AreaMapBox AreaMapLevelBox(void* handler)
+{
+    AreaMapBox out;
+    if (!handler)
+        return out;
+    const FBox& box = static_cast<UBioSFHandler_AreaMap*>(handler)->m_levelBox; // 0x9C, as the native reads it
+    out.minX = box.Min.X;
+    out.minY = box.Min.Y;
+    out.maxX = box.Max.X;
+    out.maxY = box.Max.Y;
+    out.valid = out.maxX != out.minX && out.maxY != out.minY;
+    return out;
+}
+
 // ---- store ----
 
 bool ShopMarkJunk(int guiIndex, bool junk)

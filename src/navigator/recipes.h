@@ -62,7 +62,10 @@ extern const Recipe kShopRecipe; // GUI_SF_Shop.PCShop (BioSFHandler_Shop)
 // ---- galaxy map (recipes/galaxy.cpp) — docs/surfaces/galaxy-map.md ----
 extern const Recipe kPlanetPanelRecipe; // GUI_SF_GalaxyMap planet panel (the map levels: src/galaxy/)
 
-constexpr std::size_t kRecipeCount = 22;
+// ---- area map (recipes/area_map.cpp) — docs/surfaces/area-map.md ----
+extern const Recipe kAreaMapRecipe; // GUI_SF_AreaMap.PCMap (BioSFHandler_PCAreaMap)
+
+constexpr std::size_t kRecipeCount = 23;
 
 } // namespace Recipes
 } // namespace Navigator

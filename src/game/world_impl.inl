@@ -763,6 +763,43 @@ bool CurrentSelection(Selection& out)
     return true;
 }
 
+// The player's area-map Destination pin, the point the HUD radar's arrow leads to: the native
+// SetDestination (0x140af6290) writes BioWorldInfo.m_vDestination (X/Y, Z 0) and the map's name
+// into m_sDestinationAreaMap (empty = no pin). Listed as a map marker without an actor, only while
+// its map is the one the player stands in; its height is the floor under it (a trace down from the
+// player's height, else from high above: outdoors the terrain).
+static void AddDestination(ABioPlayerController* pc, AActor* from, std::vector<Entity>& out)
+{
+    AWorldInfo* wi = pc->WorldInfo;
+    if (!from || !wi || !wi->IsA(GAME_CLASS(ABioWorldInfo)))
+        return;
+    auto* bw = static_cast<ABioWorldInfo*>(wi);
+    const FString& mapName = bw->m_sDestinationAreaMap;
+    const std::string map = (mapName.Data && mapName.Count > 1) ? GameUI::Narrow(mapName.Data, mapName.Count - 1) : std::string();
+    static std::string sLogged = "\x01";
+    const std::string current = gCensusAreaMap ? gCensusAreaMap->GetName() : "";
+    if (map + "|" + current != sLogged) {
+        sLogged = map + "|" + current;
+        LOG_INFO("World: destination pin %s (%.0f, %.0f), area map here '%s'", map.empty() ? "(none)" : map.c_str(),
+                 bw->m_vDestination.X, bw->m_vDestination.Y, current.c_str());
+    }
+    if (map.empty() || (!current.empty() && _stricmp(map.c_str(), current.c_str()) != 0))
+        return;
+    Entity e;
+    e.kind = Kind::MapNote;
+    e.name = GameUI::StringRef(164221); // "Destination", as the area map names the pin
+    e.pos.x = bw->m_vDestination.X;
+    e.pos.y = bw->m_vDestination.Y;
+    e.pos.z = from->Location.Z;
+    const Vec none{};
+    TraceHit hit = Trace({e.pos.x, e.pos.y, from->Location.Z + 300.f}, {e.pos.x, e.pos.y, from->Location.Z - 5000.f}, none, false);
+    if (!hit.blocked)
+        hit = Trace({e.pos.x, e.pos.y, from->Location.Z + 20000.f}, {e.pos.x, e.pos.y, from->Location.Z - 20000.f}, none, false);
+    if (hit.blocked)
+        e.pos.z = hit.loc.z + 50.f;
+    out.push_back(std::move(e));
+}
+
 std::vector<Entity> Census()
 {
     std::vector<Entity> out;
@@ -844,6 +881,8 @@ std::vector<Entity> Census()
                          proxy->GetFullName(false), std::sqrt(bestD));
         }
     }
+    if (AActor* at = self ? static_cast<AActor*>(self) : player)
+        AddDestination(pc, at, out);
     // Background crew and guards nobody can talk to are clutter to a listener: only people the use
     // key does something to are listed.
     out.erase(std::remove_if(out.begin(), out.end(),

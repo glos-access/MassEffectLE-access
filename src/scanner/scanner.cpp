@@ -187,9 +187,12 @@ std::vector<Item> Collect(Category c, const World::Vec& from)
     std::stable_sort(items.begin(), items.end(), [&](const Item& a, const Item& b) {
         return Geo::Dist3D(from, a.pos) < Geo::Dist3D(from, b.pos);
     });
-    // The current objective's marker leads its category, wherever it is.
-    if (c == CatMapNotes)
+    // The current objective's marker leads its category, wherever it is, then the player's
+    // destination pin (the one marker without an actor).
+    if (c == CatMapNotes) {
+        std::stable_partition(items.begin(), items.end(), [](const Item& it) { return !it.actor; });
         std::stable_partition(items.begin(), items.end(), [](const Item& it) { return !it.objective.empty(); });
+    }
     return items;
 }
 
@@ -236,7 +239,7 @@ std::string Describe(const Item& it, const World::PlayerView& pv, bool position)
     if (!it.state.empty())
         s += ", " + it.state;
     World::Vec pos = it.pos;
-    if (!World::Locate(it.actor, it.index, pos))
+    if (it.actor && !World::Locate(it.actor, it.index, pos)) // no actor: a point (the destination pin)
         return s + ", " + Vocab::ScanGone;
     s += ", " + Vocab::Meters(Geo::Meters(Geo::Dist3D(pv.pos, pos)));
     if (Geo::Dist2D(pv.pos, pos) >= kDirectionMinUnits)
@@ -338,7 +341,7 @@ void FaceSelected()
     }
     World::Vec pos = it->pos;
     bool turned = false;
-    if (World::Locate(it->actor, it->index, pos)) {
+    if (!it->actor || World::Locate(it->actor, it->index, pos)) {
         turned = World::FaceCamera(pos, 0.25f);
         if (!turned) {
             World::SetViewYaw(Geo::YawTo(pv.pos, pos));
