@@ -132,6 +132,16 @@ void BrowserWheelAim(void* handler, int degrees);
 /// in Upgrades mode). The movie's own path is mouse / right stick only.
 bool InventoryMarkJunk(bool upgrades, int index, bool junk);
 
+// ---- achievements (docs/surfaces/achievements.md) ----
+
+/// One medal of BioSFHandler_Achievement.m_lstAchievements, in the handler's order: its title and
+/// the text the screen shows under it (srComplete once earned, else srIncomplete).
+struct AchievementInfo {
+    std::string title, text;
+    bool earned = false;
+};
+std::vector<AchievementInfo> Achievements(void* handler);
+
 // ---- area map (docs/surfaces/area-map.md) ----
 
 /// The area-map handler's m_levelBox: the world X/Y rectangle the movie's 0..1 map coordinates

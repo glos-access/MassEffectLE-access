@@ -136,6 +136,10 @@ inline constexpr const char* ScanNoObjective = "The current objective has no map
 inline constexpr const char* AreaMapDestinationSet = "destination set";
 inline constexpr const char* AreaMapDestinationCleared = "destination cleared";
 inline constexpr const char* AreaMapJournalKey = "Backspace"; // spoken after the game's "Open Journal"
+
+// ---- achievements (docs/surfaces/achievements.md) ----
+inline constexpr const char* AchievementEarned = "earned";
+inline constexpr const char* AchievementNotEarned = "not earned";
 inline std::string ObjectiveNote(const std::string& task) { return "objective: " + task; }
 // Eight sectors clockwise from straight ahead, relative to the camera.
 inline constexpr const char* ScanDirection[8] = {

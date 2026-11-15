@@ -554,6 +554,25 @@ bool InventoryMarkJunk(bool upgrades, int index, bool junk)
     return Call(p.handler, "Function SFXGame.BioSFHandler_XMods.PopulateItemList", &refresh);
 }
 
+// ---- achievements ----
+
+std::vector<AchievementInfo> Achievements(void* handler)
+{
+    std::vector<AchievementInfo> out;
+    if (!handler)
+        return out;
+    const TArray<FAchievementInfo>& list = static_cast<UBioSFHandler_Achievement*>(handler)->m_lstAchievements;
+    for (int i = 0; i < list.Count && i < 500; i++) {
+        const FAchievementInfo& a = list.Data[i];
+        AchievementInfo info;
+        info.earned = a.bEarned;
+        info.title = StringRef(a.srTitle);
+        info.text = StringRef(info.earned ? a.srComplete : a.srIncomplete);
+        out.push_back(std::move(info));
+    }
+    return out;
+}
+
 // ---- area map ----
 
 AreaMapBox AreaMapLevelBox(void* handler)

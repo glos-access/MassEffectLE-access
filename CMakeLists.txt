@@ -132,6 +132,7 @@ add_library(LE1Access SHARED
     src/navigator/recipes/shop.cpp
     src/navigator/recipes/galaxy.cpp
     src/navigator/recipes/area_map.cpp
+    src/navigator/recipes/achievements.cpp
     src/galaxy/galaxy_map.cpp
     src/scanner/scanner.cpp
     src/scanner/autowalk.cpp

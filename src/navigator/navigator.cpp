@@ -109,6 +109,8 @@ const Recipe* const kRecipes[] = {
     // from it and its Yes/No boxes are probed first.
     &kInventoryRecipe,
     &kPauseMenuRecipe,
+    // Achievements replace the main menu panel (closing them creates a new one).
+    &kAchievementsRecipe,
     &kMainMenuRecipe,
     &kOptionsRecipe,
     &kNewCharacterRecipe,
