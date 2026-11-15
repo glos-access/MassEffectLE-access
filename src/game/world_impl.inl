@@ -1036,6 +1036,14 @@ std::string ActorPackage(void* actor)
     return o ? o->Name.GetName() : std::string();
 }
 
+std::string ActorLabel(void* actor)
+{
+    UObject* o = static_cast<UObject*>(actor);
+    if (!o)
+        return "-";
+    return std::string(o->Name.GetName()) + " (" + (o->Class ? o->Class->Name.GetName() : "?") + ")";
+}
+
 void LogNextTraces(int n) { gTraceLog = n; }
 
 bool Shape(PawnShape& out)

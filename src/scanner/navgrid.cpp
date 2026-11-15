@@ -218,7 +218,8 @@ bool Clear(const World::Vec& a, const World::Vec& b)
 // ledge, so a slot narrower than a cell (the CIC's trench round the galaxy map's platform) stops
 // the pawn at its edge, while the cells either side of it both have floor.
 // A lift is the exception: the slot between its car (or the car door's sill) and the landing, about
-// as wide as that trench, is stepped over (Peak 15's reactor lift: 22 and 32 units). A slot no wider
+// as wide as that trench, is stepped over (Peak 15's reactor lift: 22 and 32 units; its quarantine
+// lift: 52). A slot no wider
 // than kLiftSlot with a moving part's floor at one edge passes.
 constexpr float kGapProbe = 25.f;
 constexpr float kSlotStep = 4.f;
@@ -227,7 +228,9 @@ constexpr float kSlotStep = 4.f;
 // at most about kGapProbe there, a stair one riser; a cell's floor probe reaches higher (a 45-degree
 // ramp climbs a whole cell), so a rail or a counter top a little above the step height read as floor.
 float MaxRise() { return gShape.maxStep + 8.f; }
-constexpr float kLiftSlot = 45.f;
+// The pawn's cylinder (60 across) spans a slot narrower than itself and the walk carries it over;
+// Peak 15's quarantine lift leaves 52 between its car door's sill and the landing.
+constexpr float kLiftSlot = 56.f;
 
 // From floor at distance `from` along a->b (z there `z`, riding `beforeMover`), in fine steps to the
 // slot and across it: the floor after it. False when that floor is more than kLiftSlot past the

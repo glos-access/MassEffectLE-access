@@ -130,6 +130,8 @@ struct TraceHit {
 
 /// Diagnostics: the package (streaming level) an actor belongs to.
 std::string ActorPackage(void* actor);
+/// Diagnostics: an actor's object name and class ("BioDoor_3 (BioDoor)").
+std::string ActorLabel(void* actor);
 
 /// Sweep a box (half-size `extent`; all zero = a line) from start to end, ignoring the player's
 /// pawn. `actors` = also hit non-geometry actors (characters, doors, placeables).

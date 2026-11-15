@@ -537,8 +537,9 @@ std::string FloorProbe(const World::Vec& a, const World::Vec& b, int n, float up
             continue;
         }
         World::Vec centre{x, y, h.loc.z + shape.halfHeight};
-        snprintf(line, sizeof line, "%3d (%.0f, %.0f)  floor z=%.0f  normalZ=%.2f  [%s]", i, x, y, h.loc.z, h.normal.z,
-                 h.by ? World::ActorPackage(h.by).c_str() : "-");
+        snprintf(line, sizeof line, "%3d (%.0f, %.0f)  floor z=%.0f  normalZ=%.2f  [%s %s]", i, x, y, h.loc.z,
+                 h.normal.z, h.by ? World::ActorPackage(h.by).c_str() : "-",
+                 h.by ? World::ActorLabel(h.by).c_str() : "");
         out += line;
         if (havePrev) {
             snprintf(line, sizeof line, "  dz=%+.0f  %s", centre.z - prev.z,
