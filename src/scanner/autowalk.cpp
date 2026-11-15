@@ -95,6 +95,7 @@ constexpr float kDetourGateCost = 2500.f; // a detour volume within this straigh
 std::vector<void*> gDetoured;             // volumes already walked into for that, this journey
 bool gWideTried = false;
 bool gSqueezed = false; // the narrow-gap search (NavGrid::Squeeze) ran this walk
+bool gWideFirst = false; // the wide search ran before the streaming volumes (the goal's floor is shown)
 ULONGLONG gGateWaitAt = 0;  // 0 = still walking to the gate
 ULONGLONG gGateCheckAt = 0;
 
@@ -347,6 +348,23 @@ bool RejoinKnownRoute(const World::PlayerView& pv, std::vector<World::Vec>& out)
     return false;
 }
 
+// A partial route's end on another floor near the goal: the floor under it (or a walkway over
+// it), reached by a stair or ramp that can lead far round. Nassana's office on the Presidium's
+// embassy level: the AI route ended 5 m below it, a dead end the walk then came back from.
+constexpr float kOtherFloorNear = 1500.f; // within 15 m (2D) of the goal
+bool OtherFloorByGoal(const World::Vec& end, const World::Vec& goal)
+{
+    return Geo::Dist2D(end, goal) < kOtherFloorNear && std::fabs(goal.z - end.z) > kArriveHeight;
+}
+
+// The goal stands on a floor that is shown: its area is in, so a way there that the search did
+// not find is far round rather than in a hidden chunk.
+bool GoalFloorShown(const World::Vec& goal)
+{
+    World::TraceHit h = World::Trace(goal, {goal.x, goal.y, goal.z - kArriveHeight - 100.f}, {}, false);
+    return h.blocked;
+}
+
 // The game's AI route. True when it gives a route worth walking: complete, or (unless
 // `completeOnly`) partial but ending well closer (from its end the walker plans again).
 bool TryNodes(const World::Vec& goal, bool completeOnly = false)
@@ -371,6 +389,11 @@ bool TryNodes(const World::Vec& goal, bool completeOnly = false)
         return false;
     if (partial && AtDeadEnd(route.back())) {
         LOG_INFO("AutoWalk: that route ends at a dead end walked to before");
+        return false;
+    }
+    if (partial && OtherFloorByGoal(route.back(), goal)) {
+        LOG_INFO("AutoWalk: that route ends on another floor by the goal, at (%.0f, %.0f, %.0f)", route.back().x,
+                 route.back().y, route.back().z);
         return false;
     }
     if (partial && Geo::Dist2D(route.back(), goal) > Geo::Dist2D(pv.pos, goal) - kPartialGain)
@@ -412,6 +435,20 @@ bool TryDetour(const World::PlayerView& pv, const World::Vec& goal)
 {
     if (gLift != Lift::None)
         return false;
+    // The goal's floor is shown: the way up is more likely far round than in a hidden chunk, and
+    // a streaming volume can lead off to another area. Search wide first, the volumes after.
+    if (!gWideTried && GoalFloorShown(goal)) {
+        gWideFirst = true;
+        gWideTried = true;
+        gGating = false;
+        gRoute.clear();
+        LOG_INFO("AutoWalk: no way to %s yet; its floor is shown, wide grid search first", gTarget.name.c_str());
+        Speech::Speak(Vocab::WalkSearchingFurther, true);
+        NavGrid::Begin(pv.pos, goal, kArriveReach - 40.f, NavGrid::kWideExpansions);
+        gPhase = Phase::Planning;
+        return true;
+    }
+    gWideFirst = false; // it came first and fell short: the volumes now
     for (World::StreamGate& g : World::DetourGates(pv.pos, goal, kDetourGateCost)) {
         const std::vector<void*>& used = Known().gates;
         if (std::find(gDetoured.begin(), gDetoured.end(), g.actor) != gDetoured.end() ||
@@ -763,8 +800,9 @@ void PumpPlanner()
         }
         // A partial grid route that ends hardly nearer (a dead end by the goal, a balcony below it)
         // is not worth walking: search wide first (the way up can lead far round).
-        if (gPartial && !gGating && !gWideTried && !gRoute.empty() &&
-            (Geo::Dist2D(gRoute.back(), goal) > Geo::Dist2D(pv.pos, goal) - kPartialGain || AtDeadEnd(gRoute.back())) &&
+        if (gPartial && !gGating && (!gWideTried || gWideFirst) && !gRoute.empty() &&
+            (Geo::Dist2D(gRoute.back(), goal) > Geo::Dist2D(pv.pos, goal) - kPartialGain || AtDeadEnd(gRoute.back()) ||
+             OtherFloorByGoal(gRoute.back(), goal)) &&
             TryDetour(pv, goal))
             return;
         if (!gRoute.empty()) {
@@ -791,6 +829,7 @@ void PlanJourney(const World::PlayerView& pv, const World::Vec& target)
     gTriedNodes = false;
     gDetoured.clear();
     gWideTried = false;
+    gWideFirst = false;
     gSqueezed = false;
     NavGrid::Squeeze(false);
     NavGrid::Avoid({});
