@@ -52,6 +52,7 @@ void SkillGameTick();                       // every frame, from Navigator::OnTi
 
 // ---- squad command (recipes/squad_command.cpp) — docs/surfaces/squad-command.md ----
 extern const Recipe kSquadCommandRecipe; // the PC HUD in GameMode_Command (Shift: powers, weapons, target)
+void SquadCommandInit();                  // Ctrl+1..8: the focused power onto a hotkey slot
 
 // ---- squad selection (recipes/party_select.cpp) — docs/surfaces/party-select.md ----
 extern const Recipe kPartySelectRecipe; // GUI_SF_PartySelect.PartySelect (BioSFHandler_PCPartySelection)

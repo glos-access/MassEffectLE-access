@@ -567,6 +567,13 @@ void Select(void* actor, int index)
             gCursor = i;
 }
 
+void ShowEnemies()
+{
+    const bool already = gCat == CatEnemies;
+    gCat = CatEnemies;
+    Refresh(already);
+}
+
 bool Selected(void*& actor, int& index, std::string& label, bool& enemy)
 {
     if (gCursor >= gList.size())

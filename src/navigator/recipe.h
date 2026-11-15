@@ -49,6 +49,9 @@ struct Recipe {
     // rebinding): the mod claims no key at all, so any key, arrows and Enter included, reaches the
     // game. Read on the game tick after every build; null = never.
     bool (*KeysToGame)() = nullptr;
+
+    // Runs once as the navigator attaches, before the first Build(). Null = nothing.
+    void (*OnAttach)() = nullptr;
 };
 
 // The screen the attached recipe was probed onto — what every Build() reads.

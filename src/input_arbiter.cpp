@@ -61,11 +61,15 @@ void Enqueue(const KeyEvent& e, int claimIndex)
     sQueueCount++;
 }
 
+// SetIgnoreShift: written on the game tick, read inside the window procedure.
+std::atomic<bool> sIgnoreShift{false};
+
 uint8_t CurrentMods()
 {
     uint8_t mods = ModNone;
     if (GetKeyState(VK_CONTROL) & 0x8000) mods |= ModCtrl;
-    if (GetKeyState(VK_SHIFT) & 0x8000)   mods |= ModShift;
+    if ((GetKeyState(VK_SHIFT) & 0x8000) && !sIgnoreShift.load(std::memory_order_relaxed))
+        mods |= ModShift;
     if (GetKeyState(VK_MENU) & 0x8000)    mods |= ModAlt;
     return mods;
 }
@@ -437,6 +441,12 @@ void SetPassAll(bool on)
 {
     if (sPassAll.exchange(on) != on)
         LOG_INFO("InputArbiter: %s", on ? "passing every key to the game" : "claims active again");
+}
+
+void SetIgnoreShift(bool on)
+{
+    if (sIgnoreShift.exchange(on) != on)
+        LOG_INFO("InputArbiter: Shift %s", on ? "ignored as a modifier" : "counts as a modifier again");
 }
 
 bool IsClaimed(uint8_t vk, uint8_t mods)

@@ -207,9 +207,13 @@ void Tick()
     ABioPlayerController* pc = World::LivePC();
     const bool world = pc && World::PlayerPawn() && !pc->bCinematicMode;
     // Read every tick: switching the option off hands Shift back to the game at once.
-    gClaimShift = Settings::On(Settings::Id::CommandToggle) && world &&(!Navigator::IsAttached() || Navigator::AttachedAllowsScanner());
+    const bool toggle = Settings::On(Settings::Id::CommandToggle);
+    gClaimShift = toggle && world && (!Navigator::IsAttached() || Navigator::AttachedAllowsScanner());
     if (gTapped.exchange(false) && world)
         OnShiftTap();
+    // Vanilla hold: the mode lasts only while Shift is held, so every key pressed in it arrives as
+    // Shift+key. Let Shift be no modifier then, or the menu's Tab, arrows and Enter never match.
+    InputArbiter::SetIgnoreShift(!toggle && world && CommandActive(pc));
 }
 
 } // namespace SquadCommand

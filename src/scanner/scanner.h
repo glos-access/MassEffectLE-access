@@ -25,6 +25,10 @@ void OnTick();
 /// so Home faces it or walks there. Auto-walk uses it to point at a door's control panel.
 void Select(void* actor, int index);
 
+/// Switch to the Enemies category, nearest first, without a word (the squad command screen takes
+/// its target from here). Already on Enemies: the list is refreshed and the cursor stays.
+void ShowEnemies();
+
 /// The object under the cursor (whatever category is showing). False when the list is empty.
 bool Selected(void*& actor, int& index, std::string& label, bool& enemy);
 

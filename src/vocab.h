@@ -328,6 +328,17 @@ inline constexpr const char* MemberDown = "down";
 inline constexpr const char* CommandNoTarget = "No target. Pick an enemy with Page Up and Page Down";
 inline std::string CommandTarget(const std::string& name) { return "Target: " + name; }
 inline std::string QueuedAt(const std::string& name) { return "queued on " + name; }
+inline constexpr const char* CommandPowers = "Powers";
+inline constexpr const char* CommandWeapons = "Weapons";
+inline constexpr const char* Equipped = "equipped";
+inline constexpr const char* Overheated = "overheated";
+inline constexpr const char* WeaponsUnusable = "weapons can't be used here";
+inline std::string Recharging(int percent) { return "recharging " + std::to_string(percent) + "%"; }
+inline std::string Remaining(int count) { return std::to_string(count) + " remaining"; }
+inline std::string Heat(int percent) { return "heat " + std::to_string(percent) + "%"; }
+inline std::string Replaces(const std::string& name) { return "replaces " + name; }
+inline std::string OnHotkey(const std::string& key) { return "hotkey " + key; }
+inline std::string AssignedHotkey(const std::string& key) { return "assigned to hotkey " + key; }
 
 // Character record / level up (recipes/character_record.cpp): what the movie shows as rank boxes.
 inline constexpr const char* ScreenSquadRecord = "Squad";

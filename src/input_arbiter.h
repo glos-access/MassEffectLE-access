@@ -113,6 +113,11 @@ void RegisterObserver(Observer observer);
 /// a down swallowed before the switch still has its up swallowed. Game thread only.
 void SetPassAll(bool on);
 
+/// While on, a held Shift does not count as a modifier: Shift+Tab matches the Tab claim. For a
+/// mode the game shows only while Shift is HELD (vanilla squad command), where every key the
+/// player presses arrives with Shift down. Game thread only.
+void SetIgnoreShift(bool on);
+
 /// Key capture for rebinding the mod's own keys: the next non-modifier key-down, with the
 /// modifiers held, is taken (swallowed with its repeats and release, before any claim) and kept
 /// for TakeCapture. Modifiers alone never end it. Game thread only.

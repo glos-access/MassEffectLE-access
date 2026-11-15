@@ -207,6 +207,8 @@ void Attach()
     Recipes::GameList::Reset();
     gLastSpoken = {};
     gLiveBase.clear();
+    if (gActive->OnAttach)
+        gActive->OnAttach();
     // The write-back map is reset HERE, the single entry into Build(): it holds actions bound to
     // the render that produced them.
     gGraph = std::make_unique<KeyGraph>([]() {
@@ -459,6 +461,8 @@ void Init()
 
     // Conversation keys while a line plays (no wheel, so no graph): Enter / Backspace.
     ConversationInit();
+    // Squad command: Ctrl+1..8 assign the focused power to a hotkey slot.
+    SquadCommandInit();
 
     LOG_INFO("Navigator: initialized (%zu screen recipes)", sizeof(kRecipes) / sizeof(kRecipes[0]));
 }
@@ -551,6 +555,14 @@ const char* AttachedRecipeName()
 bool AttachedAllowsScanner()
 {
     return gAttached && gActive && gActive->allowScanner;
+}
+
+std::string FocusedKey()
+{
+    if (!gAttached || !gGraph)
+        return {};
+    const GraphNode* node = gGraph->CurrentNode();
+    return node ? node->Id.StructuralKey : std::string();
 }
 
 } // namespace Navigator
