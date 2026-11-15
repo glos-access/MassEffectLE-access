@@ -92,12 +92,46 @@ bool ProbeFloor(float x, float y, float fromFloor, float& outZ, bool* mover = nu
     World::Vec s{x, y, fromFloor + gShape.maxStep + 20.f};
     World::Vec e{x, y, fromFloor - gShape.maxStep - 40.f};
     World::TraceHit h = World::Trace(s, e, {0, 0, 0}, false);
+    // A shut door: the probe starts inside its box and reports its top face from within (normal
+    // down), so every shut doorway read as a hole and no route went through one (Rift Station's
+    // way to the quarantine lift). A doorway has floor at the threshold; the walk opens the door,
+    // or stops at it and says so (BlockedByDoor).
+    if (h.blocked && h.soft && h.mover) {
+        outZ = fromFloor;
+        if (mover)
+            *mover = true;
+        return true;
+    }
     if (!h.blocked || h.normal.z < gShape.walkableZ)
         return false;
     outZ = h.loc.z;
     if (mover)
         *mover = h.mover;
     return true;
+}
+
+// Floor found above the floor it is reached from can be the top of something thin: Rift Station's
+// rail round its pit stands a step above the ramp beside it, and the walk went for its top. Floor a
+// pawn stands on spreads round the point: at least three of four points kSupportOff out are floor
+// within kSupportDz of it (a floor's edge, a stair or a ramp passes; a rail's top does not).
+constexpr float kSupportRise = 8.f;
+constexpr float kSupportOff = 18.f;
+constexpr float kSupportDz = 24.f;
+bool Supported(float x, float y, float z, float fromFloor)
+{
+    if (z - fromFloor <= kSupportRise)
+        return true;
+    static const float kDir[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    int ok = 0;
+    for (int i = 0; i < 4; i++) {
+        float fz;
+        if (ProbeFloor(x + kDir[i][0] * kSupportOff, y + kDir[i][1] * kSupportOff, z, fz) &&
+            std::fabs(fz - z) <= kSupportDz)
+            ok++;
+        if (ok + (3 - i) < 3)
+            return false; // cannot reach three any more
+    }
+    return ok >= 3;
 }
 
 // The cell's floor point: under its centre, or when that is a hole, under a point off the centre (a
@@ -117,7 +151,7 @@ bool ProbeCached(int cx, int cy, float wx, float wy, float fromFloor, World::Vec
     static const float kOff[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     for (auto& o : kOff) {
         float x = wx + o[0] * kOffCentre, y = wy + o[1] * kOffCentre, z;
-        if (ProbeFloor(x, y, fromFloor, z)) {
+        if (ProbeFloor(x, y, fromFloor, z) && Supported(x, y, z, fromFloor)) {
             out = {x, y, z};
             gProbe.emplace(key, out);
             return true;
@@ -182,6 +216,11 @@ bool Clear(const World::Vec& a, const World::Vec& b)
 // than kLiftSlot with a moving part's floor at one edge passes.
 constexpr float kGapProbe = 25.f;
 constexpr float kSlotStep = 4.f;
+
+// The most the floor may rise between two probes kGapProbe apart: one step. A walkable ramp climbs
+// at most about kGapProbe there, a stair one riser; a cell's floor probe reaches higher (a 45-degree
+// ramp climbs a whole cell), so a rail or a counter top a little above the step height read as floor.
+float MaxRise() { return gShape.maxStep + 8.f; }
 constexpr float kLiftSlot = 45.f;
 
 // From floor at distance `from` along a->b (z there `z`, riding `beforeMover`), in fine steps to the
@@ -230,6 +269,8 @@ bool NoGap(const World::Vec& a, const World::Vec& b)
         float fz;
         bool mover = false;
         if (ProbeFloor(a.x + (b.x - a.x) * (d / len), a.y + (b.y - a.y) * (d / len), z, fz, &mover)) {
+            if (fz - z > MaxRise())
+                return false; // a ledge, not a step (the rail round Rift Station's pit)
             z = fz;
             lastD = d;
             lastMover = mover;
@@ -248,7 +289,7 @@ bool NoGap(const World::Vec& a, const World::Vec& b)
         lastD = end;
         lastMover = endMover;
     }
-    return std::fabs(z - b.z) <= gShape.maxStep + 40.f;
+    return b.z - z <= MaxRise() && z - b.z <= gShape.maxStep + 40.f;
 }
 
 // Clear AND floor all the way: no hole between the two points.
