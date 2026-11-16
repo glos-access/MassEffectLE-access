@@ -1,7 +1,7 @@
 # Conversation wheel and subtitles (LE1)
 
-Status: research only (2026-11-12), nothing implemented yet. Items marked **verify** are
-inferred from the scripts and still need to be checked in the game.
+Status: researched 2026-11-12; the subtitle reader and the reply wheel recipe are implemented and in
+use in the game (see Implementation). Items still marked **verify** are inferred from the scripts.
 
 Sources (regenerate with `reference/tools/LexDump` + `reference/tools/decompile_swf.sh`):
 - Script: `reference/extracted/script/SFXGame/BioSFHandler_Conversation.uc`, `BioConversation.uc`,
@@ -87,7 +87,14 @@ Two ways to read them:
    PLAYER_ALERT, ILLEGAL). (Not offered: the screen never shows the full line before it is spoken.)
 
 Mode 4 / GUI_STYLE_ILLEGAL is a greyed-out charm/intimidate option (not enough points). Picking it
-plays `ConvError`.
+plays `ConvError`. The Flash `Disabled` frame drops the blue/red colour and shows no reason (no
+points needed); only the slot (upper left = charm, lower left = intimidate) tells which check it was.
+Which failed replies are greyed rather than hidden is decided natively (the transient
+`BioDialogReplyNode.bIllegal`; `GetReplyGUIStyle` is vtable +0x380, not traced). Expected: failed
+charm/intimidate checks greyed, other unmet conditions hidden. **verify** (log shows `m4`).
+
+No "already asked" marking: the five modes (none, investigate, charm, intimidate, illegal) are all
+the wheel can show, so asked topics look the same as new ones (dimming came with later games).
 
 ### Moving the selection (keeping vanilla sound and animation)
 
@@ -138,29 +145,32 @@ Keys the game never binds on PC (free for the mod): `[ ] ; ' , . / \`, `B K L N`
 
 ## Implementation
 
-### Subtitle reader — `src/engine/subtitles.cpp` (built 2026-11-12, not yet tested in game)
+### Subtitle reader — `src/engine/subtitles.cpp` (in use)
 
 - `GameUI::CurrentSubtitle()` reads `MassEffectGuiManager.oBioWorldInfo.m_Subtitles` (the manager
   nulls `oBioWorldInfo` in `GameSessionEnded`, so it is current or null).
 - Every tick: when `m_sSubtitle` changes to a non-empty value, collapse whitespace, log it with the render
   mode and speak it **queued** (no interrupt; XCOM2 narrator convention).
+- `m_sSubtitle` carries the speaker as `"Name: line"`. The name is dropped when the same speaker talks
+  again within 30 s.
 
 ## Open points
 
 - Is the Conversation panel ever the focus panel? (Probe by tag/handler instead.)
-- Does `m_sSubtitle` contain the speaker name?
 - Do the same `m_sSubtitle` lines repeat back to back (same object, same text) and get swallowed by our
   change check? (Same issue as the game's own `m_szLastSubtitleText` check.)
 - Does `m_sSubtitle` stay set while the subtitles option is off (or does the reader go silent)?
 - The loading screen (render mode 5) uses the same field: is it tips text worth reading?
 
-### Reply wheel — `src/le1/navigator/recipes/conversation.cpp` (built 2026-11-12, not yet tested in game)
+### Reply wheel — `src/le1/navigator/recipes/conversation.cpp` (in use)
 
 - Probe: the Conversation panel is live (visible, input-enabled), is the focus panel or has no other
   modal panel over it, and `ConversationWheel._visible`. Attaches without interrupting (the NPC's subtitle
   is usually still being read); screen name "Replies".
 - Nodes: visible `ConN` in reading order 5, 0, 1, 4, 3, 2 (right column top→bottom, then left). Spoken as
   text, then charm / intimidate / unavailable, then the place ("upper right"…). Start = `m_nSelectedSegment`.
+  A greyed-out option on the main wheel says "charm, unavailable" (slot 4) or "intimidate, unavailable"
+  (slot 2): the slot is what tells a sighted player which check failed.
 - Focus write-back: `ConversationAim` sets the handler's `vMouseInput` to the slot's sector centre.
 - Enter = `SelectConversationSegment` (left click, the default). Backspace = inject Space (pick + skip).
   Both wait (≤ 500 ms) until `m_nSelectedSegment` equals the slot, since the arrow moves on the next `Update`.

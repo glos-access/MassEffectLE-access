@@ -153,8 +153,17 @@ std::unique_ptr<GraphRender> BuildConversation()
             detail = std::string(Vocab::ReplyCharm) + ", " + detail;
         else if (mode == kModeIntimidate)
             detail = std::string(Vocab::ReplyIntimidate) + ", " + detail;
-        else if (mode == kModeIllegal)
-            detail = std::string(Vocab::ReplyUnavailable) + ", " + detail;
+        else if (mode == kModeIllegal) {
+            // Greyed out: the charm / intimidate colour is gone, only the slot tells which it was
+            // (upper left = charm, lower left = intimidate on the main wheel). The reason (points
+            // needed) is never on screen, so neither is it here.
+            std::string what = Vocab::ReplyUnavailable;
+            if (!conv.investigateMenu && slot == 4)
+                what = std::string(Vocab::ReplyCharm) + ", " + what;
+            else if (!conv.investigateMenu && slot == 2)
+                what = std::string(Vocab::ReplyIntimidate) + ", " + what;
+            detail = what + ", " + detail;
+        }
         (void)kModeInvestigate; // its label already says "Investigate"
 
         // Keyed on the text too: the investigate submenu, or the next wheel, is a new node.
