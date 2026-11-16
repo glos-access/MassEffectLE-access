@@ -362,6 +362,17 @@ inline constexpr const char* NotEquippable = "cannot equip";
 inline constexpr const char* Junk = "junk";
 inline constexpr const char* NotJunk = "not junk";
 inline constexpr const char* NothingEquipped = "nothing equipped";
+inline constexpr const char* UpgradeInstalled = "installed";
+inline constexpr const char* UpgradeSlotEmpty = "empty";
+inline std::string UpgradeSlot(int n)
+{
+    return "Upgrade slot " + std::to_string(n);
+}
+// "Upgrades 1 of 2": the item card's upgrade slot icons (filled / empty). `label` is the game's.
+inline std::string UpgradeSlots(const std::string& label, int filled, int slots)
+{
+    return label + " " + std::to_string(filled) + " of " + std::to_string(slots);
+}
 inline constexpr const char* SortDescending = "descending";
 inline constexpr const char* SortAscending = "ascending";
 inline std::string OfMax(int value, int max) { return std::to_string(value) + " of " + std::to_string(max); }

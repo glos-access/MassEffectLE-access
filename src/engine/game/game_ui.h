@@ -132,6 +132,12 @@ void BrowserWheelAim(void* handler, int degrees);
 /// in Upgrades mode). The movie's own path is mouse / right stick only.
 bool InventoryMarkJunk(bool upgrades, int index, bool junk);
 
+/// The upgrade slot types of the item equipped in the shown slot, in slot order (BioItemXModdable
+/// m_slotSpecs, as RetrieveXModAtVirtualSlot walks them; BioSFHandler_XMods.lstXModSlotTypeTitles
+/// names them). Empty when nothing is equipped or the item takes no upgrades. LE1 only
+/// (src/le1/game/inventory_impl.inl).
+std::vector<int> InventoryEquippedUpgradeTypes();
+
 // ---- credits (docs/surfaces/credits.md) ----
 
 /// BioSFHandler_Credits' sections, resolved: the fading cards, then the scrolling sections, in the

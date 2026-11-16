@@ -70,6 +70,16 @@ PendingPress gSalvage;
 // The line spoken after a junk toggle (NodeVtable::StateText), set by the action itself.
 std::string gResult;
 
+// An upgrade slot of the equipped item that was opened (1-based; 0 = none). Upgrades opens on
+// slot 1 (Mod1OnPress); the build then clicks this slot's tab once the tabs are there. Not
+// Mod2/3OnPress: ShowMods(n) only tells the handler the slot when n differs from the equipment
+// tab index the movie still holds, so it could list slot 1's upgrades under slot n's tab.
+struct PendingSlot {
+    int slot = 0;
+    uint64_t until = 0;
+};
+PendingSlot gOpenSlot;
+
 NodeVtable Button(const std::string& label)
 {
     NodeVtable vt;
@@ -168,17 +178,37 @@ std::string Stats(void* panel, const std::string& obj, const char* names, const 
     return out;
 }
 
-// The details pane (SetItemDetails): installed upgrades, the manufacturer's text, the item's.
+// The details pane (SetItemDetails): installed upgrades (a slot that is not empty and has an
+// icon), the manufacturer's text, the item's.
 std::string Details(void* panel, const std::string& desc, const std::string& manufacturer,
-    const std::string& modInfo, const std::string& modEmpty)
+    const std::string& modInfo, const std::string& modEmpty, const std::string& modIcon)
 {
     std::string out = Join(FlashText(panel, desc), FlashText(panel, manufacturer));
     for (int i = 0; i < 4; i++) {
-        if (GameUI::FlashInt(panel, modEmpty + std::to_string(i)) != 0)
+        if (GameUI::FlashInt(panel, modEmpty + std::to_string(i)) != 0
+            || GameUI::FlashInt(panel, modIcon + std::to_string(i)) == 0)
             continue;
         out = Join(out, FlashText(panel, modInfo + std::to_string(i)));
     }
     return out;
+}
+
+// The upgrade slot icons on the item card (SetXModIcons): slot 0 is the manufacturer logo, slots
+// 1..3 show the installed upgrade's icon or an empty-slot icon (BioSFHandler_Inventory
+// PopulateEquippedItem: isEmpty 0 = installed; icon 0 = no such slot). "Upgrades 1 of 2", or
+// nothing for an item without upgrade slots.
+std::string UpgradeSlots(void* panel, const std::string& modIcon, const std::string& modEmpty)
+{
+    int slots = 0, filled = 0;
+    for (int i = 1; i < 4; i++) {
+        if (GameUI::FlashInt(panel, modIcon + std::to_string(i)) <= 0)
+            continue;
+        slots++;
+        const std::string empty = modEmpty + std::to_string(i);
+        if (GameUI::FlashAvailable(panel, empty) && GameUI::FlashInt(panel, empty) == 0)
+            filled++;
+    }
+    return slots > 0 ? Vocab::UpgradeSlots(GameUI::StringRef(kSrUpgrades), filled, slots) : std::string();
 }
 
 bool EquippedShown(void* panel)
@@ -237,12 +267,18 @@ void AddList(GraphBuilder& b, void* panel, int mode, const std::string& prefix, 
         if (mode == kModeEquipment) {
             AddState(vt, FlashText(panel, block + ".oManufacturer"));
             AddState(vt, Stats(panel, block, "itemStatName", "itemStatAbsolute", compare));
+            // The highlighted row's card (ShopInfo) shows its upgrade slot icons.
+            AddState(vt, UpgradeSlots(panel, block + ".itemXModIconIndexArray.", block + ".itemXModIsEmptyArray."));
             // Greyed rows (grayNormal): the class can't use it.
             if (GameUI::FlashAvailable(panel, block + ".isEquippable") && GameUI::FlashInt(panel, block + ".isEquippable") == 0)
                 AddState(vt, Vocab::NotEquippable);
             vt.OnTooltip = Speak(Details(panel, block + ".itemDesc", block + ".manufacturerDesc",
-                block + ".itemXModInfoArray.", block + ".itemXModIsEmptyArray."));
+                block + ".itemXModInfoArray.", block + ".itemXModIsEmptyArray.", block + ".itemXModIconIndexArray."));
         } else {
+            // The installed upgrade (PopulateEquippedSlotAsItemListEntry) is the only row besides
+            // the last, "[empty]", whose junk icon the movie hides (bIsEquipped).
+            if (i != total - 1 && !FlashVisible(panel, block + ".JunkIcon"))
+                AddState(vt, Vocab::UpgradeInstalled);
             vt.OnTooltip = Speak(FlashText(panel, block + ".itemDesc"));
         }
         // JunkIcon: frame 1 = marked (aSetItemValues), hidden on rows that can't be junked (the
@@ -292,8 +328,44 @@ void AddEquipped(GraphBuilder& b, void* panel)
     AddState(vt, FlashText(panel, obj + ".SlotName"));
     AddState(vt, FlashText(panel, obj + ".ManufacturerName"));
     AddState(vt, Stats(panel, obj, "StatBarLabel", "StatAbsolute", false));
-    vt.OnTooltip = Speak(Details(panel, obj + ".Description", obj + ".ManufacturerDesc", obj + ".XModInfo", obj + ".XModIsEmpty"));
+    AddState(vt, UpgradeSlots(panel, obj + ".XModIconIndex", obj + ".XModIsEmpty"));
+    vt.OnTooltip = Speak(Details(panel, obj + ".Description", obj + ".ManufacturerDesc", obj + ".XModInfo", obj + ".XModIsEmpty", obj + ".XModIconIndex"));
+
+    // The card's upgrade slot icons (Xmod02..04, buttons BUTTON_MOD1..3: ShowMods(n)) follow the
+    // item on its row: "Upgrade slot 1, <the installed upgrade's effect>" or "empty"; Enter opens
+    // Upgrades on that slot.
+    b.StartRow();
     b.AddItem(ControlId::Structural("inv/equipped"), std::move(vt));
+    const bool canOpen = ButtonEnabled(panel, "ArrowSwitch.modsBtn");
+    // The slot names the Upgrades tabs show (BioSFHandler_XMods.lstXModSlotTypeTitles by slot type).
+    static constexpr int kSlotTitles[] = {165480, 165481, 143783, 143782, 165482, 165483, 143781};
+    const std::vector<int> types = GameUI::InventoryEquippedUpgradeTypes();
+    for (int n = 1; n < 4; n++) {
+        const std::string i = std::to_string(n);
+        if (GameUI::FlashInt(panel, obj + ".XModIconIndex" + i) <= 0)
+            continue;
+        const int type = n <= static_cast<int>(types.size()) ? types[n - 1] : -1;
+        std::string name = type >= 0 && type < 7 ? GameUI::StringRef(kSlotTitles[type]) : std::string();
+        NodeVtable slot = Button(name.empty() ? Vocab::UpgradeSlot(n) : name);
+        const std::string empty = obj + ".XModIsEmpty" + i;
+        if (GameUI::FlashAvailable(panel, empty) && GameUI::FlashInt(panel, empty) == 0) {
+            const std::string info = FlashText(panel, obj + ".XModInfo" + i);
+            AddState(slot, info.substr(0, info.find('\n')));
+            slot.OnTooltip = Speak(info);
+        } else {
+            AddState(slot, Vocab::UpgradeSlotEmpty);
+        }
+        if (canOpen) {
+            slot.OnActivate = [panel, n]() {
+                gOpenSlot = {n > 1 ? n : 0, GetTickCount64() + 3000};
+                GameUI::FlashInvoke(panel, "Mod1OnPress");
+            };
+        } else {
+            AddState(slot, Vocab::Unavailable);
+        }
+        b.AddItem(ControlId::Structural("inv/equipped/slot" + i), std::move(slot));
+    }
+    b.EndRow();
 }
 
 int SlotCount(void* panel, int mode)
@@ -402,7 +474,11 @@ void AddButtons(GraphBuilder& b, void* panel, int mode)
         AddButton(b, key, std::move(vt));
     };
     if (mode == kModeEquipment) {
-        action("upgrades", "modsBtn", kSrUpgrades, "upgradesOnPress");
+        // Not the button's own upgradesOnPress: its ShowMods() has no slot index, so SelectIcon
+        // sends SetXModsSlot "undefined" (slot 0: the handler lists every upgrade of every type)
+        // and EquipXMod then sends slot "undefined" too, so installing does nothing. Mod1OnPress
+        // (the equipped card's first upgrade icon) is ShowMods(1): the first upgrade slot.
+        action("upgrades", "modsBtn", kSrUpgrades, "Mod1OnPress");
         action("equip", "equipBtn", kSrEquip, "equipOnPress");
     } else {
         action("uninstall", "uninstallBtn", kSrUninstall, "uninstallOnPress");
@@ -488,6 +564,22 @@ std::unique_ptr<GraphRender> BuildInventory()
         } else if (active == gSalvage.index && GameList::St().expectKey.empty()) {
             gSalvage = {};
             GameUI::FlashInvoke(panel, "salvageOnPress");
+        }
+    }
+
+    // An upgrade slot opened from the equipped item: Upgrades came up on slot 1; click the slot's
+    // tab (SelectIcon: SetXModsSlot n, the InvXModSlotChange sound) once ShowMods' frame script is
+    // done (it deletes ArrowSwitch.onEnterFrame after InitializeXMods, which resets the handler
+    // to slot 1, and its own SelectIcon).
+    if (gOpenSlot.slot > 0) {
+        if (GetTickCount64() > gOpenSlot.until) {
+            LOG_WARN("Inventory: upgrade slot %d never came up", gOpenSlot.slot);
+            gOpenSlot = {};
+        } else if (mode == kModeUpgrades && !GameUI::FlashAvailable(panel, "ArrowSwitch.onEnterFrame")
+            && SlotCount(panel, mode) >= gOpenSlot.slot) {
+            if (slot != gOpenSlot.slot)
+                GameUI::FlashInvoke(panel, kSlots + std::to_string(gOpenSlot.slot) + ".onPress");
+            gOpenSlot = {};
         }
     }
 

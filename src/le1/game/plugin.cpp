@@ -144,6 +144,7 @@ void ProcessInternal_hook(UObject* Context, FFrame* Stack, void* Result);
 #include "cinematic_text_impl.inl"
 #include "audio_description_impl.inl"
 #include "combat_impl.inl"
+#include "inventory_impl.inl"
 #include "command_impl.inl"
 #include "mod_settings_impl.inl"
 #include "game/loading_impl.inl"
