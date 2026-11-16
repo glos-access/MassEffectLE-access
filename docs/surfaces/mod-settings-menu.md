@@ -141,11 +141,11 @@ sighted helpers see our settings in the same place as other mods'.
    `SliderMods01`, count 1 (`MasterItemsList[7].length`, the button offsets follow it).
 3. Done: pause wheel off-ring button `PC_ModSettings` → `modSettingsPress` (hidden in vanilla).
 4. Done: `kModSettingsRecipe` (`recipes/ingame_menu.cpp`), probed right after the splash.
-5. Done: settings registry (`src/settings.{h,cpp}`: `Settings::Id`, one `kDefs` row +
+5. Done: settings registry (`src/le1/settings.{h,cpp}`: `Settings::Id`, one `kDefs` row +
    one `Vocab::Setting` label/description each, atomic in-memory values, `Set`/`Step`/`ValueText`,
    `OnChange` listeners). Every reader migrated and live: combat/command read per tick, AD per
    mix buffer, skill game per game, sound-cue volume through a listener.
-6. MSM injection (option 1 above) — `src/game/mod_settings{.h,_impl.inl}`, not yet verified
+6. MSM injection (option 1 above) — `src/le1/game/mod_settings{.h,_impl.inl}`, not yet verified
    in game. Root gets an "LE1Access" entry (`sCenterText`, `sortPriority` 1000 = last,
    `SubmenuClass` = the plain `ModSettingsMenu.ModSettingsSubmenu`; the instance the menu creates is
    ours, known by pointer); our submenu lists every `Settings::Id` (left = label, right =

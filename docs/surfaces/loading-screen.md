@@ -1,6 +1,6 @@
 # Loading screen
 
-Code: `src/game/loading_impl.inl` (in the SDK translation unit, hooked from `plugin.cpp`).
+Code: `src/engine/game/loading_impl.inl` (in the SDK translation unit, hooked from `plugin.cpp`).
 
 ## What a sighted player sees
 

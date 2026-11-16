@@ -1,6 +1,6 @@
 # Pause menu (Esc) and save / load
 
-Recipes: `src/navigator/recipes/ingame_menu.cpp` (`kPauseMenuRecipe`, `kSaveLoadRecipe`).
+Recipes: `src/le1/navigator/recipes/ingame_menu.cpp` (`kPauseMenuRecipe`, `kSaveLoadRecipe`).
 
 ## Pause menu — browser wheel
 

@@ -1,8 +1,8 @@
 # Cure mixing (Noveria, Rift Station quarantine lab)
 
 Quest "Make a Cure" (journal TLK 155865, map note 170311 "Create a Cure", `mapj_infection_lab`).
-Code: `World::RiftCurePuzzle` / `TuneCurePuzzle` (`src/game/world_impl.inl`), `PollCure` /
-`CureTick` (`src/hud_feed.cpp`).
+Code: `World::RiftCurePuzzle` / `TuneCurePuzzle` (`src/engine/game/world_impl.inl`), `PollCure` /
+`CureTick` (`src/le1/hud_feed.cpp`).
 
 ## Game side
 

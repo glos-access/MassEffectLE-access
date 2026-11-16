@@ -27,7 +27,7 @@ endif()
 option(LE1ACCESS_TRACE_EVENTS
     "Log every distinct UFunction that passes through ProcessEvent (research builds)" ON)
 option(LE1ACCESS_DEVSERVER
-    "Build the loopback dev harness (src/dev, docs/dev-harness.md); still needs the runtime marker file" OFF)
+    "Build the loopback dev harness (src/engine/dev, src/common/dev, docs/dev-harness.md); still needs the runtime marker file" OFF)
 option(LE1ACCESS_BUILD_TESTS "Build the Graph kernel conformance tests" ON)
 
 # ---- MSVC runtime, pinned before any dependency configures --------------------------------------
@@ -75,10 +75,25 @@ add_subdirectory(third_party/prism EXCLUDE_FROM_ALL)
 # ---- LEASIMods (LE1 SDK + shared ASI helpers) ---------------------------------------------------
 #
 # Header-only, and NOT include-guard-safe across translation units: Common.h and the generated
-# SDK define non-inline functions in headers. Exactly ONE TU may include them — src/game/plugin.cpp.
+# SDK define non-inline functions in headers. Exactly ONE TU may include them — src/le1/game/plugin.cpp.
 # Everything else reaches the game through that TU's own small interface.
 set(LEASIMODS_DIR "${CMAKE_SOURCE_DIR}/third_party/LEASIMods")
 set(LE1_SDK_DIR "${LEASIMODS_DIR}/LE1-ASI-Plugins/LE1-SDK")
+
+# ---- source layout ------------------------------------------------------------------------------
+#
+#   src/common/  no game or engine content (Graph kernel, navigator, speech, sfx, input, scanner core)
+#   src/engine/  the UE3/LE layer, the same source for every LE game but built against its own SDK
+#   src/le1/     Mass Effect 1 content (recipes, combat, galaxy, Mako, HUD feed, vocab, settings)
+#   src/launcher/  LELAccess, the LE launcher plugin (shared by all three games)
+#
+# Each game target puts common, engine and its own game folder on the include path, and includes are
+# written relative to those roots ("navigator/recipe.h", "game/world.h"), so a per-game header such as
+# "vocab.h" or "navigator/recipes.h" resolves to that game's copy.
+set(LE1_INCLUDE_ROOTS
+    "${CMAKE_SOURCE_DIR}/src/common"
+    "${CMAKE_SOURCE_DIR}/src/engine"
+    "${CMAKE_SOURCE_DIR}/src/le1")
 
 # ---- the plugin: stub + core --------------------------------------------------------------------
 #
@@ -87,8 +102,8 @@ set(LE1_SDK_DIR "${LEASIMODS_DIR}/LE1-ASI-Plugins/LE1-SDK")
 # LE1Access.core.dll (target LE1Access, everything else), which it can swap for a rebuilt one while
 # the game runs. The core is a .dll, never .asi, so the proxy does not load it on its own.
 
-add_library(LE1AccessStub SHARED src/stub/stub.cpp)
-target_include_directories(LE1AccessStub PRIVATE "${CMAKE_SOURCE_DIR}/src")
+add_library(LE1AccessStub SHARED src/engine/stub/stub.cpp)
+target_include_directories(LE1AccessStub PRIVATE ${LE1_INCLUDE_ROOTS})
 target_compile_definitions(LE1AccessStub PRIVATE
     UNICODE _UNICODE
     WIN32_LEAN_AND_MEAN NOMINMAX
@@ -107,51 +122,54 @@ set_target_properties(LE1AccessStub PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 add_library(LE1Access SHARED
-    src/game/plugin.cpp
-    src/log.cpp
-    src/speech.cpp
-    src/input_arbiter.cpp
-    src/subtitles.cpp
-    src/ad_player.cpp
-    src/sfx.cpp
-    src/settings.cpp
-    src/mod_keys.cpp
-    src/miniaudio_impl.c
-    src/crash_log.cpp
-    src/navigator/navigator.cpp
-    src/navigator/recipes/shell.cpp
-    src/navigator/recipes/options.cpp
-    src/navigator/recipes/new_character.cpp
-    src/navigator/recipes/conversation.cpp
-    src/navigator/recipes/ingame_menu.cpp
-    src/navigator/recipes/skill_game.cpp
-    src/navigator/recipes/squad_command.cpp
-    src/navigator/recipes/party_select.cpp
-    src/navigator/recipes/character_record.cpp
-    src/navigator/recipes/inventory.cpp
-    src/navigator/recipes/shop.cpp
-    src/navigator/recipes/galaxy.cpp
-    src/navigator/recipes/area_map.cpp
-    src/navigator/recipes/achievements.cpp
-    src/navigator/recipes/credits.cpp
-    src/galaxy/galaxy_map.cpp
-    src/scanner/scanner.cpp
-    src/scanner/autowalk.cpp
-    src/scanner/autodrive.cpp
-    src/scanner/drivegrid.cpp
-    src/scanner/navgrid.cpp
-    src/hud_feed.cpp
+    # common
+    src/common/log.cpp
+    src/common/speech.cpp
+    src/common/input_arbiter.cpp
+    src/common/ad_player.cpp
+    src/common/sfx.cpp
+    src/common/miniaudio_impl.c
+    src/common/crash_log.cpp
+    src/common/navigator/navigator.cpp
+    src/common/scanner/scanner.cpp
+    src/common/scanner/autowalk.cpp
+    src/common/scanner/drivegrid.cpp
+    src/common/scanner/navgrid.cpp
     # Graph A11y Kernel — engine-neutral, STL-only (copied from X2Access; spec in
     # E:/Games/modding/WH40KRTAccess/docs/graph-a11y-spec.md). tests/ compiles it standalone.
-    src/Graph/GraphBuilder.cpp
-    src/Graph/GraphSheet.cpp
-    src/Graph/KeyGraph.cpp
-    src/Graph/GraphAnnouncer.cpp
+    src/common/Graph/GraphBuilder.cpp
+    src/common/Graph/GraphSheet.cpp
+    src/common/Graph/KeyGraph.cpp
+    src/common/Graph/GraphAnnouncer.cpp
+    # engine (the SDK TU, le1/game/plugin.cpp, #includes engine/game/*_impl.inl)
+    src/engine/subtitles.cpp
+    # le1
+    src/le1/game/plugin.cpp
+    src/le1/settings.cpp
+    src/le1/mod_keys.cpp
+    src/le1/hud_feed.cpp
+    src/le1/galaxy/galaxy_map.cpp
+    src/le1/scanner/autodrive.cpp
+    src/le1/navigator/recipes/shell.cpp
+    src/le1/navigator/recipes/options.cpp
+    src/le1/navigator/recipes/new_character.cpp
+    src/le1/navigator/recipes/conversation.cpp
+    src/le1/navigator/recipes/ingame_menu.cpp
+    src/le1/navigator/recipes/skill_game.cpp
+    src/le1/navigator/recipes/squad_command.cpp
+    src/le1/navigator/recipes/party_select.cpp
+    src/le1/navigator/recipes/character_record.cpp
+    src/le1/navigator/recipes/inventory.cpp
+    src/le1/navigator/recipes/shop.cpp
+    src/le1/navigator/recipes/galaxy.cpp
+    src/le1/navigator/recipes/area_map.cpp
+    src/le1/navigator/recipes/achievements.cpp
+    src/le1/navigator/recipes/credits.cpp
 )
 
-target_include_directories(LE1Access PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_include_directories(LE1Access PRIVATE ${LE1_INCLUDE_ROOTS})
 # miniaudio (github.com/mackron/miniaudio, MIT-0 / public domain), pinned to 0.11.26: Sfx's engine,
-# compiled once in src/miniaudio_impl.c.
+# compiled once in src/common/miniaudio_impl.c.
 target_include_directories(LE1Access PRIVATE "${CMAKE_SOURCE_DIR}/third_party/miniaudio")
 
 target_compile_definitions(LE1Access PRIVATE
@@ -169,7 +187,7 @@ endif()
 
 # Dev harness: off in release trees, so a shipped .asi holds no socket code at all.
 if(LE1ACCESS_DEVSERVER)
-    target_sources(LE1Access PRIVATE src/dev/dev_server.cpp src/dev/screen_capture.cpp src/dev/recorder.cpp)
+    target_sources(LE1Access PRIVATE src/engine/dev/dev_server.cpp src/common/dev/screen_capture.cpp src/common/dev/recorder.cpp)
     target_compile_definitions(LE1Access PRIVATE LE1ACCESS_DEVSERVER)
     target_link_libraries(LE1Access PRIVATE ws2_32 d3d11 dxgi gdiplus mmdevapi)
 endif()
@@ -185,12 +203,12 @@ if(MSVC)
     # in the other TUs where the full warning set applies.
     # /Zc:preprocessor- because Common.h's writeln/errorln macros are called with no variadic
     # arguments (`writeMsg(L"\n")`) and rely on the legacy preprocessor eating the trailing comma.
-    set_source_files_properties(src/game/plugin.cpp PROPERTIES
+    set_source_files_properties(src/le1/game/plugin.cpp PROPERTIES
         COMPILE_FLAGS "/bigobj /permissive /w /Zc:preprocessor-")
 
     # prism.h declares (1ULL << 63) in an unscoped enum: C4309. Vendored unmodified; speech.cpp is
     # the only TU including it.
-    set_source_files_properties(src/speech.cpp PROPERTIES COMPILE_FLAGS "/wd4309")
+    set_source_files_properties(src/common/speech.cpp PROPERTIES COMPILE_FLAGS "/wd4309")
 
     # Symbols in every config: a Release .asi without a PDB is a crash dump nobody can read.
     # /DEBUG flips the linker to /OPT:NOREF,NOICF, so restore them outside Debug.
@@ -220,10 +238,10 @@ add_library(LELAccess SHARED
     src/launcher/plugin.cpp
     src/launcher/gfx.cpp
     src/launcher/launcher_ui.cpp
-    src/log.cpp
-    src/speech.cpp
+    src/common/log.cpp
+    src/common/speech.cpp
 )
-target_include_directories(LELAccess PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_include_directories(LELAccess PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/src/common")
 target_compile_definitions(LELAccess PRIVATE
     UNICODE _UNICODE
     WIN32_LEAN_AND_MEAN NOMINMAX

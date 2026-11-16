@@ -1,6 +1,6 @@
 # Journal
 
-Recipe: `src/navigator/recipes/ingame_menu.cpp` (`kJournalRecipe`). Verified live 2026-11-13 (Eden
+Recipe: `src/le1/navigator/recipes/ingame_menu.cpp` (`kJournalRecipe`). Verified live 2026-11-13 (Eden
 Prime, Russian game text).
 
 - Opened from the pause wheel (`lstPages[4]`, TLK 126261) or the Journal key → panel tag `Journal`,

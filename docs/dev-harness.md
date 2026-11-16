@@ -1,8 +1,8 @@
 # Dev harness — the loopback server and how to drive it
 
 Loopback HTTP server for observing and driving the live game, sibling of the XCOM2 (8774),
-RTAccess (8772) and CyberAccess (8773) harnesses; this one owns **8775**. Source: `src/dev/`
-(server, screenshot) and `src/game/dev_host_impl.inl` (the engine half, compiled into the SDK
+RTAccess (8772) and CyberAccess (8773) harnesses; this one owns **8775**. Source: `src/engine/dev/` + `src/common/dev/`
+(server, screenshot) and `src/engine/game/dev_host_impl.inl` (the engine half, compiled into the SDK
 translation unit).
 
 **Double-gated.** Compile: `-DLE1ACCESS_DEVSERVER=ON` (the justfile's `devserver` variable, ON for
@@ -53,7 +53,7 @@ testing in it. Ask first.
 | `/input?keys=Down,Enter[&mode=graph\|game][&hold=&gap=]` | off / game | default: SendInput scancodes to the raised game window (drives everything; UE3 reads Raw Input). `mode=graph`: straight into our claims (drives only the graph UI, says claimed / not claimed). `mode=game`: the game's original window procedure, below our claims, works backgrounded (bare keys only) |
 | `/mute?on=1\|0` | off | mute the mod's own speech (capture must not record it) |
 | `/screenshot[?path=&foreground=0&output=N]` | off | PNG of the game's monitor via DXGI Desktop Duplication |
-| `/record?out=<base>[&ffmpeg=&fps=30&vargs=]` | off | start the cutscene recorder (`src/dev/recorder.h`); the file name always gets the `me1le_` prefix: game frames from the `Present` hook → ffmpeg (`<base>.mkv`, H.264 lossless yuv420p), game-only audio via process loopback (`<base>.wav`), marks (`<base>.marks.tsv`). Mutes the mod's speech until stop; hides the subtitle line every frame (the player's option is never touched); every line the mod would have spoken becomes a `say …` mark. While recording, every `/trace` hit is also written as a mark |
+| `/record?out=<base>[&ffmpeg=&fps=30&vargs=]` | off | start the cutscene recorder (`src/common/dev/recorder.h`); the file name always gets the `me1le_` prefix: game frames from the `Present` hook → ffmpeg (`<base>.mkv`, H.264 lossless yuv420p), game-only audio via process loopback (`<base>.wav`), marks (`<base>.marks.tsv`). Mutes the mod's speech until stop; hides the subtitle line every frame (the player's option is never touched); every line the mod would have spoken becomes a `say …` mark. While recording, every `/trace` hit is also written as a mark |
 | `/option?id=N[&set=V]` | game | read / set (in memory) a `BioGamerProfile` option; 5 = subtitles |
 | `/record?mark=T` / `?stop=1` / bare | off | add a mark / stop (waits for ffmpeg, returns the summary, also saved as `<base>.txt`) / status counters |
 

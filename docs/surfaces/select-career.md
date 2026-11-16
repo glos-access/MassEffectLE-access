@@ -1,6 +1,6 @@
 # Select Career (replay a finished character)
 
-Recipe: `kSelectCareerRecipe` in `src/navigator/recipes/ingame_menu.cpp` (beside save/load, whose
+Recipe: `kSelectCareerRecipe` in `src/le1/navigator/recipes/ingame_menu.cpp` (beside save/load, whose
 career view shares the right pane). Opened from the character creator's "use an existing career"
 choice (`SelectPreviousChar`, event 10 in new-character.md), which removes the creator panel.
 

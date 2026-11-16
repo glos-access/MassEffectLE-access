@@ -2,8 +2,8 @@
 
 `GameMode_Command` (`SFXGameModeCommand`): the paused tactical pad of the PC HUD, used to queue
 powers and weapon switches for Shepard and the squad. In the movie it is `GUI_SF_HUD.PC_ME_HUD`
-with `HUDMode` 4; the handler is `BioSFHandler_PCHUD`. Code: `src/game/command_impl.inl` (toggle
-and targeting) and `src/navigator/recipes/squad_command.cpp` (the menu).
+with `HUDMode` 4; the handler is `BioSFHandler_PCHUD`. Code: `src/le1/game/command_impl.inl` (toggle
+and targeting) and `src/le1/navigator/recipes/squad_command.cpp` (the menu).
 
 ## Vanilla
 

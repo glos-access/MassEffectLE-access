@@ -10,10 +10,10 @@ Per uploaded clip the service returns:
 `--import` stores them as audio-description/<clip>.txt and <clip>.m4a with the spans the mod
 covers itself (CUTS) already taken out: the service describes on-screen text from the picture
 ("Russian text on black: ..."), while the mod reads that text from the game in the game's language
-(src/game/cinematic_text_impl.inl). Those script lines are dropped and that audio is silenced (the
+(src/le1/game/cinematic_text_impl.inl). Those script lines are dropped and that audio is silenced (the
 clip keeps its length, so its times stay the clip's times). The service's originals are not kept.
 
-`--dest` builds 16-bit 48 kHz mono WAV, <dest>/LE1Access/AD/<clip>.wav, loaded by src/ad_player.cpp.
+`--dest` builds 16-bit 48 kHz mono WAV, <dest>/LE1Access/AD/<clip>.wav, loaded by src/common/ad_player.cpp.
 
     python tools/build_ad.py --import "%USERPROFILE%/Downloads"   # take the service's files
     python tools/build_ad.py --dest "<game>/Game/ME1/Binaries/Win64/ASI"

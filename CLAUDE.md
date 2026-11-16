@@ -36,43 +36,57 @@ If a header-only edit doesn't rebuild (Ninja `-t deps` shows `#deps 0`), use
 
 ## Architecture
 
+**Source layout.**
+- `src/common/`: no game or engine content (Graph, navigator, speech, sfx, input, scanner core,
+  recorder).
+- `src/engine/`: the UE3/LE layer (stub, `game_ui`, `fields`, `world`, reflection, dev server). It is
+  the same source for every LE game, compiled against that game's SDK.
+- `src/le1/`: ME1 content (the SDK TU `plugin.cpp`, recipes, combat, galaxy, Mako, HUD feed, `vocab.h`,
+  settings, mod keys).
+- `src/launcher/`: LELAccess.
+
+Each game target puts `common`, `engine` and its game folder on the include path, and includes are
+root-relative (`"navigator/recipe.h"`, `"game/world.h"`, never `../`). So a per-game header (`vocab.h`,
+`settings.h`, `navigator/recipes.h`) resolves to that game's copy. New ME1-only code goes in
+`src/le1/`; see `docs/me2-port.md` for the remaining seams.
+
 **Three modules** (`CMakeLists.txt`):
-- `LE1Access.asi` (target `LE1AccessStub`, `src/stub/`) — what the proxy loads. No mod logic: owns
+- `LE1Access.asi` (target `LE1AccessStub`, `src/engine/stub/`) — what the proxy loads. No mod logic: owns
   the `ProcessEvent`/`ProcessInternal` hooks and loads/hot-swaps the core. Contract is
-  `src/stub/stub_api.h` (bump `Stub::kApiVersion` on shape changes; a stub change needs a game
+  `src/engine/stub/stub_api.h` (bump `Stub::kApiVersion` on shape changes; a stub change needs a game
   restart). State that must survive a reload goes in `Stub::Persist`.
 - `LE1Access.core.dll` (target `LE1Access`) — the mod. Exports `le1a_core_start`/`le1a_core_stop`.
   **Rule:** every new hook, callback, window-proc subclass or thread needs teardown in
   `le1a_core_stop`; anything the game calls outside `ProcessEvent` holds a `CoreCalls::Scope`
-  (`src/core_calls.h`). Details: `docs/hot-reload.md`.
+  (`src/common/core_calls.h`). Details: `docs/hot-reload.md`.
 - `LELAccess.asi` (`src/launcher/`) — the launcher is a standalone Scaleform GFx app; no LE SDK.
 
 **The single SDK translation unit.** The LEASIMods/SDK headers define non-inline functions, so
-only `src/game/plugin.cpp` may include them (compiled `/permissive /w /bigobj`). Engine-facing code
-lives in `src/game/*_impl.inl` files that `plugin.cpp` `#include`s after the SDK; everything else
+only `src/le1/game/plugin.cpp` may include them (compiled `/permissive /w /bigobj`). Engine-facing code
+lives in `src/engine/game/*_impl.inl` (and per-game `src/le1/game/*_impl.inl`) files that `plugin.cpp` `#include`s after the SDK; everything else
 sees the game only through SDK-free interfaces with opaque pointers and STL types
-(`src/game/game_ui.h`, `world.h`, `command.h`). `plugin.cpp` resets `#pragma pack()` after the SDK
+(`src/engine/game/game_ui.h`, `world.h`, `command.h`). `plugin.cpp` resets `#pragma pack()` after the SDK
 headers — keep that, or our structs get different layouts across TUs.
 
 **Don't trust the SDK's compiled layout.** Its generator packs with `pack(4)`, so ~600 fields
 (FQuat-holding structs such as `ASVehicle::VState` and everything after it, many `*_Parms` with an
 FName after a byte) compile to a different offset than the game uses. Call functions by name
 (`GameUI::Call`) rather than reading fields where you can; read fields of a mis-laid-out type through
-`FIELD_GET` / `FIELD_PTR` / `FIELD_BOOL` (`src/game/fields_impl.inl`, resolved from live reflection);
+`FIELD_GET` / `FIELD_PTR` / `FIELD_BOOL` (`src/engine/game/fields_impl.inl`, resolved from live reflection);
 never pass a mis-laid-out `*_Parms` to the game; run `just sdk-audit` after touching a new SDK type.
 
 **Threading.** `GameViewportClient.Tick` (seen in the `ProcessEvent` hook) is the once-per-frame
 pump on the game thread; anything that calls ProcessEvent or reads panels must run there. GameUI
-handles are valid for one tick only. The input arbiter (`src/input_arbiter.*`) subclasses the
+handles are valid for one tick only. The input arbiter (`src/common/input_arbiter.*`) subclasses the
 window procedure, swallows *claimed* chords at message time and runs handlers later on the tick.
 
-**Graph kernel (`src/Graph/`).** Engine-neutral menu/navigation core shared with the author's other
+**Graph kernel (`src/common/Graph/`).** Engine-neutral menu/navigation core shared with the author's other
 accessibility mods (XCOM2/X2Access, CyberAccess, RTAccess; spec in
 `E:/Games/modding/WH40KRTAccess/docs/graph-a11y-spec.md`). STL-only by contract: no SDK, engine or
 Windows headers. `tests/` compiles it standalone and `tests/CheckKernelIncludes.cmake` enforces an
 allowlist of STL headers.
 
-**Navigator + recipes (`src/navigator/`).** The navigator probes for the topmost ready screen,
+**Navigator + recipes (`src/common/navigator/`, recipes in `src/le1/navigator/recipes/`).** The navigator probes for the topmost ready screen,
 attaches one `Recipe` (`recipe.h`) at a time, builds a graph from it every poll (immediate mode,
 never cache widget reads) and owns all speech for graph screens. Each recipe maps one Scaleform
 `BioSFPanel` + its `BioSFHandler_*` script object. Adding a recipe: define it in its family TU
@@ -85,7 +99,7 @@ in `docs/surfaces/<screen>.md`.
 from `audio-description/`, pipeline in `docs/cutscene-capture.md` and `tools/*.py`), `scanner/`
 (object scanner, nav grid, auto-walk), `settings.h` (`LE1Access.ini`, defaults written on first
 read), `vocab.h` (every English string the mod itself says — the game's own TLK labels supply the
-localized content), `src/dev/` (dev server, screenshot, cutscene recorder; compiled only with
+localized content), `src/engine/dev/` (dev server) + `src/common/dev/` (screenshot, cutscene recorder; compiled only with
 `LE1ACCESS_DEVSERVER`).
 
 ## Design rules for UI work
@@ -94,7 +108,7 @@ localized content), `src/dev/` (dev server, screenshot, cutscene recorder; compi
   description). Don't hand keys back to the game and follow its cursor.
 - Keep vanilla feedback: act by calling the movie's own entry points / click handlers, or replay
   keys with `InputArbiter::InjectKey` (held one frame) via `GameList` in
-  `src/navigator/recipes/flash_util.h`, so move/edge (`guierror`)/select sounds still play. Route
+  `src/common/navigator/recipes/flash_util.h`, so move/edge (`guierror`)/select sounds still play. Route
   edges through `Recipe::OnEdge`.
 - Screen parity: expose exactly what a sighted player sees — read all on-screen text, but never
   data the game doesn't display.

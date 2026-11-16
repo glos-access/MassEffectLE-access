@@ -1,6 +1,6 @@
 # Achievements
 
-Recipe: `src/navigator/recipes/achievements.cpp`. Opened from the main menu (its Achievements
+Recipe: `src/le1/navigator/recipes/achievements.cpp`. Opened from the main menu (its Achievements
 entry); closing re-creates the main menu panel with `nSelectedEntry = MM_ENTRY_ACHIEVEMENTS`.
 
 ## Movie and handler

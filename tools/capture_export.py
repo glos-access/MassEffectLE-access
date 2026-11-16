@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn a recorder capture into the .mov the audio-description service accepts.
 
-The in-game recorder (src/dev/recorder.h, /record on the dev harness) writes, per recording:
+The in-game recorder (src/common/dev/recorder.h, /record on the dev harness) writes, per recording:
     <base>.mkv        H.264 lossless yuv420p, constant frame rate, starts at t0
     <base>.wav        the game's own sound (process loopback), 48 kHz float, starts at t0
     <base>.marks.tsv  seconds since t0 <TAB> text
@@ -20,7 +20,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-PREFIX = "me1le_"  # src/dev/recorder.h kFilePrefix
+PREFIX = "me1le_"  # src/common/dev/recorder.h kFilePrefix
 
 
 def read_marks(path):

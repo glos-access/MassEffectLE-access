@@ -13,7 +13,7 @@ writes it into the Ghidra database (`/MassEffect1.exe` in the project, the decry
    ```
    curl "http://127.0.0.1:8775/reflect?out=C:/modding/MassEffectLE-access/reference/ghidra"
    ```
-   This writes `natives.tsv` and `types.tsv` (formats in `src/game/reflection_dump_impl.inl`).
+   This writes `natives.tsv` and `types.tsv` (formats in `src/engine/game/reflection_dump_impl.inl`).
 3. Copy `Le1ReflectionApply.java` to `%USERPROFILE%\ghidra_scripts\` and run it on `/MassEffect1.exe`.
    You can use the Script Manager or the Ghidra MCP `run_script`. Arguments, all optional:
    `in=<dir>`, `types=false`, `natives=false`.
@@ -47,4 +47,4 @@ name, and data types are replaced in place.
 - **A queued power's target** is fixed when the power is queued, not when the command mode
   closes. `SquadOrderUsePower`'s implementation (0x140c78290) reads `GetPlayerViewPoint`, traces
   along the view to the power's range, and records an attack order on the actor hit, or a
-  location order on the spot. See `src/game/command_impl.inl`.
+  location order on the spot. See `src/le1/game/command_impl.inl`.

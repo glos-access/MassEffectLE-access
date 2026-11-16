@@ -30,10 +30,10 @@ same Kismet), incoming transmissions on cluster/system/planet transitions (Hacke
 
 ## Implementation (2026-11-14, built, not yet tested live)
 
-- `src/game/galaxy.h` / `galaxy_impl.inl`: camera state, the level's objects (name, markers from
+- `src/le1/game/galaxy.h` / `galaxy_impl.inl`: camera state, the level's objects (name, markers from
   the movie's visible tags, plane position), crosshair move (`Actor.SetLocation`), relay route
   hops (visible `m_pDynamicClusterPath` lines), click = movie `selectHighlightedGalaxy`.
-- `src/galaxy/galaxy_map.cpp`: the keys below; every hover change (ours or the mouse's) is spoken
+- `src/le1/galaxy/galaxy_map.cpp`: the keys below; every hover change (ours or the mouse's) is spoken
   one tick later; the level title + object count on each settled zoom.
 - `recipes/galaxy.cpp`: planet panel recipe (title, description, action `landOnPress`, Back
   `backOnPress` labelled with TLK 136914).

@@ -138,7 +138,7 @@ Keys the game never binds on PC (free for the mod): `[ ] ; ' , . / \`, `B K L N`
 
 ## Implementation
 
-### Subtitle reader — `src/subtitles.cpp` (built 2026-11-12, not yet tested in game)
+### Subtitle reader — `src/engine/subtitles.cpp` (built 2026-11-12, not yet tested in game)
 
 - `GameUI::CurrentSubtitle()` reads `MassEffectGuiManager.oBioWorldInfo.m_Subtitles` (the manager
   nulls `oBioWorldInfo` in `GameSessionEnded`, so it is current or null).
@@ -154,7 +154,7 @@ Keys the game never binds on PC (free for the mod): `[ ] ; ' , . / \`, `B K L N`
 - Does `m_sSubtitle` stay set while the subtitles option is off (or does the reader go silent)?
 - The loading screen (render mode 5) uses the same field: is it tips text worth reading?
 
-### Reply wheel — `src/navigator/recipes/conversation.cpp` (built 2026-11-12, not yet tested in game)
+### Reply wheel — `src/le1/navigator/recipes/conversation.cpp` (built 2026-11-12, not yet tested in game)
 
 - Probe: the Conversation panel is live (visible, input-enabled), is the focus panel or has no other
   modal panel over it, and `ConversationWheel._visible`. Attaches without interrupting (the NPC's subtitle

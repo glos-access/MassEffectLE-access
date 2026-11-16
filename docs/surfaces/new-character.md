@@ -200,7 +200,7 @@ calling `keyListener.onKeyDown` with no args would read a stale `Key.getCode()`.
 4. Whether the summary confirmation box is the standard `BioSFHandler_MessageBox` focus panel (expected yes).
 5. Database intro: can Enter skip it, or is `DatabaseConnect` the only skip (key listener is disabled)?
 
-## Implementation (src/navigator/recipes/new_character.cpp)
+## Implementation (src/le1/navigator/recipes/new_character.cpp)
 
 Same `GameList` scheme as options.md: graph-owned keys, each move/adjust/Enter replayed to the movie as the
 key itself, so `moveSelector` + `setBottomText` + class pick + 3D model all run vanilla. Rows read

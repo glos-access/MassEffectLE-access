@@ -1,6 +1,6 @@
 # Codex
 
-Recipe: `src/navigator/recipes/ingame_menu.cpp` (`kCodexRecipe`). Verified live 2026-11-14 (first version).
+Recipe: `src/le1/navigator/recipes/ingame_menu.cpp` (`kCodexRecipe`). Verified live 2026-11-14 (first version).
 
 - Opened from the pause wheel (`lstPages[5]`, TLK 126260) or the Codex key (`PC_ShowCodex`) → panel
   tag `Codex`, handler `SFXGame.BioSFHandler_DataCodex` (id 16, mostly native), movie

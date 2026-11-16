@@ -1,6 +1,6 @@
 # Skill game (decryption / electronics bypass)
 
-Recipes: `src/navigator/recipes/skill_game.cpp` (`kSkillGameRecipe`, `kSkillGameResultRecipe`).
+Recipes: `src/le1/navigator/recipes/skill_game.cpp` (`kSkillGameRecipe`, `kSkillGameResultRecipe`).
 
 - Opened by using a locked container / door / console (`BioSeqAct_SkillGame`, or an
   `BioArtPlaceable`'s use) → panel tag `SkillGame`, handler `SFXGame.BioSkillGame_PCHandler`
@@ -64,7 +64,7 @@ tables after the press), written absolutely from the script's vanilla values:
 
 ## Audio radar
 
-Every frame while playing (`SkillGameTick`, `src/navigator/recipes/skill_game.cpp`), through
+Every frame while playing (`SkillGameTick`, `src/le1/navigator/recipes/skill_game.cpp`), through
 `Sfx` tones. Positions come from the movie: `nCurrentDistanceIndex`, `nCurrentPlayerAngle`,
 `decryptWindow.decryptMC.Block<ring>-<slot>.nCurrentAngle` / `.nCurrentAngleVelocity` (rad per
 movie frame, 30 fps), `StaticBlock<ring>-<n>.nCurrentAngle`. Ring radii 78/109/144/180; contact

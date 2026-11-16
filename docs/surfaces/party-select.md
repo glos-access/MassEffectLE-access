@@ -1,6 +1,6 @@
 # Squad selection
 
-Recipe: `src/navigator/recipes/party_select.cpp` (`kPartySelectRecipe`).
+Recipe: `src/le1/navigator/recipes/party_select.cpp` (`kPartySelectRecipe`).
 
 - Opened before a mission (`BioSeqAct_ShowPartySelectionGUI`) → panel tag `PartySelect`, handler
   `SFXGame.BioSFHandler_PCPartySelection` (extends `BioSFHandler_PartySelection`, id 13), movie

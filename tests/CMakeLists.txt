@@ -1,4 +1,4 @@
-# Graph kernel conformance suite (copied from X2Access). Compiles src/Graph/** STANDALONE — no
+# Graph kernel conformance suite (copied from X2Access). Compiles src/common/Graph/** STANDALONE — no
 # game SDK, Prism, or Windows include paths or links — which is what enforces the kernel/host
 # boundary (graph-a11y spec §0). Needs no game to run: `just test`.
 add_executable(GraphTests
@@ -9,14 +9,14 @@ add_executable(GraphTests
     graph/GraphAnnouncerTests.cpp
     graph/FlyoutTests.cpp
     graph/GraphSheetTests.cpp
-    ${CMAKE_SOURCE_DIR}/src/Graph/GraphBuilder.cpp
-    ${CMAKE_SOURCE_DIR}/src/Graph/GraphSheet.cpp
-    ${CMAKE_SOURCE_DIR}/src/Graph/KeyGraph.cpp
-    ${CMAKE_SOURCE_DIR}/src/Graph/GraphAnnouncer.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/Graph/GraphBuilder.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/Graph/GraphSheet.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/Graph/KeyGraph.cpp
+    ${CMAKE_SOURCE_DIR}/src/common/Graph/GraphAnnouncer.cpp
 )
 
 target_include_directories(GraphTests PRIVATE
-    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/common
     ${CMAKE_CURRENT_SOURCE_DIR}/graph
 )
 
@@ -31,5 +31,5 @@ add_test(NAME GraphTests COMMAND GraphTests)
 # the includes instead of compiling them; it needs no game, no SDK and no compiler.
 add_test(NAME GraphKernelBoundary
     COMMAND ${CMAKE_COMMAND}
-        -DKERNEL_DIR=${CMAKE_SOURCE_DIR}/src/Graph
+        -DKERNEL_DIR=${CMAKE_SOURCE_DIR}/src/common/Graph
         -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckKernelIncludes.cmake)

@@ -1,6 +1,6 @@
 # Death screen (game over)
 
-Recipe: `src/navigator/recipes/shell.cpp` (`kGameOverRecipe`).
+Recipe: `src/le1/navigator/recipes/shell.cpp` (`kGameOverRecipe`).
 
 - Shepard dies → `MassEffectGuiManager` shows panel with handler `SFXGame.BioSFHandler_GameOver`
   (`nHandlerID` 22), movie `GUI_SF_GameOver.GameOver`.

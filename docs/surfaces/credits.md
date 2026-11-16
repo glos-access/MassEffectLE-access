@@ -1,6 +1,6 @@
 # Credits
 
-Code: `CreditsTick()` in `src/navigator/recipes/credits.cpp`, called every frame from
+Code: `CreditsTick()` in `src/le1/navigator/recipes/credits.cpp`, called every frame from
 `Navigator::OnTick`. Not a graph recipe: there is nothing to navigate.
 
 ## Movie and handler

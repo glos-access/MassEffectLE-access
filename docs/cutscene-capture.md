@@ -79,7 +79,7 @@ The mod already hooks `ProcessEvent`, so it can call all of these from the game 
    speech is muted while recording. Markers (scene name, variant, start/end times) go to a sidecar
    file; a script cuts and checks the clips (no reels: see the delivery rules above).
 
-## Recorder (built: `src/dev/recorder.h`, `/record`, `tools/capture_export.py`)
+## Recorder (built: `src/common/dev/recorder.h`, `/record`, `tools/capture_export.py`)
 
 - **Video:** `IDXGISwapChain::Present`/`Present1` hook (vtable from a throwaway swap chain). The
   back buffer goes through a 3-deep staging ring and is read back two frames late (no GPU stall),
@@ -188,7 +188,7 @@ one needs a launch with LE1CP and DiversityLE1 off (user's decision). Not yet co
 - Squad: how the party is set without the squad-selection UI (plot + `BioSeqAct_SpawnHenchman`?).
 - Endgame scenes depend on long chains of choices; they may need the most hand-written plot.
 
-## Audio-description player (built: `src/ad_player.h`, `src/game/audio_description_impl.inl`)
+## Audio-description player (built: `src/common/ad_player.h`, `src/le1/game/audio_description_impl.inl`)
 
 Model: XCOM2 `src/movie_narration.cpp`, but on a WASAPI stream of the mod's own instead of the
 game's sound engine (LE1 renders through ISACT, not Wwise).
@@ -220,7 +220,7 @@ game's sound engine (LE1 renders through ISACT, not Wwise).
 - **On-screen text is not narrated; the mod reads it.** The service describes in English and only
   paraphrases text it sees ("Russian text on black: in 2148 ..."). Text the game puts on screen
   comes from its string table, so the mod speaks it through the screen reader in the game's
-  language (`src/game/cinematic_text_impl.inl`: `BioSeqAct_ShowIntroText` → strref 153106), and
+  language (`src/le1/game/cinematic_text_impl.inl`: `BioSeqAct_ShowIntroText` → strref 153106), and
   the narration for that span is silenced (Normandy clip: script lines 00:00-00:15, 0-17.4 s; the
   logo line starts at 18.0 s).
 - **Skip:** skipping jumps the scene ahead while the game clock runs on, so the narration stops

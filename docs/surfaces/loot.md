@@ -1,6 +1,6 @@
 # Loot
 
-Recipe: `src/navigator/recipes/ingame_menu.cpp` (`kLootRecipe`).
+Recipe: `src/le1/navigator/recipes/ingame_menu.cpp` (`kLootRecipe`).
 
 - Opened by using a container or body (`BioSeqAct_PopupLootGui`, or from the inventory) → panel
   tag `Loot`, handler `SFXGame.BioSFHandler_Loot` (id 4), movie `GUI_SF_Loot.PC_Loot` (BIOUI.ini).

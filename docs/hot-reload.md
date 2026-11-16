@@ -4,10 +4,10 @@ LE1Access ships as two modules in `Game/ME1/Binaries/Win64/ASI/`, for everyone:
 
 | File | Target | What |
 |---|---|---|
-| `LE1Access.asi` | `LE1AccessStub` (`src/stub/stub.cpp`) | What LEBinkProxy loads. No mod logic: owns the `ProcessEvent` and `ProcessInternal` hooks, loads the core, swaps it on a rebuild. Imports only `KERNEL32.dll`. |
+| `LE1Access.asi` | `LE1AccessStub` (`src/engine/stub/stub.cpp`) | What LEBinkProxy loads. No mod logic: owns the `ProcessEvent` and `ProcessInternal` hooks, loads the core, swaps it on a rebuild. Imports only `KERNEL32.dll`. |
 | `LE1Access.core.dll` | `LE1Access` (everything else) | The mod. Exports `le1a_core_start` / `le1a_core_stop`; its `DllMain` does nothing. A `.dll`, never `.asi`, so the proxy does not load it on its own. |
 
-The whole contract between them is `src/stub/stub_api.h` (bump `Stub::kApiVersion` when it
+The whole contract between them is `src/engine/stub/stub_api.h` (bump `Stub::kApiVersion` when it
 changes shape). Same model as Stellaris' `version.dll` stub (`E:/Games/modding/Stellaris`,
 `docs/dev/loading-proxy.md`), itself after FactorioAccess.
 
@@ -17,7 +17,7 @@ changes shape). Same model as Stellaris' `version.dll` stub (`E:/Games/modding/S
    `just go`.
 2. Edit, then `just reload`: builds, copies `LE1Access.core.dll` (+ PDB) into the ASI folder and
    waits for the stub to log `reload took N ms`. You hear "Loaded" again when the new core is up.
-3. A change to the stub itself (`src/stub/`) needs a restart: `just reload` warns, `just go` does it.
+3. A change to the stub itself (`src/engine/stub/`) needs a restart: `just reload` warns, `just go` does it.
 
 `just stublog` prints `LE1Access.stub.log` (truncated per launch): every core load, reload, abort.
 The core keeps appending to `LE1Access.log` across reloads.
@@ -60,7 +60,7 @@ The game reaches the core five ways; each must be gone before the unload.
 - **The crash handler** (VEH) — `CrashLog::Uninstall`.
 
 Calls already inside the window procedure or Present hold a `CoreCalls::Scope`
-(`src/core_calls.h`); stop waits up to 5 s for them, else the core stays mapped (harmless: its
+(`src/common/core_calls.h`); stop waits up to 5 s for them, else the core stays mapped (harmless: its
 hooks are gone, the new core installs its own).
 
 Then every thread the core started is joined: the dev server's accept thread (`DevServer::Stop`;

@@ -123,18 +123,34 @@ ME2-only systems to design (not just port):
 - **Hammerhead** (Overlord/Firewalker DLC): reuse the autodrive / DriveGrid planner; it hovers and
   jumps.
 
-## Code structure (proposal)
+## Code structure
 
-One repo, shared core, per-game content:
+**Done (2026-11-16): pure move, no behaviour change.**
+- `src/` is now `common/` (no game content), `engine/` (UE3/LE layer, built per game against its SDK),
+  `le1/` (ME1 content) and `launcher/`.
+- Includes are root-relative, and each game target puts `common`, `engine` and its game folder on the
+  include path. A per-game header with the same name (`vocab.h`, `settings.h`, `navigator/recipes.h`)
+  therefore resolves to that game's copy, and `src/le2/` can supply its own.
+
+Seams still to cut, where shared code reaches into `le1/`:
+
+| Shared file | Includes from `le1/` | Fix during the port |
+|---|---|---|
+| `common/navigator/navigator.cpp` | `navigator/recipes.h` (the `kRecipes` probe order lives in navigator.cpp) | move the recipe list into the game folder |
+| `common/navigator/navigator.cpp`, `common/scanner/{scanner,autowalk}.cpp` | `vocab.h` | split vocab: generic words → `common/vocab_common.h`, game words stay per game |
+| `common/scanner/{scanner,autowalk}.cpp`, `engine/dev/dev_server.cpp` | `scanner/autodrive.h` (Mako) | a vehicle hook interface; LE2 Hammerhead implements it or stubs it |
+| `common/scanner/scanner.cpp` | `mod_keys.h` | generic key machinery to `common/`, action table per game |
+| `common/{sfx,ad_player}.cpp` | `settings.h` | generic settings registry to `common/`, `Id` table per game |
+| `engine/dev/dev_server.cpp` | `game/galaxy.h` | per-game endpoint registration |
+| `engine/game/world_impl.inl` | (none, but ~30% is ME1 content: Mako, cure puzzle, ME1 hazards) | split ME1 parts into `le1/game/` |
+
+Remaining plan, one repo with shared code and per-game content:
 - **CMake game switch** `LEA_GAME=LE1|LE2` drives:
   - `GAMELE1`/`GAMELE2`, `SPI_GAME_LE*` and the SDK path;
   - the output names (`LE1Access` / `LE2Access`) and the ASI folder;
   - the dev port (8775 → e.g. 8776 for LE2, so both can run builds side by side).
-- `src/` splits into:
-  - shared (Graph, navigator, input, speech, sfx, scanner core, dev server);
-  - an engine core (`game_ui`, `fields`, `world` basics);
-  - `src/le1/` / `src/le2/` (recipes, combat, galaxy, HUD feed, vocab content, AD tables, settings
-    sections).
+- `src/le2/` beside `src/le1/` (its own `game/plugin.cpp` SDK TU, recipes, vocab, settings table),
+  after the seams above are cut.
 - **justfile:** a `game` variable; `MassEffect2` process names; `Game/ME2/...` paths.
 - **Launch:** starting `Game\Launcher\MassEffectLauncher.exe -game 2 -autoterminate` directly works
   (verified 2026-11-16: ME2 started with Steam running). It needs no Steam launch options; `just run`

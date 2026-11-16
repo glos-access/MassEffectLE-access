@@ -1,7 +1,7 @@
 #pragma once
 
 // Minimal zero-dependency test harness for the Graph kernel conformance suite. Deliberately
-// self-contained: the whole point of this test target is compiling src/Graph/** with NOTHING
+// self-contained: the whole point of this test target is compiling src/common/Graph/** with NOTHING
 // else, proving the kernel/host boundary.
 
 #include <cstdio>

@@ -1,6 +1,6 @@
 # Character record (level up) and specialization
 
-Recipes: `src/navigator/recipes/character_record.cpp` (`kCharacterRecordRecipe`,
+Recipes: `src/le1/navigator/recipes/character_record.cpp` (`kCharacterRecordRecipe`,
 `kSpecializationRecipe`).
 
 ## Character record

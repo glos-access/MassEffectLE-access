@@ -1,6 +1,6 @@
 # Inventory (Equipment)
 
-Recipe: `src/navigator/recipes/inventory.cpp` (`kInventoryRecipe`).
+Recipe: `src/le1/navigator/recipes/inventory.cpp` (`kInventoryRecipe`).
 
 - Opened from the pause wheel's Equipment page → panel tag `Inventory`, handler
   `SFXGame.BioSFHandler_PCInventory` (id 1), movie `GUI_SF_Inventory.PCInventory` (BIOUI.ini).

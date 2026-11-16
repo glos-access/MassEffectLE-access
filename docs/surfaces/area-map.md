@@ -1,6 +1,6 @@
 # Navigation aids: area map, HUD radar, journal objectives
 
-Exploration notes (2026-11-13). Recipe: `src/navigator/recipes/area_map.cpp` (below).
+Exploration notes (2026-11-13). Recipe: `src/le1/navigator/recipes/area_map.cpp` (below).
 
 ## What a sighted player gets
 
@@ -90,7 +90,7 @@ Script: `reference/extracted/as/GUI_SF_AreaMap.PCMap/scripts/__Packages/PC_Map.a
 `updateNorthIndicator(dir)`, `setRadarParameters(range, FOV, bg, jammed)` (jammed → TLK 172912).
 Icon order `lstRadarIcons` matches `EBioRadarType` minus None.
 
-## Recipe (src/navigator/recipes/area_map.cpp)
+## Recipe (src/le1/navigator/recipes/area_map.cpp)
 
 Movie paths (instance tree `reference/extracted/swfxml/GUI_SF_AreaMap.PCMap.xml`): title `AreaMapName.text`;
 notes `map.nMapNotes`, arrays `map.aMapNotesType` / `aMapNotesName` / `aMapNotesJournalTask` /

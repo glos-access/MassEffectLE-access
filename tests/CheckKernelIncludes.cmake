@@ -1,6 +1,6 @@
 # The kernel/host boundary, as a test rather than a comment.
 #
-# src/Graph/ is STL-only by contract (CLAUDE.md; src/Graph/ControlId.hpp) — no UE3/SDK, no engine,
+# src/common/Graph/ is STL-only by contract (CLAUDE.md; src/common/Graph/ControlId.hpp) — no UE3/SDK, no engine,
 # no Windows. Until this script existed the contract's only teeth were the GraphTests target
 # compiling the kernel standalone, and that catches just ONE half: an SDK header fails because
 # generated_sdk/X2SDK is not on that target's include path, but the Windows SDK is on MSVC's
@@ -97,8 +97,8 @@ if(VIOLATIONS)
     list(JOIN VIOLATIONS "\n  " report)
     message(FATAL_ERROR
         "Kernel boundary violated in ${KERNEL_DIR}:\n  ${report}\n"
-        "src/Graph/ is STL-only by contract. Host concerns belong in an adapter OUTSIDE it "
-        "(see CLAUDE.md and src/Graph/ControlId.hpp). If the header really is standard and "
+        "src/common/Graph/ is STL-only by contract. Host concerns belong in an adapter OUTSIDE it "
+        "(see CLAUDE.md and src/common/Graph/ControlId.hpp). If the header really is standard and "
         "really is missing from this script's allowlist, adding it there is the fix.")
 endif()
 

@@ -7,12 +7,12 @@ parameters after a byte land unaligned): a direct `obj->Field` then reads the wr
 
     sdk_layout_audit.py gen <probe.cpp>
         Write a C++ program that compares offsetof() with the documented offset for every field of
-        every class/struct the SDK includes. Compile it exactly like src/game/plugin.cpp and run it;
+        every class/struct the SDK includes. Compile it exactly like src/le1/game/plugin.cpp and run it;
         it prints the mismatches as TSV (type, field, sdk, compiled). `just sdk-audit` does this.
 
     sdk_layout_audit.py report <mismatches.tsv> [types.tsv]
         Name the mismatched types the mod's source mentions (those reads must go through FIELD_GET /
-        FIELD_BOOL, src/game/fields_impl.inl, and *_Parms must not be used), and, given the live
+        FIELD_BOOL, src/engine/game/fields_impl.inl, and *_Parms must not be used), and, given the live
         reflection dump (reference/ghidra/types.tsv, from the /reflect dev endpoint), the types whose
         documented offsets differ from the running game's (mods, patches). Exit 1 when the mod
         mentions a mismatched type outside a FIELD_* accessor.

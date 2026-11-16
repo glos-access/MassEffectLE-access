@@ -56,7 +56,7 @@ Exit confirmation: `180819` "Are you sure you want to exit?" · Yes `153362` · 
   `DPadDOWN` / `ExecuteAButton(mc)` / `ExecuteBButton()` entry points are what the game's own keys
   drive — candidates for focus write-back (spec P11).
 
-## Implementation (src/navigator/recipes/shell.cpp) — verified in game 2026-11-12
+## Implementation (src/le1/navigator/recipes/shell.cpp) — verified in game 2026-11-12
 
 - Probe: the panel whose handler is `BioSFHandler_PCMainMenu` AND is the manager's `m_FocusPanel`
   (`MassEffectGuiManager_0`, captured from ProcessEvent). Covering screens (Options, the exit

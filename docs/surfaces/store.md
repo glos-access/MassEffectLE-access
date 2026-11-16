@@ -1,6 +1,6 @@
 # Store
 
-Recipe: `src/navigator/recipes/shop.cpp` (`kShopRecipe`).
+Recipe: `src/le1/navigator/recipes/shop.cpp` (`kShopRecipe`).
 
 - Opened from a merchant's conversation (`BioSeqAct_OpenShop`) → panel tag `shop`, handler
   `SFXGame.BioSFHandler_Shop`, movie `GUI_SF_Shop.PCShop` (BIOUI.ini, ZOrder 162).

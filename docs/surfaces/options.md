@@ -64,7 +64,7 @@ Enter/Tab/T `ActivateSelectedOption` or the button at the cursor, Escape `BackBt
 with apply), Shift = defaults. Sounds: `MainMenuChangeOption` on moves/changes, `StoreSellItem` on apply,
 `InvDetailsClose` on back. No no-argument move entry point exists, so the recipe replays keys to the movie (below).
 
-## Implementation (src/navigator/recipes/options.cpp)
+## Implementation (src/le1/navigator/recipes/options.cpp)
 
 The graph owns the keys (same claims as every screen); the movie still does the work. Each graph move is
 replayed to the game as the same number of Up/Down presses, Left/Right on a widget row and Enter on any row
@@ -86,7 +86,7 @@ context (role "heading"), announced on entry. The header is not a node but keeps
 the whole list in the game's order; Ctrl+Up/Down (navigator → `KeyGraph::MoveRegion`) jump to the previous /
 next group's first row. The top edge is silent (handing Up to the game would move its cursor onto the first
 heading). After the game's groups comes "LE1Access keys" (`kOffList` rows, outside the game's order): the mod's rebindable world keys
-(`src/mod_keys.h`, `LE1Access.ini [Keys]`), captured by `InputArbiter::BeginCapture` — Escape cancels,
+(`src/le1/mod_keys.h`, `LE1Access.ini [Keys]`), captured by `InputArbiter::BeginCapture` — Escape cancels,
 Backspace clears, a key another mod action had is taken from it — plus "Reset LE1Access keys". Then the
 Default / Apply / Back buttons, a group of their own. An action row reads "name, key 1: W, key 2: Up" with the slot Enter acts on first; Left/Right pick
 key 1 / key 2 (our own state: vanilla has no keyboard path to it). Enter calls that slot's `onPress`. While
