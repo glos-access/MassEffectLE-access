@@ -51,8 +51,10 @@ deploy: configured
 
 # Tester zip in dist/, extracted into the game folder (cmake/Package.cmake). Built in its own tree
 # with the research trace and the dev harness compiled out; needs python + ffmpeg for the AD WAVs.
+# The binaries are always rebuilt from scratch: Ninja's MSVC header deps are unreliable here
+# (localized /showIncludes), and a stale object once shipped a Recipe with an old layout.
 package:
-    {{ devshell }} cmake -B build/release -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DMELE_GAME_DIR="{{ game_dir }}" -DLE1ACCESS_TRACE_EVENTS=OFF -DLE1ACCESS_DEVSERVER=OFF -DLE1ACCESS_BUILD_TESTS=OFF; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake --build build/release --target package; exit $LASTEXITCODE
+    {{ devshell }} cmake -B build/release -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DMELE_GAME_DIR="{{ game_dir }}" -DLE1ACCESS_TRACE_EVENTS=OFF -DLE1ACCESS_DEVSERVER=OFF -DLE1ACCESS_BUILD_TESTS=OFF; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; ninja -C build/release -t clean LE1AccessStub LE1Access LELAccess; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake --build build/release --target package; exit $LASTEXITCODE
 
 # Launch LE1 by starting the LE launcher directly: LEBinkProxy reads `-game 1 -autoterminate` from
 # its command line and boots straight into LE1, no Steam launch options needed. (Running
