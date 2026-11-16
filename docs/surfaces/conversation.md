@@ -88,7 +88,7 @@ Two ways to read them:
 
 Mode 4 / GUI_STYLE_ILLEGAL is a greyed-out charm/intimidate option (not enough points). Picking it
 plays `ConvError`. The Flash `Disabled` frame drops the blue/red colour and shows no reason (no
-points needed); only the slot (upper left = charm, lower left = intimidate) tells which check it was.
+points needed).
 Which failed replies are greyed rather than hidden is decided natively (the transient
 `BioDialogReplyNode.bIllegal`; `GetReplyGUIStyle` is vtable +0x380, not traced). Expected: failed
 charm/intimidate checks greyed, other unmet conditions hidden. **verify** (log shows `m4`).
@@ -169,8 +169,8 @@ Keys the game never binds on PC (free for the mod): `[ ] ; ' , . / \`, `B K L N`
   is usually still being read); screen name "Replies".
 - Nodes: visible `ConN` in reading order 5, 0, 1, 4, 3, 2 (right column top→bottom, then left). Spoken as
   text, then charm / intimidate / unavailable, then the place ("upper right"…). Start = `m_nSelectedSegment`.
-  A greyed-out option on the main wheel says "charm, unavailable" (slot 4) or "intimidate, unavailable"
-  (slot 2): the slot is what tells a sighted player which check failed.
+  A greyed-out option is just "unavailable": the screen shows neither the check type (the colour is
+  gone) nor the reason, so the mod names neither.
 - Focus write-back: `ConversationAim` sets the handler's `vMouseInput` to the slot's sector centre.
 - Enter = `SelectConversationSegment` (left click, the default). Backspace = inject Space (pick + skip).
   Both wait (≤ 500 ms) until `m_nSelectedSegment` equals the slot, since the arrow moves on the next `Update`.
