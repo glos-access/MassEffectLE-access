@@ -31,8 +31,13 @@ directly (LEBinkProxy autoboots LE1; `-game 2` boots ME2). Running `MassEffect1.
 exits, and `steam://run` with arguments triggers a blocking Steam prompt. Don't drive the live game
 while the user or another session is testing in it.
 
-If a header-only edit doesn't rebuild (Ninja `-t deps` shows `#deps 0`), use
-`cmake --build build/ninja --clean-first`.
+Header deps depend on the console code page: cl prints its localized `/showIncludes` lines in that
+code page, and Ninja only records deps when they match the `msvc_deps_prefix` CMake saved at
+configure (UTF-8 here). The `just` recipes force UTF-8 first, so build through them. Running
+cmake/ninja by hand from a code-page-866 console compiles objects with `#deps 0` (check with
+`ninja -C build/ninja -t deps`), and those won't rebuild on header changes: fix with
+`cmake --build build/ninja --clean-first`. Changing the compiler's language (e.g. `VSLANG`) changes
+the prefix, so the build trees must be deleted and reconfigured.
 
 ## Architecture
 

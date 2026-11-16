@@ -12,8 +12,10 @@ devserver := "ON"
 
 # The MSVC toolchain is pinned here. Ninja needs cl.exe, link.exe and lib.exe on PATH, which only a
 # Developer environment provides, so every cmake step enters one first.
+# The console is forced to UTF-8 first: cl writes its (localized) /showIncludes lines in the console
+# code page, and Ninja only records header deps when they match the prefix CMake saved at configure.
 vs := env_var_or_default("VS_INSTALL_DIR", "C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools")
-devshell := 'Import-Module "' + vs + '/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"; Enter-VsDevShell -VsInstallPath "' + vs + '" -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null; Set-Location "' + justfile_directory() + '";'
+devshell := '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Import-Module "' + vs + '/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"; Enter-VsDevShell -VsInstallPath "' + vs + '" -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null; Set-Location "' + justfile_directory() + '";'
 
 win64 := game_dir / "Game/ME1/Binaries/Win64"
 
