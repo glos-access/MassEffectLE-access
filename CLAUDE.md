@@ -19,16 +19,17 @@ enter the VS Developer shell themselves (`VS_INSTALL_DIR`); game path comes from
 | `just test` | Graph kernel tests (`GraphTests`) + `GraphKernelBoundary` include check via ctest. No game needed |
 | `ctest --test-dir build/ninja -R GraphTests --output-on-failure` | One test (only two exist; the GraphTests binary runs all kernel suites) |
 | `just sdk-audit` | SDK layout audit (`tools/sdk_layout_audit.py`): compiled vs documented offset of every SDK field, direct reads of mis-laid-out fields/`*_Parms` in `src/` (fails), documented vs live offsets (`reference/ghidra/types.tsv`). No game needed |
-| `just go` | Kill game, build + deploy to the game's ASI folders, relaunch through Steam |
+| `just go` | Kill game, build + deploy to the game's ASI folders, relaunch (launcher `-game 1 -autoterminate`) |
 | `just package` | Tester zip in `dist/` (extract into the game folder): separate `build/release` tree, trace + dev server OFF, AD WAVs built, PDBs included, plus `LE1Access-install-loader.cmd` (downloads M3's LEBinkProxy from ME3TweaksCore at a pinned commit + SHA-256; bump both in `packaging/LE1Access-install-loader.ps1`) |
 | `just reload` | Hot-swap a rebuilt `LE1Access.core.dll` into the running game (needs `just arm` before launch) |
 | `just arm` / `disarm` | Write/remove the runtime marker that enables the dev server (port 8775) and hot reload |
 | `just log` / `stublog` | Mod log / stub log (in `Game/ME1/Binaries/Win64/ASI/`) |
 | `just dev-status`, `dev-log`, `dev-speech`, `dev-exec "<cmd>"`, `dev-input "Down,Enter" [graph\|game]`, `dev-shot`, `just dev '<endpoint>?<query>'` | Drive the live game via the dev harness (`docs/dev-harness.md`) |
 
-Launch only via Steam (`just run`, no URL arguments — they trigger a blocking Steam prompt);
-running `MassEffect1.exe` directly just exits. Don't drive the live game while the user or
-another session is testing in it.
+Launch with `just run`: it starts `Game/Launcher/MassEffectLauncher.exe -game 1 -autoterminate`
+directly (LEBinkProxy autoboots LE1; `-game 2` boots ME2). Running `MassEffect1.exe` itself just
+exits, and `steam://run` with arguments triggers a blocking Steam prompt. Don't drive the live game
+while the user or another session is testing in it.
 
 If a header-only edit doesn't rebuild (Ninja `-t deps` shows `#deps 0`), use
 `cmake --build build/ninja --clean-first`.

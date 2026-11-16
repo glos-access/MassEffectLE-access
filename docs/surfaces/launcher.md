@@ -94,5 +94,6 @@ The host's calls into the movies (logged at DEBUG): `theScreen.ShowPressStartTex
   to report the window's top-left corner and every mouse message to the window is dropped. The system cursor
   is untouched.
 - `Game.rus` spells "Pусский" with a Latin P.
-- Running `MassEffectLauncher.exe` directly works (EA app picks it up); with `-game N` in the Steam launch
-  options, LEBinkProxy autoboots and the launcher window never shows.
+- Running `MassEffectLauncher.exe` directly works (EA app picks it up); with `-game N -autoterminate` on its
+  command line (what `just run` does) or in the Steam launch options, LEBinkProxy autoboots and the
+  launcher window never shows.

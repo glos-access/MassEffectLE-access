@@ -54,15 +54,13 @@ deploy: configured
 package:
     {{ devshell }} cmake -B build/release -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DMELE_GAME_DIR="{{ game_dir }}" -DLE1ACCESS_TRACE_EVENTS=OFF -DLE1ACCESS_DEVSERVER=OFF -DLE1ACCESS_BUILD_TESTS=OFF; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; cmake --build build/release --target package; exit $LASTEXITCODE
 
-# Launch LE1 through Steam (the exe needs the EA app's Steam auth; a direct exec just exits).
-# LEBinkProxy reads `-game 1 -autoterminate` in the launcher and boots straight into LE1.
-# Steam asks once to confirm launch arguments passed through a URL.
-steam_appid := "1328670"
-# Launches through Steam WITHOUT arguments: steam://run with arguments makes Steam show a security
-# prompt that silently blocks every later launch until answered. Put `-game 1 -autoterminate` in the
-# game's Steam launch options instead (Properties → General); that skips the LE launcher into LE1.
+# Launch LE1 by starting the LE launcher directly: LEBinkProxy reads `-game 1 -autoterminate` from
+# its command line and boots straight into LE1, no Steam launch options needed. (Running
+# MassEffect1.exe itself just exits: it needs the launcher's EA/Steam auth. Avoid steam://run with
+# arguments: Steam shows a security prompt that silently blocks every later launch until answered.)
+launcher_dir := game_dir / "Game/Launcher"
 run:
-    Start-Process "steam://rungameid/{{ steam_appid }}"
+    Start-Process "{{ launcher_dir }}/MassEffectLauncher.exe" -ArgumentList '-game','1','-autoterminate' -WorkingDirectory "{{ launcher_dir }}"
 
 # Hot reload (docs/hot-reload.md): build, then swap the new LE1Access.core.dll into the running
 # game. Needs a game started with the dev marker (`just arm`). The stub (LE1Access.asi) loads only
