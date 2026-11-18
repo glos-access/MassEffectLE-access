@@ -367,6 +367,17 @@ bool HasLiveEvent(AActor* a, UClass* eventClass)
     return false;
 }
 
+// A placeable the level script waits to see shot (a live TakeDamage event): listed as an obstacle
+// even when hidden itself (Feros' geth transmitter tower: BioUseable_5 'Радиовышка' in
+// BIOA_WAR20_12a_DSG, hidden, the visible tower being other meshes, 7 m off its map note).
+bool ShotTarget(AActor* a)
+{
+    if (!a->IsA(GAME_CLASS(ABioArtPlaceable)) || !a->bCollideActors)
+        return false;
+    UBioArtPlaceableBehavior* b = static_cast<ABioArtPlaceable*>(a)->m_oBehavior;
+    return b && !b->m_bIsDead && HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_TakeDamage));
+}
+
 // A map note can be gated on a plot conditional: m_nIndex is the conditional id (-1 = ungated),
 // Argument its parameter (m_sVarName is "Conditional" on every note in the game). The Normandy's
 // squad notes use NPCInParty (418) with the henchman id, so Garrus/Liara stay off the area map
@@ -524,6 +535,9 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
         }
         if (a->IsA(GAME_CLASS(ABioDoor))) {
             e.kind = Kind::Door;
+        } else if (ShotTarget(a)) {
+            // Selectable or not (combat-selectable with a weapon drawn), but never usable.
+            e.kind = Kind::Obstacle;
         } else if (!selectable) {
             // Not usable, but breakable: a cargo crate with health left. Peak 15's quarantine lab:
             // one knocked into the only walkway to the lab door had to be shot away. Listed so the
@@ -874,7 +888,7 @@ std::vector<Entity> Census()
             AActor* a = level->Actors.Data[i];
             if (!a || !a->Class || a->bDeleteMe || ::IsDefaultObject(a))
                 continue;
-            if (a->bHidden) {
+            if (a->bHidden && !ShotTarget(a)) {
                 if (a->IsA(GAME_CLASS(ABioArtPlaceable)) &&
                     (HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_ArtPlaceableUsed)) ||
                      HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_ArtPlaceableSkillGameSuccess))))
@@ -972,7 +986,7 @@ bool Locate(void* actor, int index, Vec& out)
         return false;
     // Hidden = removed by the level, except an invisible use point (an uncharted world's anomaly or
     // debris activator is always hidden): it stays while the reticle can still land on it.
-    if (a->bHidden) {
+    if (a->bHidden && !ShotTarget(a)) {
         if (!a->IsA(GAME_CLASS(ABioArtPlaceable)))
             return false;
         UBioArtPlaceableBehavior* b = static_cast<ABioArtPlaceable*>(a)->m_oBehavior;
