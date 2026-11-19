@@ -38,6 +38,9 @@ constexpr float kGateMargin = 1200.f;      // a closed gate this near the reache
 constexpr float kGateMinWidth = 450.f;     // ...if at least this wide (the hull is about 3 m)
 constexpr int kPlanTraces = 1500;          // raycasts per frame the planner may spend
 constexpr float kPointReach = 700.f;       // a route point this near is passed (7 m)
+constexpr float kGateEndReach = 150.f;     // ...but the end of a route into a streaming volume (1.5 m)
+constexpr float kGateMinReach = 300.f;     // a search toward a streaming volume ends this near its centre
+constexpr float kStreamHull = 150.f;       // the Mako's hull is in the volume when its centre is this near
 constexpr float kOffRoute = 1500.f;        // further than this off the route leg: plan again
 constexpr int kSteerFull = 5461;           // heading error that gets full steering (30 degrees)
 // Speed (units/s; 1000 = 36 km/h): flat out with the boosters on straights, as a sighted driver
@@ -153,6 +156,7 @@ ULONGLONG gRetryAt = 0;      // a quick-failed search runs again at (0: none pen
 int gQuickFails = 0;
 bool gClimbPlan = false;     // the running/last search is a climb search
 bool gClimbRoute = false;    // the route being driven came from one
+std::vector<World::Vec> gClimbFallback; // the normal search's partial route a climb search replaced
 bool gPlanning = false;      // a search is running (in Phase::Plan, or behind the driving)
 bool gRoutePartial = false;  // the route being driven ends short of the goal
 World::Vec gPlanFrom;        // where the running search starts
@@ -276,6 +280,8 @@ size_t JoinAt(const World::Vec& pos)
 void Plan(const World::Vec& from, bool climb = false, bool hold = true)
 {
     gClimbPlan = climb;
+    if (!climb)
+        gClimbFallback.clear();
     gPlanning = true;
     gPlanFrom = from;
     gPlanFromEnd = false;
@@ -304,7 +310,9 @@ void Plan(const World::Vec& from, bool climb = false, bool hold = true)
     float reach = kArriveReach * 0.8f;
     if (gGating) {
         goal = gGate.centre;
-        reach = std::max(150.f, std::min(gGate.extent.x, gGate.extent.y) - 150.f);
+        // A route ends at a 4 m cell's centre: a reach under half a cell's diagonal cannot be met in
+        // a small volume (a 2 m box on Feros, BIOA_WAR40): the found route drives on to its centre.
+        reach = std::max(kGateMinReach, std::min(gGate.extent.x, gGate.extent.y) - 150.f);
     }
     gHazards = World::Hazards();
     LOG_INFO("AutoDrive: %zu deadly volume(s)", gHazards.size());
@@ -691,15 +699,17 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         gReplans = 0;
     }
 
-    if (gGating && World::InGate(gGate, pv.pos)) {
+    // Its chunks can show before the Mako is in the narrowed box (the game applied the volume at its
+    // edge: Feros, BIOA_WAR40, 2026-11-19): that is as good as being inside.
+    const bool gateShown = gGating && World::ChunksVisible(gGate.missing);
+    if (gGating && (World::InGate(gGate, pv.pos, kStreamHull) || gateShown)) {
         // Inside the streaming volume: once its chunks show (or after a wait), plan on to the target.
         if (!gGateInAt) {
             gGateInAt = now;
             LOG_INFO("AutoDrive: inside the streaming volume, waiting for its chunks");
         }
-        if (World::ChunksVisible(gGate.missing) || now - gGateInAt > kGateWaitMs) {
-            LOG_INFO("AutoDrive: %s, planning on to %s",
-                     World::ChunksVisible(gGate.missing) ? "streamed in" : "the chunks did not show",
+        if (gateShown || now - gGateInAt > kGateWaitMs) {
+            LOG_INFO("AutoDrive: %s, planning on to %s", gateShown ? "streamed in" : "the chunks did not show",
                      gTarget.name.c_str());
             gUsedGates.push_back(gGate.actor);
             gGating = false;
@@ -802,7 +812,10 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
             gPlanFromEnd = true;
         }
     }
-    if (gNext + 1 == gRoute.size() && Geo::Dist2D(pv.pos, aim) < kPointReach) {
+    // Heading into a streaming volume, the route ends at the spot in it where the game applies it,
+    // whose box can be narrower than a route point's reach: drive right up to it.
+    const float endReach = gGating && !gRoutePartial ? kGateEndReach : kPointReach;
+    if (gNext + 1 == gRoute.size() && Geo::Dist2D(pv.pos, aim) < endReach) {
         // At the end of the route before the next one is ready: wait for it.
         if (gPlanning) {
             gPhase = Phase::Plan;
@@ -1053,15 +1066,34 @@ void OnTick(bool scannerActive)
                      (Geo::Dist2D(gPlanFrom, goal) - DriveGrid::EndDistance()) / 100.f);
             return false;
         }
+        // Heading for an area not streamed in yet, the partial route reaches the edge of what is
+        // loaded (Feros' skyway garage: a door that opens by itself, the road beyond it streamed
+        // out, BIOA_WAR40 2026-11-18). Drive there; the next stretch shows on the way.
+        if (gGating && DriveGrid::Exhausted() && !DriveGrid::Path().empty()) {
+            LOG_INFO("AutoDrive: the search ran out of ground %.0f m on toward a streamed-out area: driving that far",
+                     (Geo::Dist2D(gPlanFrom, goal) - DriveGrid::EndDistance()) / 100.f);
+            return false;
+        }
         if (StopForGate(pv, goal))
             return true; // a closed gate is the wall: the drive stopped at it
         LOG_INFO("AutoDrive: %s, looking for a way to climb", DriveGrid::Exhausted()
                                                                 ? "walled in by steep ground"
                                                                 : "the search stopped short of the goal");
+        std::vector<World::Vec> fallback = DriveGrid::Path();
+        const bool fromEnd = gPlanFromEnd;
         Plan(pv.pos, true, gPhase == Phase::Plan);
+        gClimbFallback = std::move(fallback);
+        if (!gClimbFallback.empty() && fromEnd)
+            gClimbFallback.clear(); // planned from a route's end, not from here: no use from pv.pos
         return true;
     };
-    switch (st) {
+    // A climb search found nothing (or died at the start): drive the normal search's partial route
+    // it replaced instead; the search from its end decides again.
+    const bool climbFellBack = st == DriveGrid::Status::Failed && gClimbPlan && !gClimbFallback.empty();
+    if (climbFellBack)
+        LOG_INFO("AutoDrive: no climb either; driving the partial route found before (%zu legs)",
+                 gClimbFallback.size());
+    switch (climbFellBack ? DriveGrid::Status::Partial : st) {
     case DriveGrid::Status::Found:
     case DriveGrid::Status::Partial: {
         if (st == DriveGrid::Status::Partial) {
@@ -1072,19 +1104,20 @@ void OnTick(bool scannerActive)
             if (World::Player(pv) && TargetPos(goal) && StopForGate(pv, goal))
                 break;
         }
-        gClimbRoute = gClimbPlan;
-        gRoutePartial = st == DriveGrid::Status::Partial;
+        std::vector<World::Vec> path = climbFellBack ? std::move(gClimbFallback) : DriveGrid::Path();
+        gClimbFallback.clear();
+        gClimbRoute = gClimbPlan && !climbFellBack;
+        gRoutePartial = st != DriveGrid::Status::Found;
         World::PlayerView now_pv;
         const bool havePv = World::Player(now_pv);
         if (gPlanFromEnd && gPhase != Phase::Plan && gNext < gRoute.size()) {
             // It continues the route being driven: keep what is left of that, then the new stretch.
             std::vector<World::Vec> joined(gRoute.begin() + gNext, gRoute.end());
-            const auto& fresh = DriveGrid::Path();
-            joined.insert(joined.end(), fresh.begin(), fresh.end());
+            joined.insert(joined.end(), path.begin(), path.end());
             gRoute = std::move(joined);
             gNext = 0;
         } else {
-            gRoute = DriveGrid::Path();
+            gRoute = std::move(path);
             // A found route ends within the search's reach of the goal, which can be just outside
             // arriving reach of it: drive on to the goal itself (arriving stops short of it).
             World::Vec goalPos;

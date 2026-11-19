@@ -208,6 +208,18 @@ bool Ground(float x, float y, float refZ, float& z)
     // A closed door that opens by itself is no ground: probe on from inside it to the floor under it.
     for (int i = 0; i < 4 && h.blocked && IsAutoDoor(h.by); i++)
         h = World::Trace({px, py, h.loc.z - 5.f}, {px, py, refZ - kProbeDown}, {}, false);
+    // Climbing probes start high: under a roof (a garage, a tunnel: Feros' skyway, BIOA_WAR40
+    // 2026-11-18) they land on top of it, and every step out reads as a cliff. Ground over the
+    // normal probe start counts only if a probe from there starts inside it (a real slope): one
+    // that starts in open air and finds a floor under it was under a roof.
+    if (gClimb && (!h.blocked || h.loc.z > (band + 1) * kProbeBand + kProbeUp || h.normal.z < gGroundZ)) {
+        const float lowTop = (band + 1) * kProbeBand + kProbeUp;
+        World::TraceHit low = World::Trace({px, py, lowTop}, {px, py, refZ - kProbeDown}, {}, false);
+        for (int i = 0; i < 4 && low.blocked && IsAutoDoor(low.by); i++)
+            low = World::Trace({px, py, low.loc.z - 5.f}, {px, py, refZ - kProbeDown}, {}, false);
+        if (low.blocked && low.loc.z < lowTop - 5.f && low.normal.z >= gGroundZ)
+            h = low;
+    }
     float r = NAN;
     if (h.blocked && h.normal.z >= gGroundZ)
         r = h.loc.z;
