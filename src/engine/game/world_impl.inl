@@ -1,4 +1,4 @@
-// World implementation — see world.h. Included by plugin.cpp ONLY, after game_ui_impl.inl: it
+// World implementation вЂ” see world.h. Included by plugin.cpp ONLY, after game_ui_impl.inl: it
 // reuses GameUI's call and string helpers, and like them calls the ORIGINAL ProcessEvent with the
 // SDK's own parameter structs (never the generated wrappers, which rewrite FunctionFlags).
 //
@@ -368,7 +368,7 @@ bool HasLiveEvent(AActor* a, UClass* eventClass)
 }
 
 // A placeable the level script waits to see shot (a live TakeDamage event): listed as an obstacle
-// even when hidden itself (Feros' geth transmitter tower: BioUseable_5 'Радиовышка' in
+// even when hidden itself (Feros' geth transmitter tower: BioUseable_5 'Р Р°РґРёРѕРІС‹С€РєР°' in
 // BIOA_WAR20_12a_DSG, hidden, the visible tower being other meshes, 7 m off its map note).
 bool ShotTarget(AActor* a)
 {
@@ -376,6 +376,37 @@ bool ShotTarget(AActor* a)
         return false;
     UBioArtPlaceableBehavior* b = static_cast<ABioArtPlaceable*>(a)->m_oBehavior;
     return b && !b->m_bIsDead && HasLiveEvent(a, GAME_CLASS(UBioSeqEvt_TakeDamage));
+}
+
+// WAR30_02H_DSG keeps all six damage proxies loaded as the lair opens floor by floor.
+int ThorianNode(AActor* a)
+{
+    if (!a->IsA(GAME_CLASS(ABioInert)))
+        return 0;
+    constexpr char prefix[] = "plc_ThorianNode";
+    const std::string_view tag(a->Tag.GetName());
+    if (!tag.starts_with(prefix) || tag.size() != sizeof(prefix) || tag.back() < '1' || tag.back() > '6')
+        return 0;
+    return tag.back() - '0';
+}
+
+bool ActiveThorianNode(AActor* actor, int node)
+{
+    if (!node || !ShotTarget(actor))
+        return false;
+    ABioWorldInfo_execGetGlobalVariables_Parms globals{};
+    if (!GameUI::Call(actor->WorldInfo, "Function SFXGame.BioWorldInfo.GetGlobalVariables", &globals) ||
+        !globals.ReturnValue)
+        return false;
+    // Node_1_Destroyed through Node_6_Destroyed are consecutive plot booleans.
+    constexpr int firstDestroyed = 4646;
+    UBioGlobalVariableTable_execGetBool_Parms flag{};
+    auto matches = [&](int id, bool value) {
+        flag.nIndex = id;
+        return GameUI::Call(globals.ReturnValue, "Function SFXGame.BioGlobalVariableTable.GetBool", &flag) &&
+               bool(flag.ReturnValue) == value;
+    };
+    return matches(firstDestroyed + node - 1, false) && (node == 1 || matches(firstDestroyed + node - 2, true));
 }
 
 // A map note can be gated on a plot conditional: m_nIndex is the conditional id (-1 = ungated),
@@ -546,6 +577,10 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
         }
         if (a->IsA(GAME_CLASS(ABioDoor))) {
             e.kind = Kind::Door;
+        } else if (int node = ThorianNode(a)) {
+            if (!ActiveThorianNode(a, node))
+                return;
+            e.kind = Kind::Enemy;
         } else if (ShotTarget(a)) {
             // Selectable or not (combat-selectable with a weapon drawn), but never usable.
             e.kind = Kind::Obstacle;
@@ -593,12 +628,18 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
         // "mapj_" notes (Harkin, Wong, Septimus...) are linked: before or after their task, hidden.
         if (n->m_bLinkedToJournal ? n->m_nLinkedQuest <= 0 : !MapNoteConditionPasses(n, pc))
             return;
+        constexpr unsigned char kRadarPointOfInterest = 10; // Engine.Actor.BRT_Point_Of_Interest
         constexpr unsigned char kRadarTransition = 14; // Engine.Actor.BRT_Transition
         e.transition = n->m_bShowOnAreamap && n->m_eRadarType == kRadarTransition;
         if (gCensusAreaMap && n->m_oAreaMap && !SameName(n->m_oAreaMap->Name, gCensusAreaMap->Name)) {
-            if (!n->m_bShowOnAreamap || (!e.transition && n->m_nLinkedQuest <= 0))
+            if (!n->m_bShowOnAreamap)
+                return;
+            const bool navigationNote = e.transition || n->m_nLinkedQuest > 0;
+            if (!navigationNote && n->m_eRadarType != kRadarPointOfInterest)
                 return;
             if (!SameMapArea(gCensusAreaMap->GetName(), n->m_oAreaMap->GetName())) {
+                if (!navigationNote)
+                    return;
                 // A visible neighbouring level can start before the active map changes
                 // (Feros: skyway MapWAR40 to facility MapWAR50). Include its nearby
                 // navigation notes while approaching the entrance from either side.
@@ -624,11 +665,40 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
         // Dig Site", -1 once "Continue to Dig Site" (no marker) was added.
         if (n->m_nLinkedQuest > 0 && n->m_sJournalTask)
             e.objective = GameUI::StringRef(n->m_sJournalTask);
+        if (n->m_sMapNoteName == kFerosCraneName && FerosPassage(e.pos)) {
+            e.actor = nullptr; // fixed point; keep the note index distinct from the destination pin
+            e.name = Vocab::FerosPassage;
+            e.transition = true;
+        }
         out.push_back(std::move(e));
     }
 }
 
 } // namespace
+
+bool FerosPassage(Vec& position)
+{
+    auto* manager = GameUI::gManager;
+    if (!manager || !manager->IsA(GAME_CLASS(UMassEffectGuiManager)))
+        return false;
+    auto* world = static_cast<UMassEffectGuiManager*>(manager)->oBioWorldInfo;
+    if (!world || ActorPackage(world) != "BIOA_WAR00")
+        return false;
+    ABioWorldInfo_execGetGlobalVariables_Parms globals{};
+    if (!GameUI::Call(world, "Function SFXGame.BioWorldInfo.GetGlobalVariables", &globals) || !globals.ReturnValue)
+        return false;
+    UBioGlobalVariableTable_execGetBool_Parms flag{};
+    auto read = [&](int id) {
+        flag.nIndex = id;
+        return GameUI::Call(globals.ReturnValue, "Function SFXGame.BioGlobalVariableTable.GetBool", &flag);
+    };
+    if (!read(4124) || !flag.ReturnValue || !read(3774) || flag.ReturnValue)
+        return false; // crane has revealed the lair, and the first lair encounter has not started
+    // BIOA_WAR20_13_DSG.Trig_Jump20to30 starts the descent on touch. Its fixed
+    // position stays available while the streaming level containing it loads.
+    position = {-106413.f, 3426.f, 2016.f};
+    return true;
+}
 
 // The use action (SFXGameModeDefault.TapAction: PC_Action's tap, whatever key the player bound it
 // to). Seen here as the input layer runs the exec function.
@@ -1647,6 +1717,8 @@ std::vector<ClosedGate> ClosedGates()
                     continue;
                 auto* door = static_cast<AActor*>(c.target);
                 ClosedGate g;
+                g.doorActor = door;
+                g.opensDoor = _stricmp(c.want.c_str(), "Open") == 0 || _stricmp(c.want.c_str(), "Opened") == 0;
                 if (door->CollisionComponent) {
                     g.door = ToVec(door->CollisionComponent->Bounds.Origin);
                     g.doorExtent = ToVec(door->CollisionComponent->Bounds.BoxExtent);

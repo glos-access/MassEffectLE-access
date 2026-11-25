@@ -45,6 +45,10 @@ struct Entity {
     Vec pos;
 };
 
+// The Feros journal keeps pointing at the crane after it uncovers the passage.
+inline constexpr int kFerosCraneName = 170562;
+bool FerosPassage(Vec& position);
+
 /// Player pawn location and the view yaw (controller rotation, Unreal units: 65536 = full turn).
 /// False when there is no player pawn (menus, loading).
 struct PlayerView {
@@ -219,6 +223,8 @@ bool InHazardShape(const Hazard& h, const Vec& p);
 /// (Therum's gatehouse gates, closed again after loading an earlier save). The drive planner sees
 /// the closed gate as rock.
 struct ClosedGate {
+    void* doorActor = nullptr;
+    bool opensDoor = false;
     Vec door, doorExtent; // the door's collision bounds (centre, half size)
     void* panel = nullptr;
     int panelIndex = -1;  // GObjects slot (Scanner::Select)

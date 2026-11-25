@@ -42,8 +42,6 @@ constexpr float kAvoidPawnsNear = 600.f;   // a stall re-plan routes round chara
 constexpr float kPartialGain = 1000.f;     // a partial node route must end this much closer (10 m)
 constexpr int kMaxLegs = 8;                // partial node routes walked one after another...
 constexpr float kLegGain = 200.f;          // ...each ending at least this much closer (2 m)
-constexpr float kDoorNear = 350.f;         // a closed door this close to a stall is what stopped it
-constexpr float kControlNear = 1500.f;     // its control panel is within 15 m of it
 constexpr int kTurnPerFrame = 1100;        // view turn cap, Unreal yaw units (~6 degrees)
 constexpr float kInputDeadzone = 0.1f;
 constexpr int kGridTracesPerStep = 100;
@@ -239,38 +237,39 @@ void GiveUp(const World::PlayerView& pv, const World::Vec& legGoal, bool routeEn
     Speech::Speak(say, true);
 }
 
-// A door the player cannot walk through: closed, and right where the walk stalled. Doors that
-// open on approach never stall the walk; one that stays shut is locked or works from a control
-// panel. Say so and name the nearest usable object to the door (its panel, as a rule); the
-// scanner's selection stays on the target. True when that was the case and the walk stopped.
-bool BlockedByDoor(const World::PlayerView& pv)
+// Only a door physically blocking the stalled step can explain the stall.
+bool BlockedByDoor(const World::PlayerView& pv, const World::Vec& aim)
 {
-    std::vector<World::Entity> all = World::Census();
-    const World::Entity* door = nullptr;
-    float best = kDoorNear;
-    for (const World::Entity& e : all) {
-        if (e.kind != World::Kind::Door || _stricmp(e.state.c_str(), "Open") == 0 ||
-            _stricmp(e.state.c_str(), "Opened") == 0)
-            continue;
-        float d = Geo::Dist2D(pv.pos, e.pos);
-        if (d < best) {
-            best = d;
-            door = &e;
-        }
-    }
-    if (!door)
+    World::PawnShape shape;
+    World::Shape(shape);
+    const float distance = Geo::Dist2D(pv.pos, aim);
+    if (distance < 1.f)
         return false;
+    const float scale = std::min(2.f * shape.radius, distance) / distance;
+    World::Vec end{pv.pos.x + scale * (aim.x - pv.pos.x), pv.pos.y + scale * (aim.y - pv.pos.y), pv.pos.z};
+    const auto hit = World::Trace(pv.pos, end, {shape.radius, shape.radius, shape.halfHeight * 0.5f}, true);
+    if (!hit.blocked || !hit.by || !hit.mover || !hit.soft)
+        return false;
+
+    const auto all = World::Census();
+    const auto door = std::find_if(all.begin(), all.end(), [&](const World::Entity& e) {
+        return e.actor == hit.by && e.kind == World::Kind::Door && _stricmp(e.state.c_str(), "Open") != 0 &&
+               _stricmp(e.state.c_str(), "Opened") != 0;
+    });
+    if (door == all.end())
+        return false;
+    NavGrid::AvoidDoor(door->actor, door->index);
     const World::Entity* control = nullptr;
-    float bestControl = kControlNear;
-    for (const World::Entity& e : all) {
-        if (e.kind != World::Kind::Interactive)
+    for (const auto& gate : World::ClosedGates()) {
+        if (gate.doorActor != door->actor || !gate.opensDoor)
             continue;
-        float d = Geo::Dist3D(door->pos, e.pos);
-        if (d < bestControl) {
-            bestControl = d;
-            control = &e;
-        }
+        for (const auto& e : all)
+            if (e.actor == gate.panel && e.kind == World::Kind::Interactive &&
+                (!control || Geo::Dist3D(pv.pos, e.pos) < Geo::Dist3D(pv.pos, control->pos)))
+                control = &e;
     }
+    if (!control && gReplans < kMaxReplans)
+        return false; // a shut door without a known control may have a way around
     auto label = [](const World::Entity& e) {
         return e.name.empty() ? std::string(Vocab::ScanKindName[static_cast<int>(e.kind)]) : e.name;
     };
@@ -279,7 +278,7 @@ bool BlockedByDoor(const World::PlayerView& pv)
         say += ". " + Vocab::WalkDoorControl(label(*control), Geo::Meters(Geo::Dist3D(pv.pos, control->pos)),
                                              DirectionWord(pv, control->pos));
     }
-    LOG_INFO("AutoWalk: blocked by %s (state '%s', %.0f units)%s%s", label(*door).c_str(), door->state.c_str(), best,
+    LOG_INFO("AutoWalk: blocked by %s (state '%s', %.0f units)%s%s", label(*door).c_str(), door->state.c_str(), Geo::Dist3D(pv.pos, door->pos),
              control ? ", control " : "", control ? label(*control).c_str() : "");
     Stop(nullptr);
     Speech::Speak(say, true);
@@ -708,7 +707,7 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     if (Geo::Dist2D(pv.pos, gProgressPos) > kStallProgress) {
         ResetProgress(pv.pos);
     } else if (now - gProgressAt > kStallWindowMs) {
-        if (BlockedByDoor(pv))
+        if (BlockedByDoor(pv, aim))
             return false;
         if (gReplans < kMaxReplans) {
             gReplans++;
@@ -895,6 +894,7 @@ void PlanJourney(const World::PlayerView& pv, const World::Vec& target)
     gWideFirst = false;
     gSqueezed = false;
     NavGrid::Squeeze(false);
+    NavGrid::ClearAvoidedDoors();
     NavGrid::Avoid({});
     gAvoiding = false;
     gLift = Lift::None;
@@ -1005,6 +1005,7 @@ void Stop(const char* say)
     gLift = Lift::None;
     gRoute.clear();
     NavGrid::Cancel();
+    NavGrid::ClearAvoidedDoors();
     NavGrid::Avoid({});
     gAvoiding = false;
     if (was)

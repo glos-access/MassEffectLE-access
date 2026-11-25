@@ -136,6 +136,7 @@ inline constexpr const char* ScanNoObjective = "The current objective has no map
 
 // ---- area map (docs/surfaces/area-map.md) ----
 inline constexpr const char* AreaMapDestinationSet = "destination set";
+inline constexpr const char* FerosPassage = "Passage to the Thorian's lair";
 inline constexpr const char* AreaMapDestinationCleared = "destination cleared";
 inline constexpr const char* AreaMapJournalKey = "Backspace"; // spoken after the game's "Open Journal"
 

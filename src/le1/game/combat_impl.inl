@@ -176,7 +176,7 @@ constexpr AimNode kNodeOrder[] = {NodeChest, NodeHead, NodeGroin, NodeLShoulder,
 bool gArmed = false;
 bool gToneOn = false;
 bool gSaidNoTargets = false;
-ABioPawn* gTarget = nullptr;
+AActor* gTarget = nullptr;
 int gTargetIndex = -1;
 AimNode gNode = NodeChest;
 int gHiddenTicks = 0;
@@ -185,6 +185,8 @@ int gSearchCooldown = 0;  // ticks until the next search while nothing is locked
 int gNodeBlockedTicks = 0;  // the current aim point has been blocked this many ticks in a row
 constexpr int kNodeStickTicks = 6;  // ~0.1 s: then the next clear point is taken
 constexpr int kSearchTicks = 30;
+constexpr ULONGLONG kThreatCheckMs = 200;
+ULONGLONG gNextThreatCheck = 0;
 
 // In the Mako both mouse buttons fire (machine gun, cannon), so zoom cannot arm the lock: E (unbound
 // while driving) toggles it, and leaving the vehicle turns it off. The game's own zoom is untouched.
@@ -216,12 +218,35 @@ bool Zoomed(ABioPlayerController* pc)
 
 // The game's own "is this a live enemy of ours" (BioBaseSquad.IsBioPawnHostile, what the squad AI
 // targets with): alive, ticking, in a squad, not in stasis, combat-targetable, faction hostile.
-bool Hostile(ABioBaseSquad* ours, AActor* a)
+bool Hostile(ABioBaseSquad* ours, ABioPawn* a)
 {
     ABioBaseSquad_execIsBioPawnHostile_Parms p{};
     p.oTestActor = a;
     p.bRequiresTargetFlag = 1;
-    return GameUI::Call(ours, "Function SFXGame.BioBaseSquad.IsBioPawnHostile", &p) && p.ReturnValue != 0;
+    if (!GameUI::Call(ours, "Function SFXGame.BioBaseSquad.IsBioPawnHostile", &p) || !p.ReturnValue)
+        return false;
+
+    // WAR20 and WAR40 assign the colonists to squad_Colonist* squads (including the
+    // Threat variants). Creepers have separate squads even in the same encounter.
+    auto* squad = a->m_oBehavior ? a->m_oBehavior->Squad : nullptr;
+    constexpr char prefix[] = "squad_colonist";
+    if (!squad || _strnicmp(squad->Tag.GetName(), prefix, sizeof(prefix) - 1) != 0)
+        return true;
+
+    ABioWorldInfo_execGetGlobalVariables_Parms globals{};
+    if (!GameUI::Call(a->WorldInfo, "Function SFXGame.BioWorldInfo.GetGlobalVariables", &globals) ||
+        !globals.ReturnValue)
+        return true;
+    auto plotSet = [&](int id) {
+        UBioGlobalVariableTable_execGetBool_Parms flag{};
+        flag.nIndex = id;
+        return GameUI::Call(globals.ReturnValue, "Function SFXGame.BioGlobalVariableTable.GetBool", &flag) &&
+               flag.ReturnValue;
+    };
+    // Save_Colonists in both encounter maps checks 7035 for Shepard's squad order.
+    constexpr int spareColonists = 7035;
+    constexpr int receivedGasGrenades = 3773;
+    return !(plotSet(spareColonists) && plotSet(receivedGasGrenades));
 }
 
 bool NodeLocation(ABioPawn* pawn, AimNode node, World::Vec& out)
@@ -373,8 +398,15 @@ Ray AimRay(AActor* self, const World::Vec& from, const FRotator& rot, float poin
 // collision cylinder. The geth drones have no aim nodes, and their cylinder centre is not on the
 // drone: shots there flew past (2026-11-14).
 constexpr uint8_t kZoneNode = 16;  // gNode for target zone i is kZoneNode + i (logging only)
-int AimPoints(ABioPawn* pawn, AimNode* nodes, World::Vec* points, int cap)
+int AimPoints(AActor* actor, AimNode* nodes, World::Vec* points, int cap)
 {
+    if (!actor->IsA(GAME_CLASS(ABioPawn))) {
+        nodes[0] = NodeChest;
+        points[0] = actor->CollisionComponent ? World::ToVec(actor->CollisionComponent->Bounds.Origin)
+                                              : World::ToVec(actor->Location);
+        return 1;
+    }
+    auto* pawn = static_cast<ABioPawn*>(actor);
     int n = 0;
     if (pawn->m_oBehavior) {
         for (int i = 0; i < 8 && n < cap; i++) {
@@ -403,7 +435,7 @@ int AimPoints(ABioPawn* pawn, AimNode* nodes, World::Vec* points, int cap)
 }
 
 // The first aim point of `pawn` the shot origin can reach; false (and the best point) when none.
-bool PickNode(AActor* self, const World::Vec& from, ABioPawn* pawn, AimNode& node, World::Vec& point)
+bool PickNode(AActor* self, const World::Vec& from, AActor* pawn, AimNode& node, World::Vec& point)
 {
     AimNode nodes[16];
     World::Vec points[16];
@@ -429,51 +461,53 @@ bool Shootable(AActor* a)
     return !a->bHidden && a->bCollideActors;
 }
 
-bool TargetValid(ABioBaseSquad* ours)
+bool EligibleTarget(ABioBaseSquad* ours, AActor* actor)
 {
-    return gTarget && World::HandleAlive(gTarget, gTargetIndex) && !gTarget->bDeleteMe && Shootable(gTarget) &&
-           Hostile(ours, gTarget);
+    if (actor->IsA(GAME_CLASS(ABioPawn)))
+        return Shootable(actor) && Hostile(ours, static_cast<ABioPawn*>(actor));
+    return World::ActiveThorianNode(actor, World::ThorianNode(actor));
 }
 
-// Nearest hostile within `range` of `self` (Shepard or the Mako); a visible one wins over any
-// hidden one.
-ABioPawn* Acquire(ABioPlayerController* pc, AActor* self, ABioBaseSquad* ours, const World::Vec& cam, float range)
+bool TargetValid(ABioBaseSquad* ours)
+{
+    return gTarget && World::HandleAlive(gTarget, gTargetIndex) && !gTarget->bDeleteMe && EligibleTarget(ours, gTarget);
+}
+
+// A clear shot at a hostile pawn takes precedence over shooting a mission object.
+AActor* Acquire(ABioPlayerController* pc, AActor* self, ABioBaseSquad* ours, const World::Vec& cam,
+                float range, bool clearPawnsOnly = false)
 {
     std::vector<ULevelBase*> levels;
     World::CollectLevels(pc, levels);
     const World::Vec me = World::ToVec(self->Location);
-    ABioPawn* bestSeen = nullptr;
-    ABioPawn* bestHidden = nullptr;
+    AActor* bestSeen = nullptr;
+    AActor* bestHidden = nullptr;
+    AActor* clearNode = nullptr; // only one neural node is active at a time
     float seenDist = range, hiddenDist = range;
     int candidates = 0;
     for (ULevelBase* level : levels) {
         for (int i = 0; i < level->Actors.Count; i++) {
             AActor* a = level->Actors.Data[i];
-            if (!a || a == self || a->bDeleteMe || !a->IsA(GAME_CLASS(ABioPawn)))
+            if (!a || a == self || a->bDeleteMe)
                 continue;
             const float d = Dist(me, World::ToVec(a->Location));
             if (d >= range || (bestSeen && d >= seenDist))
                 continue;  // out of range, or cannot beat the nearest visible one
-            if (!Hostile(ours, a))
+            const bool pawn = a->IsA(GAME_CLASS(ABioPawn));
+            if (!pawn && (clearPawnsOnly || bestSeen))
                 continue;
-            if (!Shootable(a)) {
-                static AActor* lastSkipped = nullptr;
-                if (a != lastSkipped)
-                    LOG_DEBUG("Combat: skipped %s (%s): hidden=%d collide=%d", a->GetFullName(false),
-                              World::GameName(static_cast<ABioPawn*>(a)->m_oBehavior).c_str(), int(a->bHidden),
-                              int(a->bCollideActors));
-                lastSkipped = a;
+            if (!EligibleTarget(ours, a))
                 continue;
-            }
             candidates++;
-            auto* pawn = static_cast<ABioPawn*>(a);
             AimNode node;
             World::Vec point;
-            if (PickNode(self, cam, pawn, node, point)) {
-                if (d < seenDist)
-                    seenDist = d, bestSeen = pawn;
-            } else if (d < hiddenDist) {
-                hiddenDist = d, bestHidden = pawn;
+            if (PickNode(self, cam, a, node, point)) {
+                if (!pawn)
+                    clearNode = a;
+                else if (d < seenDist)
+                    seenDist = d, bestSeen = a;
+            } else if (!clearPawnsOnly && pawn && d < hiddenDist) {
+                hiddenDist = d, bestHidden = a;
             }
         }
     }
@@ -481,7 +515,9 @@ ABioPawn* Acquire(ABioPlayerController* pc, AActor* self, ABioBaseSquad* ours, c
     if (candidates != lastCandidates)
         LOG_DEBUG("Combat: %d hostile(s) in range", candidates);
     lastCandidates = candidates;
-    return bestSeen ? bestSeen : bestHidden;
+    if (bestSeen)
+        return bestSeen;
+    return clearNode ? clearNode : bestHidden;
 }
 
 void SetTone(bool on)
@@ -502,7 +538,7 @@ void Release()
     gSearchCooldown = 0;
 }
 
-void Lock(ABioPawn* pawn)
+void Lock(AActor* pawn)
 {
     gTarget = pawn;
     gTargetIndex = pawn->ObjectInternalInteger;
@@ -510,10 +546,13 @@ void Lock(ABioPawn* pawn)
     gSettledLogged = 0;
     gNodeBlockedTicks = 0;
     gSearchCooldown = 0;  // when this one dies, the next is looked for at once
-    static ABioPawn* lastSpoken = nullptr;
+    static AActor* lastSpoken = nullptr;
     static ULONGLONG lastSpokenAt = 0;
-    std::string name = World::GameName(pawn->m_oBehavior);
+    const std::string name = pawn->IsA(GAME_CLASS(ABioPawn))
+                                 ? World::GameName(static_cast<ABioPawn*>(pawn)->m_oBehavior)
+                                 : World::GameName(static_cast<ABioArtPlaceable*>(pawn)->m_oBehavior);
     const ULONGLONG now = GetTickCount64();
+    gNextThreatCheck = now + kThreatCheckMs;
     if (pawn != lastSpoken || now - lastSpokenAt > 5000)  // re-aiming at the same enemy stays quiet
         Speech::Speak(name.empty() ? Vocab::TargetUnnamed : name, true);
     lastSpoken = pawn;
@@ -560,7 +599,7 @@ void AimAt(ABioPlayerController* pc, const World::Vec& cam, const World::Vec& po
 }
 
 // Weapon switch: the drawn weapon's name and type ("Avenger IV, Assault Rifle", as the inventory
-// names them) — a sighted player sees which weapon is out at a glance. Holstering for a cutscene
+// names them) вЂ” a sighted player sees which weapon is out at a glance. Holstering for a cutscene
 // and drawing the same weapon again stays quiet; a new pawn (a level load) is learned silently.
 ABioPawn* gWeaponPawn = nullptr;
 UBioItemWeapon* gWeaponItem = nullptr;
@@ -735,7 +774,7 @@ void Tick()
             return;
         }
         gSearchCooldown = kSearchTicks;
-        if (ABioPawn* next = Acquire(pc, self, ours, eye, range)) {
+        if (AActor* next = Acquire(pc, self, ours, eye, range)) {
             Lock(next);
             gSaidNoTargets = false;
         } else {
@@ -743,6 +782,13 @@ void Tick()
                 Speech::Speak(Vocab::NoTargets, true);
             gSaidNoTargets = true;
             return;
+        }
+    } else if (!gTarget->IsA(GAME_CLASS(ABioPawn))) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= gNextThreatCheck) {
+            gNextThreatCheck = now + kThreatCheckMs;
+            if (AActor* threat = Acquire(pc, self, ours, eye, range, true))
+                Lock(threat);
         }
     }
 
@@ -775,7 +821,7 @@ void Tick()
     if (!clear && ++gHiddenTicks > kLosGraceTicks) {
         // Hidden for a while: is another enemy in the open now? Keep this one if not.
         gHiddenTicks = 0;
-        ABioPawn* next = Acquire(pc, self, ours, eye, range);
+        AActor* next = Acquire(pc, self, ours, eye, range);
         if (next && next != gTarget) {
             Lock(next);
             PickNode(self, eye, gTarget, gNode, point);
@@ -793,8 +839,9 @@ void Tick()
     const Ray ray =
         (clear || sticky) && err < 90 ? AimRay(self, eye, rot, pointDist, gTarget, range + 500) : Ray::Blocked;
     bool onTarget;
-    if (ray == Ray::Past) {
-        const float radius = gTarget->CylinderComponent ? gTarget->CylinderComponent->CollisionRadius : 30.0f;
+    if (ray == Ray::Past && gTarget->IsA(GAME_CLASS(ABioPawn))) {
+        auto* pawn = static_cast<ABioPawn*>(gTarget);
+        const float radius = pawn->CylinderComponent ? pawn->CylinderComponent->CollisionRadius : 30.0f;
         const float miss = pointDist * std::sin(err * kPi / 180.0f);
         onTarget = miss <= std::max(kOnTargetMinMiss, radius * kOnTargetFrac);
     } else {

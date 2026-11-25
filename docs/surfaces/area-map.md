@@ -40,9 +40,10 @@ pin the player set is the only direction hint.
   `BIOA_STA20_01_DSG` holds Wards-map notes loaded on the Presidium). The scanner mirrors both
   (`World::Census`, verified live on the Presidium 2026-11-14: 35 → 23 notes, area map MapSTA20),
   with one scanner navigation assist. Across numbered maps sharing an area name (such as
-  `MapWAR40_01` and `MapWAR40_04`), the scanner also lists eligible area-map transitions and
-  active journal markers in visible levels. At boundaries between differently named areas,
-  the scanner includes those navigation markers within 100 meters of the player in 3D.
+  `MapWAR40_01` and `MapWAR40_04`), the scanner also lists eligible area-map transitions,
+  active journal markers and named points of interest in visible levels. This keeps the
+  shuttle bay door controls available from the main level of ExoGeni. Across differently
+  named areas, only transitions and active journal markers within 100 meters qualify.
   It describes markers outside the current map as “on another area map.”
 - Journal runtime state (which tasks were added, in what order): native
   `BioQuestProgressionMap.QuestProgression` (TMap, `m_oQuestProgress` on the plot manager);

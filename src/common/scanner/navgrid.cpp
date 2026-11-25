@@ -49,6 +49,7 @@ std::vector<World::Vec> gPath;
 // ends as a stall.
 constexpr float kSqueezeRadius = 20.f;
 bool gSqueeze = false;
+std::unordered_map<void*, int> gAvoidDoors;
 
 long long Key(int x, int y, int zb)
 {
@@ -211,7 +212,11 @@ bool Clear(const World::Vec& a, const World::Vec& b)
     World::Vec s{a.x, a.y, a.z + lift + ez};
     World::Vec e{b.x, b.y, b.z + lift + ez};
     World::TraceHit h = World::Trace(s, e, ext, true);
-    return !h.blocked || h.soft;
+    if (!h.blocked || !h.soft)
+        return !h.blocked;
+    const auto door = gAvoidDoors.find(h.by);
+    World::Vec pos;
+    return door == gAvoidDoors.end() || !World::Locate(h.by, door->second, pos);
 }
 
 // Floor all the way from floor a to floor b, probed closer than a cell: the player cannot step off a
@@ -484,6 +489,9 @@ Status Step(int traceBudget)
 }
 
 const std::vector<World::Vec>& Path() { return gPath; }
+
+void AvoidDoor(void* actor, int index) { gAvoidDoors[actor] = index; }
+void ClearAvoidedDoors() { gAvoidDoors.clear(); }
 
 void Avoid(std::vector<World::Vec> pawns) { gAvoid = std::move(pawns); }
 

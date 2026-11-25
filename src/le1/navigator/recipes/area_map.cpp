@@ -72,6 +72,7 @@ struct Note {
     std::string name, task, where;
     float meters = 0;
     bool located = false;
+    float x = 0, y = 0; // cursor position in map pixels
 };
 
 // Map 0..1 → world X/Y: the inverse of the native's mapping (0x140af6290).
@@ -91,14 +92,13 @@ World::Vec ToWorld(const GameUI::AreaMapBox& box, float nx, float ny)
 
 // The movie's own setDestination with its cursor on the note (a new pin) or its selection on the
 // pin (clears it): sound, pin, and fscommand SetDestination "x y" exactly as a right click.
-void PlaceDestination(void* panel, int index, bool clear)
+void PlaceDestination(void* panel, const Note& n, bool clear)
 {
     if (!clear) {
-        const std::string clip = NoteClip(index);
-        GameUI::FlashSetFloat(panel, "map.cursorPosition._x", GameUI::FlashFloat(panel, clip + "._x"));
-        GameUI::FlashSetFloat(panel, "map.cursorPosition._y", GameUI::FlashFloat(panel, clip + "._y"));
+        GameUI::FlashSetFloat(panel, "map.cursorPosition._x", n.x);
+        GameUI::FlashSetFloat(panel, "map.cursorPosition._y", n.y);
     }
-    GameUI::FlashSetFloat(panel, "map.nSelected", clear ? static_cast<float>(index) : -1.f);
+    GameUI::FlashSetFloat(panel, "map.nSelected", clear ? static_cast<float>(n.index) : -1.f);
     GameUI::FlashInvoke(panel, "map.setDestination");
 }
 
@@ -129,6 +129,7 @@ std::unique_ptr<GraphRender> BuildAreaMap()
     }
 
     std::vector<Note> notes;
+    const auto crane = GameUI::StringRef(World::kFerosCraneName);
     for (int i = 0; i < count && i < 500; i++) {
         const std::string clip = NoteClip(i);
         if (!FlashVisible(panel, clip))
@@ -145,9 +146,19 @@ std::unique_ptr<GraphRender> BuildAreaMap()
             continue;
         n.task = FlashText(panel, FlashElement(panel, "map.aMapNotesJournalTask", i));
         n.quest = n.type == kTypeDestination ? -1 : GameUI::FlashInt(panel, FlashElement(panel, "map.aMapNotesLinkedQuest", i));
+        n.x = GameUI::FlashFloat(panel, clip + "._x");
+        n.y = GameUI::FlashFloat(panel, clip + "._y");
+        World::Vec w = ToWorld(box, n.x / origW, n.y / origH);
+        if (box.valid && n.quest > 0 && n.name == crane && World::FerosPassage(w)) {
+            n.name = Vocab::FerosPassage;
+            n.type = 14; // transition
+            const bool swap = (box.maxX <= box.minX) != (box.maxY <= box.minY);
+            const float nx = (w.x - box.minX) / (box.maxX - box.minX);
+            const float ny = (w.y - box.minY) / (box.maxY - box.minY);
+            n.x = origW * (swap ? ny : nx);
+            n.y = origH * (swap ? nx : ny);
+        }
         if (havePlayer) {
-            const World::Vec w = ToWorld(box, GameUI::FlashFloat(panel, clip + "._x") / origW,
-                                         GameUI::FlashFloat(panel, clip + "._y") / origH);
             World::Vec at = pv.pos;
             const float units = Geo::Dist2D(at, w);
             n.meters = units;
@@ -189,7 +200,7 @@ std::unique_ptr<GraphRender> BuildAreaMap()
             vt.Announcements.emplace_back(NodeAnnouncement::Static(journalLabel));
 
         const int index = n.index;
-        vt.OnActivate = [panel, index, pin]() { PlaceDestination(panel, index, pin); };
+        vt.OnActivate = [panel, n, pin]() { PlaceDestination(panel, n, pin); };
         vt.StateText = [pin]() -> std::string { return pin ? Vocab::AreaMapDestinationCleared : Vocab::AreaMapDestinationSet; };
         if (n.quest != -1 && !pin)
             vt.OnSecondary = [panel, index]() { OpenJournal(panel, index); };
