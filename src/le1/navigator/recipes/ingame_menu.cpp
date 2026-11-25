@@ -170,8 +170,9 @@ std::string PauseMenuName()
 // movie's Up/Down (moveActive) move it with the SaveLoadMove sound — replayed through GameList.
 // Enter calls the movie's saveLoadOnPress, which acts on the ACTIVE slot, so it waits (checked
 // every build) until the game's cursor is on the slot that was spoken: a save or load must never
-// land on a neighbour because our keys were still in flight. If the cursors disagree with nothing in
-// flight, it walks the game's cursor to the spoken slot first. The four buttons call the movie's
+// land on a neighbour because our keys were still in flight. If the cursors still disagree (nothing
+// in flight, or the movie ignoring our keys, as it does for a while after opening with no active
+// slot), it clicks the spoken slot active through its block's onPress first. The four buttons call the movie's
 // own press functions; confirmations come up as message boxes.
 
 std::string BlockPath(int index)
@@ -227,8 +228,20 @@ struct PendingPress {
     std::string key;
     int index = -1;
     uint64_t until = 0;
-    bool resynced = false; // the game's cursor was already walked to the slot once
+    uint64_t since = 0;
+    bool clicked = false; // the slot was already clicked active once
 };
+
+// Make slot i the game's active slot the way a single mouse click does (pressFunction:
+// setActive(i), SaveLoadMove sound, right pane). Unlike replayed Up/Down this needs no known
+// starting point and works while the slider has no active slot at all (activeIndex -1), where
+// the movie was seen ignoring injected arrows for seconds. Mouse mode only for the click.
+void SaveLoadClick(void* panel, int i)
+{
+    GameUI::FlashSetBool(panel, "itemSlider.bUseMouseInput", true);
+    GameUI::FlashInvoke(panel, BlockPath(i) + ".onPress");
+    GameUI::FlashSetBool(panel, "itemSlider.bUseMouseInput", false);
+}
 PendingPress gPendingPress;
 
 std::unique_ptr<GraphRender> BuildSaveLoad()
@@ -266,20 +279,24 @@ std::unique_ptr<GraphRender> BuildSaveLoad()
         if (GetTickCount64() > gPendingPress.until) {
             LOG_WARN("SaveLoad: cursor never reached slot %d (at %d) — Enter dropped", gPendingPress.index, active);
             gPendingPress = {};
-        } else if (GameList::St().expectKey.empty()) {
-            if (active == gPendingPress.index) {
+        } else if (active == gPendingPress.index) {
+            if (GameList::St().expectKey.empty() || gPendingPress.clicked) {
                 gPendingPress = {};
                 GameUI::FlashInvoke(panel, "saveLoadOnPress");
-            } else if (active >= 0 && !gPendingPress.resynced) {
-                // The game's cursor is on another slot and none of our presses are in flight: walk
-                // it to the spoken slot (vanilla Up/Down) instead of waiting for it to come by
-                // itself. Rows are AddRow'd in slot order, so the slot index is the row ordinal.
-                LOG_INFO("SaveLoad: game cursor at %d, Enter on %d — moving it", active, gPendingPress.index);
-                gPendingPress.resynced = true;
-                GameList::St().haveGame = true;
-                GameList::St().gameOrdinal = active;
-                GameList::StepTo(gPendingPress.index, gPendingPress.key);
             }
+        } else if (!gPendingPress.clicked &&
+                   (GameList::St().expectKey.empty() || GetTickCount64() > gPendingPress.since + 400)) {
+            // The game's cursor is elsewhere (or nowhere) and our replayed presses aren't bringing
+            // it: click the spoken slot active, then press on the next build. Rows are AddRow'd in
+            // slot order, so the slot index is the row ordinal.
+            LOG_INFO("SaveLoad: game cursor at %d, Enter on %d — clicking it", active, gPendingPress.index);
+            gPendingPress.clicked = true;
+            SaveLoadClick(panel, gPendingPress.index);
+            GameList::State& st = GameList::St();
+            st.expectKey.clear();
+            st.haveGame = true;
+            st.gameOrdinal = gPendingPress.index;
+            st.lastGameKey = gPendingPress.key;
         }
     }
 
@@ -305,7 +322,10 @@ std::unique_ptr<GraphRender> BuildSaveLoad()
             if (!area.empty())
                 vt.Announcements.emplace_back(NodeAnnouncement::Static(area));
         }
-        vt.OnActivate = [key, i]() { gPendingPress = {key, i, GetTickCount64() + 2000}; };
+        vt.OnActivate = [key, i]() {
+            const uint64_t now = GetTickCount64();
+            gPendingPress = {key, i, now + 2000, now};
+        };
         vt.OnTooltip = [panel, profiles]() {
             if (!GameList::St().expectKey.empty())
                 return; // the right pane still shows the previous slot

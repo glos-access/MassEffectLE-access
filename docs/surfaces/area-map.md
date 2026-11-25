@@ -38,7 +38,12 @@ pin the player set is the only direction hint.
   `_DS2`/`_LAY` names a loaded level whose own `BioWorldInfo.m_oAreaMap` it is; outside every
   volume the persistent level's. One level often holds several maps (`BIOA_STA60_00_DSG`: three;
   `BIOA_STA20_01_DSG` holds Wards-map notes loaded on the Presidium). The scanner mirrors both
-  (`World::Census`, verified live on the Presidium 2026-11-14: 35 → 23 notes, area map MapSTA20).
+  (`World::Census`, verified live on the Presidium 2026-11-14: 35 → 23 notes, area map MapSTA20),
+  with one scanner navigation assist. Across numbered maps sharing an area name (such as
+  `MapWAR40_01` and `MapWAR40_04`), the scanner also lists eligible area-map transitions and
+  active journal markers in visible levels. At boundaries between differently named areas,
+  the scanner includes those navigation markers within 100 meters of the player in 3D.
+  It describes markers outside the current map as “on another area map.”
 - Journal runtime state (which tasks were added, in what order): native
   `BioQuestProgressionMap.QuestProgression` (TMap, `m_oQuestProgress` on the plot manager);
   the journal handler's `lstQuests` holds `GuiQuestInfo {sName, nID, nAdded, bComplete, bUpdated}`

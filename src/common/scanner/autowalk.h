@@ -18,6 +18,8 @@ struct Target {
     int index = -1;
     World::Vec pos;   // last known position (used if the actor goes away)
     std::string name;
+    bool vehicle = false;
+    bool transition = false;
 };
 
 /// Install the movement hook. Call once at init.

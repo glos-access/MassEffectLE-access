@@ -131,6 +131,7 @@ inline constexpr const char* ScanStateWords[][2] = {
 inline constexpr const char* ScanNothing = "Nothing nearby";
 inline constexpr const char* ScanNoSelection = "Nothing selected";
 inline constexpr const char* ScanGone = "gone";
+inline constexpr const char* ScanOtherMap = "on another area map";
 inline constexpr const char* ScanNoObjective = "The current objective has no map marker";
 
 // ---- area map (docs/surfaces/area-map.md) ----
@@ -236,10 +237,6 @@ inline std::string DriveGateClosed(const std::string& panel, int m, const char* 
 {
     return "A closed gate blocks the way, auto drive stopped. It opens from " + panel + ", " + Meters(m) + ", " +
            dir + ", selected in the scanner";
-}
-inline std::string DriveHazardStop(const std::string& name, int m, const char* dir)
-{
-    return "Lava ahead, auto drive stopped. " + name + ", " + Meters(m) + ", " + dir;
 }
 inline constexpr const char* WalkTargetGone = "Target no longer there, auto walk stopped";
 inline constexpr const char* WalkSearchingFurther = "Searching for a longer way";

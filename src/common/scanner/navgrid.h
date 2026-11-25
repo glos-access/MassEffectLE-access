@@ -48,6 +48,13 @@ const std::vector<World::Vec>& Path();
 /// and characters pass: they move). The same sweep the search uses between cells.
 bool ClearBetween(const World::Vec& fromCentre, const World::Vec& toCentre);
 
+/// Check the floor as well as body clearance before cutting a corner on a ledge approach.
+bool WalkableBetween(const World::Vec& fromCentre, const World::Vec& toCentre);
+
+/// From a reachable lip, validate a short, downward-only step to an authored transition.
+/// Returns the supported pawn-centre landing at the marker.
+bool DropToTransition(const World::Vec& lip, const World::Vec& marker, World::Vec& landing);
+
 void Cancel();
 
 } // namespace NavGrid

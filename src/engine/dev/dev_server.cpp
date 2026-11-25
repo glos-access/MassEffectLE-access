@@ -554,7 +554,7 @@ std::string FloorProbe(const World::Vec& a, const World::Vec& b, int n, float up
 }
 
 // Run the walk planner's grid search from the player to a pawn-centre point, all in one frame.
-std::string GridPlan(const World::Vec& goal, float reach, bool wide, bool squeeze)
+std::string GridPlan(const World::Vec& goal, float reach, bool wide, bool squeeze, bool transition)
 {
     World::PlayerView pv;
     if (!World::Player(pv))
@@ -570,6 +570,16 @@ std::string GridPlan(const World::Vec& goal, float reach, bool wide, bool squeez
     for (const World::Vec& p : NavGrid::Path()) {
         snprintf(line, sizeof line, "  (%.0f, %.0f, %.0f)\n", p.x, p.y, p.z);
         out += line;
+    }
+    if (transition && (st == NavGrid::Status::Partial || st == NavGrid::Status::Failed)) {
+        World::Vec landing;
+        const auto& path = NavGrid::Path();
+        if (NavGrid::DropToTransition(path.empty() ? pv.pos : path.back(), goal, landing)) {
+            snprintf(line, sizeof line, "  transition drop to (%.0f, %.0f, %.0f)\n", landing.x, landing.y, landing.z);
+            out += line;
+        } else {
+            out += "  no transition drop\n";
+        }
     }
     NavGrid::Cancel();
     return out;
@@ -927,7 +937,8 @@ std::string Route(const Request& req, int& status)
         const float reach = f("reach", 120);
         const bool wide = !QueryParam(req.query, "wide").empty();
         const bool squeeze = !QueryParam(req.query, "squeeze").empty();
-        return OnGameThread([goal, reach, wide, squeeze] { return GridPlan(goal, reach, wide, squeeze); });
+        const bool transition = QueryParam(req.query, "transition") == "1";
+        return OnGameThread([=] { return GridPlan(goal, reach, wide, squeeze, transition); });
     }
     if (req.path == "/census")
         return OnGameThread(CensusText);

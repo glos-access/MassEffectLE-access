@@ -51,6 +51,9 @@ constexpr float kBendSpeed = 900.f;        // facing 60 degrees or more off the 
 // Along a drop-off (Noveria's highway on its cliffs): no boost and this at most. A Mako at full
 // speed that hits a bump on a bend spins, and went over the edge (2026-11-15).
 constexpr float kDropSpeed = 1700.f;
+constexpr float kDoorSpeed = 600.f;    // through a door that opens by itself (it opens as the Mako nears)
+constexpr float kDoorNear = 500.f;     // a door spot this near a route leg is on the route
+constexpr float kDoorHeight = 800.f;   // ...and within this height of it
 constexpr float kDecel = 1200.f;           // braking we count on (units/s^2) when slowing for what comes
 constexpr float kCornerAhead = 8000.f;     // corners this far along the route are braked for
 constexpr float kArriveSpeed = 700.f;      // speed at arriving reach of the goal
@@ -69,6 +72,7 @@ constexpr float kYawDamp = 0.3f;           // steer on the heading this many sec
 constexpr int kTurnErr = 110;              // facing further off than this (degrees) when slow: back and turn
 constexpr int kTurnDoneErr = 50;
 constexpr float kTurnSpeed = 400.f;
+constexpr int kEdgeTurnErr = 60;           // facing further off than this toward an edge: stop and turn
 constexpr ULONGLONG kTurnLegMs = 1500;     // a turn goes back and forth (a K-turn) in legs this long
 constexpr ULONGLONG kTurnMs = 9000;        // ...for at most this long, then it counts as stuck
 constexpr float kStallProgress = 400.f;    // must move this far (4 m)...
@@ -98,6 +102,10 @@ constexpr ULONGLONG kOffRouteGraceMs = 2000; // no off-route replanning this soo
 constexpr int kQuickFailRetries = 3;       // a search dead at once (mid-jump: no ground): retry this often
 constexpr ULONGLONG kRetryMs = 600;
 constexpr float kHazardSteps[] = {300.f, 700.f, 1100.f, 1500.f, 1900.f}; // points checked along a heading
+constexpr float kEdgeSteps[] = {250.f, 500.f, 800.f}; // turning or backing: ground looked for this far that way...
+constexpr float kEdgeHazardMargin = 200.f;  // ...and deadly volumes this near those points
+constexpr float kEdgeHazardAbove = 250.f;   // (the hull rides this far above a volume at ground level)
+constexpr float kEdgeDrop = 1000.f;            // ...within this far below the hull, or it is an edge
 
 // Circling (ToggleCircle).
 constexpr float kCircleRadius = 4500.f;    // orbit this far from the target (45 m)...
@@ -134,6 +142,8 @@ size_t gNext = 0;            // the route point steered at
 ULONGLONG gPhaseUntil = 0;
 ULONGLONG gJetsUntil = 0;   // recovery: jump jets on until then
 float gRevSteer = 0;         // recovery: steering while backing up
+bool gTurnHeld = false;       // turning on the spot: both ways unsafe, holding still
+bool gEdgeBraking = false;    // braking: facing off the route toward an edge
 ULONGLONG gTurnStart = 0;
 ULONGLONG gProgressAt = 0;
 World::Vec gProgressPos;
@@ -212,6 +222,27 @@ bool LavaBelow(const World::Vec& pos)
             std::fabs(pos.y - h.centre.y) <= h.extent.y + kHazardMargin &&
             pos.z - (h.centre.z + h.extent.z) < kJetsLavaClear)
             return true;
+    return false;
+}
+
+// Would moving this way (forward, or backing) for a few metres take the Mako into a deadly volume or
+// off an edge? Turning on the spot and backing out of a stall go by the hull, not the route: on
+// Feros' skyway a K-turn backed off the side into the kill trigger (BIOA_WAR40, 2026-11-20).
+bool UnsafeWay(const World::PlayerView& pv, bool back)
+{
+    const int yaw = (pv.bodyYaw + (back ? 32768 : 0)) & 0xFFFF;
+    for (float d : kEdgeSteps) {
+        const World::Vec p = Ahead(pv.pos, yaw, d);
+        // At the hull's height only: HazardAhead's height slack takes in the kill box under the
+        // skyway's deck too, which would make every way unsafe up there.
+        for (const World::Hazard& h : gHazards)
+            if (!h.shaped && !Inside(h, pv.pos, 0) && std::fabs(p.x - h.centre.x) <= h.extent.x + kEdgeHazardMargin &&
+                std::fabs(p.y - h.centre.y) <= h.extent.y + kEdgeHazardMargin &&
+                p.z >= h.centre.z - h.extent.z - kEdgeHazardMargin && p.z <= h.centre.z + h.extent.z + kEdgeHazardAbove)
+                return true;
+        if (!World::Trace({p.x, p.y, pv.pos.z + 100.f}, {p.x, p.y, pv.pos.z - kEdgeDrop}, {}, false).blocked)
+            return true;
+    }
     return false;
 }
 
@@ -319,7 +350,8 @@ void Plan(const World::Vec& from, bool climb = false, bool hold = true)
     for (const World::Hazard& h : gHazards)
         LOG_INFO("AutoDrive:   %s%s at (%.0f, %.0f, %.0f) half (%.0f, %.0f, %.0f)", h.why.c_str(), h.shaped ? " [brush]" : "", h.centre.x, h.centre.y,
                  h.centre.z, h.extent.x, h.extent.y, h.extent.z);
-    DriveGrid::Begin(from, goal, reach, gHazards, gStuckSpots, climb);
+    DriveGrid::Begin(from, goal, reach, gHazards, gStuckSpots, climb,
+                     gGating ? gGate.extent.z + kStreamHull : -1.f);
     if (hold || gNext >= gRoute.size())
         gPhase = Phase::Plan;
     else if (gPhase == Phase::Plan || gPhase == Phase::Reverse)
@@ -348,14 +380,24 @@ void StopWithWhere(const World::PlayerView& pv, const World::Vec& goal, bool noR
 {
     if (noRoute && StopForGate(pv, goal))
         return;
+    if (noRoute && gGating) {
+        LOG_INFO("AutoDrive: no drivable approach to the streaming volume at (%.0f, %.0f, %.0f); trying another approach",
+                 gGate.centre.x, gGate.centre.y, gGate.centre.z);
+        gUsedGates.push_back(gGate.actor);
+        gGating = false;
+        gRoute.clear();
+        gNext = 0;
+        gReplans = 0;
+        ResetProgress(pv.pos);
+        Plan(pv.pos);
+        return;
+    }
     const std::string name = gTarget.name;
     const float d = Geo::Dist2D(pv.pos, goal);
     const char* dir = DirectionWord(pv, goal);
     Stop(nullptr);
     std::string say;
-    if (HazardAhead(pv.pos, Geo::YawTo(pv.pos, goal)))
-        say = Vocab::DriveHazardStop(name, Geo::Meters(d), dir);
-    else if (noRoute && d < kNearestStop)
+    if (noRoute && d < kNearestStop)
         say = Vocab::DriveAsCloseAsCan(name, Geo::Meters(d), dir);
     else if (noRoute)
         say = Vocab::DriveNoRoute(name, Geo::Meters(d), dir);
@@ -670,7 +712,10 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         return true;
     }
     // Upside down for a while (not just mid-jump or a bounce): the game's upright action is needed.
-    if (!pv.tilted) {
+    // The inverted flag also comes on while rolling along a bank. Require the roof
+    // to face within 30 degrees of straight down and the hull to have settled.
+    const float upZ = std::cos(pv.pitch * Geo::kPi / 180.f) * std::cos(pv.roll * Geo::kPi / 180.f);
+    if (!pv.tilted || upZ > -0.866f || pv.speed > 50.f || std::fabs(pv.verticalSpeed) > 50.f) {
         gFlippedSince = 0;
     } else if (!gFlippedSince) {
         gFlippedSince = now;
@@ -736,6 +781,10 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     }
 
     if (gPhase == Phase::Reverse) {
+        if (now < gPhaseUntil && UnsafeWay(pv, true)) {
+            LOG_INFO("AutoDrive: deadly ground or an edge behind, backing up no further");
+            gPhaseUntil = now;
+        }
         if (now < gPhaseUntil) {
             Put(pv, gRevSteer, -1, inj);
             inj.jets = now < gJetsUntil;
@@ -880,11 +929,29 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
     gLastBodyYaw = pv.bodyYaw;
     gLastYawAt = now;
 
+    // Facing well off the route and heading for an edge or a deadly volume (spun round on the
+    // skyway, the steering's wide arc went off its side): brake, then turn on the spot, which
+    // checks each way it moves.
+    if (gPhase == Phase::Drive && absErr > Deg(kEdgeTurnErr) && UnsafeWay(pv, pv.forwardVel < 0)) {
+        if (pv.speed > kTurnSpeed) {
+            if (!gEdgeBraking)
+                LOG_INFO("AutoDrive: facing %d deg off toward an edge or deadly ground, braking", err * 360 / 65536);
+            gEdgeBraking = true;
+            Put(pv, 0, pv.forwardVel >= 0 ? -1.f : 1.f, inj);
+            return true;
+        }
+        LOG_INFO("AutoDrive: facing %d deg off toward an edge or deadly ground, turning on the spot", err * 360 / 65536);
+        gPhase = Phase::Turn;
+        gTurnStart = now;
+        gTurnHeld = false;
+    }
+    gEdgeBraking = false;
     // Facing well away and slow: a reversing turn swings the nose round in less room.
     if (gPhase == Phase::Drive && absErr > Deg(kTurnErr) && pv.speed < kTurnSpeed) {
         LOG_INFO("AutoDrive: facing %d deg off, turning on the spot", err * 360 / 65536);
         gPhase = Phase::Turn;
         gTurnStart = now;
+        gTurnHeld = false;
     }
     float steer, throttle;
     if (gPhase == Phase::Turn) {
@@ -893,7 +960,19 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         } else {
             // Legs back and forth: backing with the wheels turned away, then forward turned toward,
             // both swing the nose toward the route.
-            const bool back = ((now - gTurnStart) / kTurnLegMs) % 2 == 0;
+            bool back = ((now - gTurnStart) / kTurnLegMs) % 2 == 0;
+            if (UnsafeWay(pv, back)) {
+                if (UnsafeWay(pv, !back)) {
+                    // Hemmed in both ways: hold still; the stall check backs off or gives up.
+                    if (!gTurnHeld)
+                        LOG_INFO("AutoDrive: turning: deadly ground or an edge both ways, holding still");
+                    gTurnHeld = true;
+                    Put(pv, 0, pv.speed > kBrakeSpeed ? (pv.forwardVel >= 0 ? -1.f : 1.f) : 0.f, inj);
+                    return true;
+                }
+                back = !back;
+            }
+            gTurnHeld = false;
             const float toward = err > 0 ? 1.f : -1.f;
             Put(pv, back ? -toward : toward, back ? -0.7f : 0.6f, inj);
             return true;
@@ -925,6 +1004,21 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
             const int turn = std::abs(Geo::YawDelta(Geo::YawTo(prev, gRoute[k]), Geo::YawTo(gRoute[k], gRoute[k + 1])));
             ahead = std::min(ahead, BrakeFor(CornerSpeed(turn * 360.f / 65536.f), along - look));
             along += Geo::Dist2D(gRoute[k], gRoute[k + 1]);
+        }
+        // Doors that open as the Mako comes near: at speed one is still shut when it gets there.
+        float legStart = 0;
+        World::Vec a = pv.pos;
+        for (size_t k = gNext; k < gRoute.size() && legStart < kCornerAhead; k++) {
+            const World::Vec& b = gRoute[k];
+            const float len = Geo::Dist2D(a, b);
+            for (const World::Vec& q : DriveGrid::DoorSpots()) {
+                if (std::fabs(q.z - b.z) > kDoorHeight || SegDist(q, a, b) > kDoorNear)
+                    continue;
+                const float t = len > 1.f ? std::clamp(((q.x - a.x) * (b.x - a.x) + (q.y - a.y) * (b.y - a.y)) / (len * len), 0.f, 1.f) : 0.f;
+                ahead = std::min(ahead, BrakeFor(kDoorSpeed, legStart + t * len - kDoorNear));
+            }
+            legStart += len;
+            a = b;
         }
     }
     ahead = std::min(ahead, BrakeFor(kArriveSpeed, d - kArriveReach));
@@ -1027,6 +1121,7 @@ void OnTick(bool scannerActive)
     if (!scannerActive || !World::PlayerHasControl()) {
         if (!gPausedAt) {
             gPausedAt = now;
+            gFlippedSince = 0;
             LOG_INFO("AutoDrive: paused (no control)");
         } else if (now - gPausedAt > kPauseMs) {
             Stop(Vocab::DriveStopped);
@@ -1140,6 +1235,12 @@ void OnTick(bool scannerActive)
         break;
     }
     case DriveGrid::Status::Failed: {
+        if (gPlanFromEnd && gPhase != Phase::Plan && gNext < gRoute.size()) {
+            // A continuation failed ahead of us. Finish the current stretch so the
+            // game can stream in the road before retrying from the actual hull.
+            LOG_INFO("AutoDrive: no continuation yet; driving to the end of the current route");
+            break;
+        }
         if (DriveGrid::Expansions() < 5 && ++gQuickFails <= kQuickFailRetries) {
             LOG_INFO("AutoDrive: the search died at the start (airborne?), trying again");
             gRetryAt = now + kRetryMs;

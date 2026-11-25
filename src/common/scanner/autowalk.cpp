@@ -68,6 +68,7 @@ Target gTarget;
 std::vector<World::Vec> gRoute;
 size_t gNext = 0;
 bool gPartial = false;
+bool gDropApproach = false; // final leg walks off a checked lip to the lower transition
 bool gAnnounce = false; // say "Walking to" once the current plan lands (first plan only)
 bool gTriedNodes = false;
 int gReplans = 0;
@@ -80,6 +81,9 @@ bool gInCover = false; // snapped into cover this walk and not out yet (logs ent
 int gCoverSnaps = 0;   // times snapped into cover near gCoverSnapAt
 World::Vec gCoverSnapAt;
 bool gAvoiding = false; // the grid routes round the characters near (set after a stall)
+std::vector<World::Vec> gBlockedSteps; // local to this journey; a sweep can miss a physical blocker
+World::Vec gBoardProbePos;
+ULONGLONG gBoardProbeAt = 0;
 
 // The goal sits in a part of the level that is streamed out (no collision: the grid cannot see
 // it). Walk into the streaming volume that shows it (stairwell, corridor), wait for the chunks,
@@ -500,6 +504,7 @@ void BeginGrid(const World::PlayerView& pv, const World::Vec& goal)
 // stall go straight to the grid, since the AI route is what just failed.
 void Plan(const World::PlayerView& pv, const World::Vec& goal, bool useNodes)
 {
+    gDropApproach = false;
     gRoute.clear();
     gNext = 0;
     gPartial = false;
@@ -530,7 +535,7 @@ void Plan(const World::PlayerView& pv, const World::Vec& goal, bool useNodes)
         BeginGate(pv, goal);
         return;
     }
-    if (World::DirectlyReachable(gTarget.actor, gTarget.index, goal)) {
+    if (gBlockedSteps.empty() && World::DirectlyReachable(gTarget.actor, gTarget.index, goal)) {
         LOG_INFO("AutoWalk: direct path to %s", gTarget.name.c_str());
         gRoute.push_back(goal);
         BeginWalking(pv, goal);
@@ -564,7 +569,8 @@ void Arrive(const World::PlayerView& pv, const World::Vec& goal)
     }
     gPhase = Phase::Idle;
     NavGrid::Cancel();
-    World::SetViewYaw(Geo::YawTo(pv.pos, goal));
+    if (!gTarget.vehicle)
+        World::SetViewYaw(Geo::YawTo(pv.pos, goal));
     LOG_INFO("AutoWalk: arrived at %s (%.0f, %.0f)", gTarget.name.c_str(), pv.pos.x, pv.pos.y);
     Speech::Speak(Vocab::WalkArrived(gTarget.name), true);
 }
@@ -579,7 +585,8 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         Stop(Vocab::WalkCancelled);
         return false;
     }
-    if (gPhase != Phase::Walking)
+    // Even while the grid is searching, a vehicle in reach can already be boarded.
+    if (gPhase != Phase::Walking && !(gPhase == Phase::Planning && gTarget.vehicle && gLift == Lift::None))
         return false; // planning, or at an elevator: stand still
     World::PlayerView pv;
     if (!World::Player(pv))
@@ -599,12 +606,37 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         World::Selection sel;
         usable = World::CurrentSelection(sel) && sel.actor == gTarget.actor && !sel.combat && sel.inUseRange;
     }
-    if (usable || Near(pv.pos, goal, reach)) {
+    const bool boarding = gLift == Lift::None && gTarget.vehicle;
+    const bool reached = gDropApproach
+        ? Near(pv.pos, gRoute.back(), reach) && std::fabs(pv.pos.z - gRoute.back().z) < 40.f
+        : Near(pv.pos, goal, reach);
+    if (usable || (!boarding && reached)) {
         Arrive(pv, goal);
         return false;
     }
 
     ULONGLONG now = GetTickCount64();
+    if (boarding) {
+        // The road may pass a boarding spot before it turns toward the hull. Give
+        // the reticle time to select the vehicle there, including when it is above us.
+        if (gBoardProbeAt && now - gBoardProbeAt < 450) {
+            ResetProgress(pv.pos);
+            return false;
+        }
+        if ((!gBoardProbeAt || Geo::Dist3D(pv.pos, gBoardProbePos) >= 150.f) &&
+            World::WithinUseRange(gTarget.actor)) {
+            const World::TraceHit hit = World::Trace(pv.pos, goal, {}, true);
+            if ((!hit.blocked || hit.by == gTarget.actor) && World::FaceCamera(goal, 0.2f)) {
+                gBoardProbeAt = now;
+                gBoardProbePos = pv.pos;
+                LOG_INFO("AutoWalk: facing the vehicle in use range at (%.0f, %.0f, %.0f)", pv.pos.x, pv.pos.y, pv.pos.z);
+                ResetProgress(pv.pos);
+                return false;
+            }
+        }
+    }
+    if (gPhase != Phase::Walking)
+        return false;
     if (gGating) {
         if (now - gGateCheckAt >= kGateCheckMs) {
             gGateCheckAt = now;
@@ -634,14 +666,17 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         Plan(pv, goal, true);
         return false;
     }
-    if (!gPartial && !gGating)
+    if (!gPartial && !gGating && !gDropApproach)
         gRoute.back() = goal;
 
     // A point counts as passed once it is close AND the way on to the next one is open from here;
     // otherwise it is a corner to round first (cutting it walks into the wall it routes around).
     while (gNext + 1 < gRoute.size()) {
         float d = Geo::Dist2D(pv.pos, gRoute[gNext]);
-        if (d >= kWaypointReach || (d >= kWaypointClose && !NavGrid::ClearBetween(pv.pos, gRoute[gNext + 1])))
+        if (d >= kWaypointReach)
+            break;
+        if (d >= kWaypointClose && (gDropApproach ? !NavGrid::WalkableBetween(pv.pos, gRoute[gNext + 1])
+                                                  : !NavGrid::ClearBetween(pv.pos, gRoute[gNext + 1])))
             break;
         gNext++;
     }
@@ -682,7 +717,17 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
             std::vector<World::Vec> pawns = World::PawnsNear(pv.pos, kAvoidPawnsNear);
             LOG_INFO("AutoWalk: stalled at point %zu of %zu, grid re-plan %d, round %zu characters near", gNext,
                      gRoute.size(), gReplans, pawns.size());
+            // Keep the failed heading out of both the grid search and its smoothed
+            // route. A step sideways can clear a corner that repeated sweeps allow.
+            float distance = Geo::Dist2D(pv.pos, aim);
+            if (distance > 1.f) {
+                const float scale = std::min(60.f, distance) / distance;
+                gBlockedSteps.push_back({pv.pos.x + (aim.x - pv.pos.x) * scale,
+                                         pv.pos.y + (aim.y - pv.pos.y) * scale, pv.pos.z});
+                Known().points.clear();
+            }
             gAvoiding = !pawns.empty();
+            pawns.insert(pawns.end(), gBlockedSteps.begin(), gBlockedSteps.end());
             NavGrid::Avoid(std::move(pawns));
             ResetProgress(pv.pos);
             Plan(pv, goal, false);
@@ -753,7 +798,7 @@ void PumpPlanner()
     if (st == NavGrid::Status::Failed && gAvoiding && !gGating && World::Player(pv) && Goal(goal)) {
         LOG_INFO("AutoWalk: no way round the characters near; planning through them");
         gAvoiding = false;
-        NavGrid::Avoid({});
+        NavGrid::Avoid(gBlockedSteps);
         BeginGrid(pv, goal);
         return;
     }
@@ -783,6 +828,22 @@ void PumpPlanner()
         gGating = true;
         if (TryDetour(pv, goal))
             return;
+    }
+    if (!gGating && gLift == Lift::None && gTarget.transition &&
+        (st == NavGrid::Status::Partial || st == NavGrid::Status::Failed)) {
+        const auto& approach = NavGrid::Path();
+        const World::Vec lip = approach.empty() ? pv.pos : approach.back();
+        World::Vec landing;
+        if (NavGrid::DropToTransition(lip, goal, landing)) {
+            gRoute = approach;
+            gRoute.push_back(landing);
+            gPartial = false;
+            gDropApproach = true;
+            LOG_INFO("AutoWalk: transition drop from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f)",
+                     lip.x, lip.y, lip.z, landing.x, landing.y, landing.z);
+            BeginWalking(pv, goal);
+            return;
+        }
     }
     if (st == NavGrid::Status::Found || st == NavGrid::Status::Partial) {
         gRoute = NavGrid::Path();
@@ -822,6 +883,8 @@ void PumpPlanner()
 // is on another floor one serves, else on foot.
 void PlanJourney(const World::PlayerView& pv, const World::Vec& target)
 {
+    gBlockedSteps.clear();
+    gBoardProbeAt = 0;
     gReplans = 0;
     gLegs = 0;
     gInCover = false;
@@ -923,7 +986,7 @@ void Start(const Target& target)
         Speech::Speak(Vocab::WalkTargetGone, true);
         return;
     }
-    if (Near(pv.pos, goal, kArriveReach)) {
+    if (!gTarget.vehicle && Near(pv.pos, goal, kArriveReach)) {
         Arrive(pv, goal);
         return;
     }

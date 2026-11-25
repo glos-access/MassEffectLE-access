@@ -425,44 +425,59 @@ Status Step(int traceBudget)
         for (auto& d : kDirs) {
             int nx = cx + d[0], ny = cy + d[1];
             float wx = (nx + 0.5f) * kCell, wy = (ny + 0.5f) * kCell;
-            World::Vec np;
             bool first = gExpansions == 1; // log the start cell's neighbours: why a search dies at once
-            if (!ProbeCached(nx, ny, wx, wy, p.z, np)) {
+            // False when the way to np is blocked or has a gap; true when np was queued, or needs not be.
+            auto consider = [&](const World::Vec& np, const char* what) {
+                float fz = np.z;
+                long long key = Key(nx, ny, Bucket(fz));
+                auto it = gIndex.find(key);
+                if (it != gIndex.end() && gNodes[it->second].closed)
+                    return true;
+                float g = gNodes[i].g + Geo::Dist2D(p, np) + std::fabs(fz - p.z);
+                if (it != gIndex.end() && g >= gNodes[it->second].g)
+                    return true;
+                if (!Clear(p, np)) {
+                    if (first)
+                        LOG_INFO("NavGrid:  (%d,%d) %s z=%.0f but blocked", d[0], d[1], what, fz);
+                    return false;
+                }
+                if (!NoGap(p, np)) {
+                    if (first)
+                        LOG_INFO("NavGrid:  (%d,%d) %s z=%.0f but a gap on the way", d[0], d[1], what, fz);
+                    return false;
+                }
                 if (first)
-                    LOG_INFO("NavGrid:  (%d,%d) no floor near z=%.0f", d[0], d[1], p.z);
-                continue;
+                    LOG_INFO("NavGrid:  (%d,%d) open, %s z=%.0f", d[0], d[1], what, fz);
+                int idx;
+                if (it == gIndex.end()) {
+                    idx = static_cast<int>(gNodes.size());
+                    gNodes.push_back({np, g, i, false});
+                    gIndex.emplace(key, idx);
+                } else {
+                    idx = it->second;
+                    gNodes[idx].g = g;
+                    gNodes[idx].parent = i;
+                }
+                gOpen.push({g + gWeight * Heuristic(np), idx});
+                return true;
+            };
+            World::Vec np;
+            if (ProbeCached(nx, ny, wx, wy, p.z, np)) {
+                if (consider(np, "floor"))
+                    continue;
+            } else if (first) {
+                LOG_INFO("NavGrid:  (%d,%d) no floor near z=%.0f", d[0], d[1], p.z);
             }
-            float fz = np.z;
-            long long key = Key(nx, ny, Bucket(fz));
-            auto it = gIndex.find(key);
-            if (it != gIndex.end() && gNodes[it->second].closed)
-                continue;
-            float g = gNodes[i].g + Geo::Dist2D(p, np) + std::fabs(fz - p.z);
-            if (it != gIndex.end() && g >= gNodes[it->second].g)
-                continue;
-            if (!Clear(p, np)) {
-                if (first)
-                    LOG_INFO("NavGrid:  (%d,%d) floor z=%.0f but blocked", d[0], d[1], fz);
-                continue;
+            // From a node off its cell's centre (the start, or a point found this way), the point
+            // straight on from it is the cell's second candidate. A slot narrower than a cell and off
+            // the grid's lines has its cells' floor points on its walls (Feros, BIOA_WAR20: Shepard in
+            // a cleft in the rubble 15 off the cell centres, every first step blocked); the straight-on
+            // points follow it. A node at its cell's centre has none: that point is the cell's own.
+            float sx = p.x + d[0] * kCell, sy = p.y + d[1] * kCell, sz;
+            if (std::fabs(sx - wx) > 5.f || std::fabs(sy - wy) > 5.f) {
+                if (ProbeFloor(sx, sy, p.z, sz) && Supported(sx, sy, sz, p.z))
+                    consider({sx, sy, sz}, "straight on");
             }
-            if (!NoGap(p, np)) {
-                if (first)
-                    LOG_INFO("NavGrid:  (%d,%d) floor z=%.0f but a gap on the way", d[0], d[1], fz);
-                continue;
-            }
-            if (first)
-                LOG_INFO("NavGrid:  (%d,%d) open, floor z=%.0f", d[0], d[1], fz);
-            int idx;
-            if (it == gIndex.end()) {
-                idx = static_cast<int>(gNodes.size());
-                gNodes.push_back({np, g, i, false});
-                gIndex.emplace(key, idx);
-            } else {
-                idx = it->second;
-                gNodes[idx].g = g;
-                gNodes[idx].parent = i;
-            }
-            gOpen.push({g + gWeight * Heuristic(np), idx});
         }
     }
     return gStatus;
@@ -473,6 +488,52 @@ const std::vector<World::Vec>& Path() { return gPath; }
 void Avoid(std::vector<World::Vec> pawns) { gAvoid = std::move(pawns); }
 
 void Squeeze(bool on) { gSqueeze = on; }
+
+bool WalkableBetween(const World::Vec& from, const World::Vec& to)
+{
+    const float hh = gShape.halfHeight;
+    return Walkable({from.x, from.y, from.z - hh}, {to.x, to.y, to.z - hh});
+}
+
+bool DropToTransition(const World::Vec& lip, const World::Vec& marker, World::Vec& landing)
+{
+    // Only bridge the final few metres to the lower transition. Probe the whole
+    // runout: a platform across a chasm must never look like a step down.
+    constexpr float maxDrop = 320.f;
+    const float length = Geo::Dist2D(lip, marker);
+    if (length < 1.f || length > 400.f || lip.z <= marker.z)
+        return false;
+    World::PawnShape shape;
+    if (!World::Shape(shape))
+        return false;
+    const float top = lip.z - shape.halfHeight;
+    const int samples = static_cast<int>(std::ceil(length / kGapProbe));
+    float floor = top;
+    for (int i = 1; i <= samples; ++i) {
+        const float t = static_cast<float>(i) / samples;
+        const float x = lip.x + (marker.x - lip.x) * t, y = lip.y + (marker.y - lip.y) * t;
+        const auto hit = World::Trace({x, y, top + shape.maxStep}, {x, y, top - maxDrop}, {}, false);
+        if (!hit.blocked || hit.normal.z < shape.walkableZ || hit.loc.z > floor + shape.maxStep)
+            return false;
+        floor = hit.loc.z;
+    }
+    if (top - floor <= shape.maxStep || std::fabs(marker.z - floor) > shape.halfHeight)
+        return false;
+    for (const World::Vec offset : {World::Vec{shape.radius, 0, 0}, {-shape.radius, 0, 0},
+                                    {0, shape.radius, 0}, {0, -shape.radius, 0}}) {
+        float z;
+        if (!ProbeFloor(marker.x + offset.x, marker.y + offset.y, floor, z) || std::fabs(z - floor) > shape.maxStep)
+            return false;
+    }
+    landing = {marker.x, marker.y, floor + shape.halfHeight};
+    // As in the walking sweep, lift the bottom by one step for sloping ground.
+    const float lift = shape.maxStep * 0.5f;
+    World::Vec ext{shape.radius, shape.radius, shape.halfHeight - lift};
+    World::Vec start{lip.x, lip.y, lip.z + lift + 2.f};
+    World::Vec over{marker.x, marker.y, start.z};
+    World::Vec end{landing.x, landing.y, landing.z + lift + 2.f};
+    return !World::Trace(start, over, ext, true).blocked && !World::Trace(over, end, ext, true).blocked;
+}
 
 bool ClearBetween(const World::Vec& fromCentre, const World::Vec& toCentre)
 {

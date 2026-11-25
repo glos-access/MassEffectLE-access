@@ -40,6 +40,8 @@ struct Entity {
     std::string tip;    // placeables: the HUD line under the reticle when aimed at it ("Open", "To Presidium")
     bool usable = false; // a person the player can select (the use reticle): talks or acts when used
     std::string objective; // MapNote only: the active journal task this marker points to, else empty
+    bool otherAreaMap = false; // navigation marker shown beyond the active area map
+    bool transition = false; // authored area-map transition
     Vec pos;
 };
 
@@ -57,6 +59,7 @@ struct PlayerView {
     bool onGround = false;  // wheels on the ground
     int pitch = 0, roll = 0; // hull, degrees (for the log)
     float speed = 0;        // 2D, units per second
+    float verticalSpeed = 0; // signed, units per second
     bool cameraSteering = false; // the "camera-relative" Mako steering option: input is turned by the view
     float throttleIn = 0, steeringIn = 0; // what the vehicle received last (Vehicle.Throttle/Steering)
     float forwardVel = 0;   // along the hull, units per second (negative backing up)
@@ -87,6 +90,8 @@ struct Selection {
 };
 /// False when nothing is selected.
 bool CurrentSelection(Selection& out);
+/// Check the game's interaction range for a live actor returned by Locate this tick.
+bool WithinUseRange(void* actor);
 
 /// Every scannable actor in the visible levels (persistent + streamed-in and visible).
 std::vector<Entity> Census();

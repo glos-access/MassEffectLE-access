@@ -465,6 +465,17 @@ UObject* CurrentAreaMap(ABioPlayerController* pc, const std::vector<ULevelBase*>
 
 UObject* gCensusAreaMap = nullptr; // CurrentAreaMap for the census in progress
 
+// A contiguous area can be drawn on several numbered maps, e.g. MapWAR40_01
+// through MapWAR40_05 on the Feros skyway. Keep unrelated map names distinct.
+bool SameMapArea(const std::string& a, const std::string& b)
+{
+    const auto split = a.rfind('_');
+    return split != std::string::npos && split > 0 && b.rfind('_') == split &&
+           a.compare(0, split, b, 0, split) == 0 && a.size() > split + 1 && b.size() > split + 1 &&
+           a.find_first_not_of("0123456789", split + 1) == std::string::npos &&
+           b.find_first_not_of("0123456789", split + 1) == std::string::npos;
+}
+
 // `self` = what the player controls (Shepard or the vehicle), never listed; `player` =
 // Shepard, whose squad and behavior the rest is judged from.
 void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* player, std::vector<Entity>& out)
@@ -582,8 +593,26 @@ void Classify(AActor* a, ABioPlayerController* pc, AActor* self, ABioPawn* playe
         // "mapj_" notes (Harkin, Wong, Septimus...) are linked: before or after their task, hidden.
         if (n->m_bLinkedToJournal ? n->m_nLinkedQuest <= 0 : !MapNoteConditionPasses(n, pc))
             return;
-        if (gCensusAreaMap && n->m_oAreaMap && !SameName(n->m_oAreaMap->Name, gCensusAreaMap->Name))
-            return;
+        constexpr unsigned char kRadarTransition = 14; // Engine.Actor.BRT_Transition
+        e.transition = n->m_bShowOnAreamap && n->m_eRadarType == kRadarTransition;
+        if (gCensusAreaMap && n->m_oAreaMap && !SameName(n->m_oAreaMap->Name, gCensusAreaMap->Name)) {
+            if (!n->m_bShowOnAreamap || (!e.transition && n->m_nLinkedQuest <= 0))
+                return;
+            if (!SameMapArea(gCensusAreaMap->GetName(), n->m_oAreaMap->GetName())) {
+                // A visible neighbouring level can start before the active map changes
+                // (Feros: skyway MapWAR40 to facility MapWAR50). Include its nearby
+                // navigation notes while approaching the entrance from either side.
+                constexpr float kNearbyNavigationNote = 10000.f; // 100 metres in 3D
+                AActor* at = self ? self : player;
+                if (!at)
+                    return;
+                const auto& p = at->Location;
+                const float dx = p.X - e.pos.x, dy = p.Y - e.pos.y, dz = p.Z - e.pos.z;
+                if (dx * dx + dy * dy + dz * dz > kNearbyNavigationNote * kNearbyNavigationNote)
+                    return;
+            }
+            e.otherAreaMap = true;
+        }
         e.kind = Kind::MapNote;
         e.name = n->m_sMapNoteName ? GameUI::StringRef(n->m_sMapNoteName) : std::string();
         if (e.name.empty())
@@ -749,6 +778,7 @@ bool Player(PlayerView& out)
     if (out.vehicle) {
         out.bodyYaw = pawn->Rotation.Yaw;
         out.speed = std::sqrt(pawn->Velocity.X * pawn->Velocity.X + pawn->Velocity.Y * pawn->Velocity.Y);
+        out.verticalSpeed = pawn->Velocity.Z;
         out.cameraSteering = pc->bUseCameraRelativeVehicleSteering;
         auto* v = static_cast<ASVehicle*>(pawn);
         out.throttleIn = v->Throttle;
@@ -796,6 +826,17 @@ bool LeaveCoverIfIn(Vec& away)
     return true;
 }
 
+bool WithinUseRange(void* actor)
+{
+    auto* a = static_cast<AActor*>(actor);
+    APawn* self = ControlledPawn();
+    if (!self || !a || !a->oBioComponent || !a->oBioComponent->IsA(GAME_CLASS(UBioActorBehavior)))
+        return false;
+    UBioActorBehavior_execIsWithinUseRange_Parms r{};
+    r.vRefLocation = self->Location;
+    return GameUI::Call(a->oBioComponent, "Function SFXGame.BioActorBehavior.IsWithinUseRange", &r) && r.ReturnValue;
+}
+
 bool CurrentSelection(Selection& out)
 {
     out = Selection{};
@@ -817,9 +858,7 @@ bool CurrentSelection(Selection& out)
     p.oSourcePawnBehav = player->m_oBehavior;
     if (GameUI::Call(b, "Function SFXGame.BioActorBehavior.GetTargetTipText", &p))
         out.tip = GameUI::TakeFString(p.strTip);
-    UBioActorBehavior_execIsWithinUseRange_Parms r{};
-    r.vRefLocation = self->Location;
-    out.inUseRange = GameUI::Call(b, "Function SFXGame.BioActorBehavior.IsWithinUseRange", &r) && r.ReturnValue;
+    out.inUseRange = WithinUseRange(a);
     return true;
 }
 
@@ -1062,7 +1101,9 @@ TraceHit Trace(const Vec& start, const Vec& end, const Vec& extent, bool actors)
     hit.normal = ToVec(n);
     if (AActor* by = p.ReturnValue) {
         hit.by = by;
-        hit.soft = by->IsA(GAME_CLASS(ABioDoor)) || by->IsA(GAME_CLASS(APawn));
+        // Vehicles are pawns too. A parked Mako blocks Shepard's walking route.
+        hit.soft = by->IsA(GAME_CLASS(ABioDoor)) ||
+                   (by->IsA(GAME_CLASS(APawn)) && !by->IsA(GAME_CLASS(ABioVehicleBase)));
         hit.mover = by->IsA(GAME_CLASS(AInterpActor)) || by->IsA(GAME_CLASS(ABioDoor));
     }
     return hit;

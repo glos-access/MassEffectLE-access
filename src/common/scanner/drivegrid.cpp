@@ -75,6 +75,8 @@ std::vector<World::Vec> gDropEnds; // the finished route's legs that run along a
 Status gStatus = Status::Idle;
 World::Vec gGoal;
 float gReach = 0;
+float gGoalHalfHeight = -1.f; // streaming trigger height tolerance, negative for ordinary destinations
+float gHullHeight = 0.f;
 std::vector<World::Hazard> gHazards;
 std::vector<World::Vec> gBlocked;
 std::vector<Node> gNodes;
@@ -114,7 +116,16 @@ void MarkCell(float x, float y, Mark m)
 
 int Bucket(float z) { return static_cast<int>(std::floor(z / kZBucket)); }
 
-float Heuristic(const World::Vec& p) { return Geo::Dist2D(p, gGoal); }
+float HeightMiss(const World::Vec& p)
+{
+    return gGoalHalfHeight < 0.f ? 0.f : std::max(0.f, std::fabs(p.z + gHullHeight - gGoal.z) - gGoalHalfHeight);
+}
+
+float Heuristic(const World::Vec& p)
+{
+    float horizontal = Geo::Dist2D(p, gGoal);
+    return horizontal + HeightMiss(p);
+}
 
 bool gEscape = false; // the Mako starts in lava: lava cells only cost more, so it can drive out
 
@@ -130,6 +141,26 @@ bool IsAutoDoor(void* actor)
             LOG_INFO("DriveGrid: a door (in %s) opens by itself: driving through it", World::ActorPackage(actor).c_str());
     }
     return it->second;
+}
+
+// Where traces met doors that open by themselves, kept across searches (doors stay put): the driver
+// slows for them, as a door opening at boost speed is a wall (Feros' skyway, BIOA_WAR40, 2026-11-20).
+std::vector<World::Vec> gDoorSpots;
+constexpr float kDoorSpotApart = 300.f;
+constexpr size_t kMaxDoorSpots = 64;
+
+// IsAutoDoor for a trace's blocker, noting where the trace met it.
+bool PassDoor(const World::TraceHit& h)
+{
+    if (!h.blocked || !IsAutoDoor(h.by))
+        return false;
+    for (const World::Vec& q : gDoorSpots)
+        if (Geo::Dist2D(q, h.loc) < kDoorSpotApart)
+            return true;
+    if (gDoorSpots.size() >= kMaxDoorSpots)
+        gDoorSpots.erase(gDoorSpots.begin());
+    gDoorSpots.push_back(h.loc);
+    return true;
 }
 
 // Extra cost per unit of distance for ground over a lava box: the lower above the lava, the more.
@@ -206,7 +237,7 @@ bool Ground(float x, float y, float refZ, float& z)
     if (h.blocked && h.loc.z > top - 5.f)
         h = World::Trace({px, py, refZ + kLowProbeUp}, {px, py, refZ - kProbeDown}, {}, false);
     // A closed door that opens by itself is no ground: probe on from inside it to the floor under it.
-    for (int i = 0; i < 4 && h.blocked && IsAutoDoor(h.by); i++)
+    for (int i = 0; i < 4 && PassDoor(h); i++)
         h = World::Trace({px, py, h.loc.z - 5.f}, {px, py, refZ - kProbeDown}, {}, false);
     // Climbing probes start high: under a roof (a garage, a tunnel: Feros' skyway, BIOA_WAR40
     // 2026-11-18) they land on top of it, and every step out reads as a cliff. Ground over the
@@ -215,7 +246,7 @@ bool Ground(float x, float y, float refZ, float& z)
     if (gClimb && (!h.blocked || h.loc.z > (band + 1) * kProbeBand + kProbeUp || h.normal.z < gGroundZ)) {
         const float lowTop = (band + 1) * kProbeBand + kProbeUp;
         World::TraceHit low = World::Trace({px, py, lowTop}, {px, py, refZ - kProbeDown}, {}, false);
-        for (int i = 0; i < 4 && low.blocked && IsAutoDoor(low.by); i++)
+        for (int i = 0; i < 4 && PassDoor(low); i++)
             low = World::Trace({px, py, low.loc.z - 5.f}, {px, py, refZ - kProbeDown}, {}, false);
         if (low.blocked && low.loc.z < lowTop - 5.f && low.normal.z >= gGroundZ)
             h = low;
@@ -281,7 +312,7 @@ bool Drivable(const World::Vec& a, const World::Vec& b)
     // and structures (the ground probes judge the slope itself).
     World::TraceHit h = World::Trace({a.x, a.y, a.z + kSweepLift}, {b.x, b.y, b.z + kSweepLift},
                                      gClimb ? kClimbSweepExtent : kSweepExtent, false);
-    if (h.blocked && h.normal.z < (gClimb ? kClimbGroundZ : kSweepWallZ) && !IsAutoDoor(h.by)) {
+    if (h.blocked && h.normal.z < (gClimb ? kClimbGroundZ : kSweepWallZ) && !PassDoor(h)) {
         gLastWhy = kWall;
         gWhyWall++;
         return false;
@@ -430,7 +461,7 @@ void Finish(bool reached)
 } // namespace
 
 void Begin(const World::Vec& from, const World::Vec& goal, float reach, std::vector<World::Hazard> hazards,
-           std::vector<World::Vec> blocked, bool climb)
+           std::vector<World::Vec> blocked, bool climb, float goalHalfHeight)
 {
     Cancel();
     gClimb = climb;
@@ -439,6 +470,7 @@ void Begin(const World::Vec& from, const World::Vec& goal, float reach, std::vec
     gMaxGrade = climb ? kClimbMaxGrade : kMaxGrade;
     gGoal = goal;
     gReach = reach;
+    gGoalHalfHeight = goalHalfHeight;
     gBlocked.clear();
     for (World::Vec& b : blocked) // never wall in the start
         if (Geo::Dist2D(b, from) > kBlockedRadius + 300.f)
@@ -456,6 +488,7 @@ void Begin(const World::Vec& from, const World::Vec& goal, float reach, std::vec
     // The ground under the hull, snapped to the lattice the search walks.
     World::TraceHit floor = World::Trace(from, {from.x, from.y, from.z - 1000.f}, {}, false);
     const float groundZ = floor.blocked ? floor.loc.z : from.z - 100.f;
+    gHullHeight = std::clamp(from.z - groundZ, 0.f, 300.f);
     gEscape = InHazard({from.x, from.y, groundZ});
     if (gEscape)
         LOG_INFO("DriveGrid: starting in lava: the way out is open, lava only costs more");
@@ -497,7 +530,7 @@ Status Step(int traceBudget)
             gBestH = h;
             gBest = i;
         }
-        if (h <= gReach) {
+        if (h <= gReach && HeightMiss(p) == 0.f) {
             gBest = i;
             Finish(true);
             return gStatus;
@@ -559,6 +592,8 @@ bool AlongDrop(const World::Vec& legEnd)
             return true;
     return false;
 }
+
+const std::vector<World::Vec>& DoorSpots() { return gDoorSpots; }
 
 float MaxGrade() { return kMaxGrade; }
 

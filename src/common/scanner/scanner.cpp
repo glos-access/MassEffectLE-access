@@ -51,6 +51,7 @@ struct Item {
     void* actor = nullptr;
     int index = -1;
     Kind kind = Kind::Person;
+    bool transition = false;
     std::string label; // name, numbered when several share it
     std::string state;
     std::string tip; // the reticle's line for it: action or scripted label (elevator destination)
@@ -174,11 +175,12 @@ std::vector<Item> Collect(Category c, const World::Vec& from)
         it.actor = e->actor;
         it.index = e->index;
         it.kind = e->kind;
+        it.transition = e->transition;
         it.label = baseName(*e);
         if (total[it.label] > 1)
             it.label += " " + std::to_string(++seen[it.label]);
         it.state = StateWord(*e);
-        it.tip = e->tip;
+        it.tip = e->otherAreaMap ? Vocab::ScanOtherMap : e->tip;
         it.objective = e->objective;
         if (auto o = objectiveOf.find(e); it.objective.empty() && o != objectiveOf.end())
             it.objective = o->second;
@@ -382,6 +384,8 @@ void ToggleWalk()
         return;
     }
     AutoWalk::Target t;
+    t.vehicle = it->kind == Kind::Vehicle;
+    t.transition = it->transition;
     t.actor = it->actor;
     t.index = it->index;
     t.pos = it->pos;

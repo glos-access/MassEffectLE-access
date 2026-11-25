@@ -23,7 +23,7 @@ enum class Status { Idle, Running, Found, Partial, Failed };
 /// `climb`: slopes up to about 60 degrees are drivable, at a cost that grows with the grade (the
 /// gentlest way out of a basin the normal search found walled in; steep legs need the jump jets).
 void Begin(const World::Vec& from, const World::Vec& goal, float reach, std::vector<World::Hazard> hazards,
-           std::vector<World::Vec> blocked, bool climb = false);
+           std::vector<World::Vec> blocked, bool climb = false, float goalHalfHeight = -1.f);
 
 /// The grade (rise over run) above which a leg of a route counts as a climb.
 float MaxGrade();
@@ -38,6 +38,10 @@ const std::vector<World::Vec>& Path();
 /// The route leg ending at this point runs within 8 m of a drop-off (a road along a cliff): the
 /// driver keeps it slow, since a spin there goes over the edge.
 bool AlongDrop(const World::Vec& legEnd);
+
+/// Where searches met doors that open by themselves as the Mako comes near (kept across searches):
+/// the driver slows before one on its route so it has time to open.
+const std::vector<World::Vec>& DoorSpots();
 
 /// Cells the last search expanded (a search that dies within a few: the start had no ground).
 int Expansions();
