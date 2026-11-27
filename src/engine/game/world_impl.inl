@@ -1505,6 +1505,17 @@ bool ApplySpot(StreamGate& g, const std::vector<StreamGate>& all, const std::vec
 
 } // namespace
 
+bool GateAppliesAt(const StreamGate& gate, const std::vector<StreamGate>& all, const Vec& from, const Vec& p)
+{
+    if (!Encompasses(gate.actor, p))
+        return false;
+    for (const StreamGate& other : all)
+        if (other.actor != gate.actor && InGate(other, p) && Encompasses(other.actor, p) &&
+            (other.priority >= gate.priority || (InGate(other, from) && Encompasses(other.actor, from))))
+            return false;
+    return true;
+}
+
 // Volumes that stream in missing chunks and span the height of `from` (and of `p` when `spanTarget`),
 // least straight-line detour first; one the player stands in, before all. None costing over maxCost.
 // Each comes as the part of it where the game would apply it (ApplySpot); one it never would is left out.

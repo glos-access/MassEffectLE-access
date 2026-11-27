@@ -386,7 +386,7 @@ void WriteMap(const std::vector<World::Vec>& route)
              maxY - minY + 1, maxX - minX + 1, minX, maxX, minY, maxY);
 }
 
-void Finish(bool reached)
+size_t BuildPath()
 {
     std::vector<World::Vec> raw;
     std::vector<bool> edge; // near a drop-off
@@ -434,6 +434,12 @@ void Finish(bool reached)
         }
         gPath.assign(out.begin() + 1, out.end()); // the first point is where the Mako stands
     }
+    return raw.size();
+}
+
+void Finish(bool reached)
+{
+    const size_t cells = BuildPath();
     if (reached)
         gStatus = Status::Found;
     else
@@ -442,7 +448,7 @@ void Finish(bool reached)
     gEndDist = Heuristic(end);
     LOG_INFO("DriveGrid: %s after %d expansions (%d traces), %zu cells, %zu legs, ending %.0f m from the goal at "
              "(%.0f, %.0f, %.0f); rejected steps: no ground %d, steep %d, wall %d, lava %d",
-             reached ? "found" : (gPath.empty() ? "failed" : "partial"), gExpansions, gTraces, raw.size(),
+             reached ? "found" : (gPath.empty() ? "failed" : "partial"), gExpansions, gTraces, cells,
              gPath.size(), Heuristic(end) / 100.f, end.x, end.y, end.z, gWhyNoGround, gWhySteep, gWhyWall, gWhyHazard);
     WriteMap(gPath);
     gReachedCells.clear();
@@ -455,7 +461,8 @@ void Finish(bool reached)
     gOpen = {};
     gIndex.clear();
     gProbe.clear();
-    gNodes.clear();
+    if (!gExhausted)
+        gNodes.clear();
 }
 
 } // namespace
@@ -602,6 +609,44 @@ int Expansions() { return gExpansions; }
 float EndDistance() { return gEndDist; }
 
 bool Exhausted() { return gStatus == Status::Partial || gStatus == Status::Failed ? gExhausted : false; }
+
+bool RampGate(const World::Vec& goal, const std::vector<void*>& used, World::StreamGate& out)
+{
+    if (!Exhausted())
+        return false;
+    const auto gates = World::StreamGates();
+    const float initialHeight = std::fabs(goal.z - gStartPos.z);
+    float best = INFINITY;
+    int bestNode = -1;
+    for (const World::StreamGate& gate : gates) {
+        if (gate.missing.empty() || std::find(used.begin(), used.end(), gate.actor) != used.end())
+            continue;
+        for (size_t i = 1; i < gNodes.size(); ++i) {
+            const Node& node = gNodes[i];
+            World::Vec p = node.p;
+            p.z += gHullHeight;
+            const float height = std::fabs(goal.z - p.z);
+            if (!node.closed || height + kHalf >= initialHeight || !World::InGate(gate, p, -kHalf / 2.f))
+                continue;
+            const float score = Geo::Dist2D(p, goal) + height * 3.f + node.g * 0.25f;
+            if (score >= best || !World::GateAppliesAt(gate, gates, gStartPos, p))
+                continue;
+            best = score;
+            bestNode = static_cast<int>(i);
+            out = gate;
+            out.centre = p;
+            out.extent = {kHalf, kHalf, kHalf};
+        }
+    }
+    if (bestNode < 0)
+        return false;
+    gBest = bestNode;
+    BuildPath();
+    gNodes.clear();
+    gStatus = Status::Found;
+    gEndDist = 0;
+    return true;
+}
 
 bool Touches(const World::Vec& centre, const World::Vec& extent, float margin)
 {

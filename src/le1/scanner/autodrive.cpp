@@ -34,6 +34,7 @@ namespace AutoDrive {
 namespace {
 
 constexpr float kArriveReach = 1500.f;     // 2D distance that counts as arrived (15 m)
+constexpr float kMarkerHeight = 450.f;     // allow a marker above the road, but not on the next deck
 constexpr float kGateMargin = 1200.f;      // a closed gate this near the reached area walls it in
 constexpr float kGateMinWidth = 450.f;     // ...if at least this wide (the hull is about 3 m)
 constexpr int kPlanTraces = 1500;          // raycasts per frame the planner may spend
@@ -351,7 +352,7 @@ void Plan(const World::Vec& from, bool climb = false, bool hold = true)
         LOG_INFO("AutoDrive:   %s%s at (%.0f, %.0f, %.0f) half (%.0f, %.0f, %.0f)", h.why.c_str(), h.shaped ? " [brush]" : "", h.centre.x, h.centre.y,
                  h.centre.z, h.extent.x, h.extent.y, h.extent.z);
     DriveGrid::Begin(from, goal, reach, gHazards, gStuckSpots, climb,
-                     gGating ? gGate.extent.z + kStreamHull : -1.f);
+                     gGating ? gGate.extent.z + kStreamHull : (gTarget.matchFloor ? kMarkerHeight : -1.f));
     if (hold || gNext >= gRoute.size())
         gPhase = Phase::Plan;
     else if (gPhase == Phase::Plan || gPhase == Phase::Reverse)
@@ -589,7 +590,7 @@ void Start(const Target& target)
         return;
     }
     const float d = Geo::Dist2D(pv.pos, goal);
-    if (d < kArriveReach) {
+    if (d < kArriveReach && (!gTarget.matchFloor || std::fabs(goal.z - pv.pos.z) <= kMarkerHeight)) {
         Speech::Speak(Vocab::WalkArrived(gTarget.name), true);
         return;
     }
@@ -731,7 +732,7 @@ bool Steer(const World::MoveAxes& real, World::MoveAxes& inj)
         return false;
     }
     const float d = Geo::Dist2D(pv.pos, goal);
-    if (d < kArriveReach) {
+    if (d < kArriveReach && (!gTarget.matchFloor || std::fabs(goal.z - pv.pos.z) <= kMarkerHeight)) {
         LOG_INFO("AutoDrive: arrived at %s", gTarget.name.c_str());
         Speech::Speak(Vocab::WalkArrived(gTarget.name), true);
         Brake(now);
@@ -1138,9 +1139,25 @@ void OnTick(bool scannerActive)
     }
     if (!gPlanning || gRetryAt)
         return;
-    const DriveGrid::Status st = DriveGrid::Step(kPlanTraces);
+    DriveGrid::Status st = DriveGrid::Step(kPlanTraces);
     if (st != DriveGrid::Status::Running)
         gPlanning = false; // Plan() below may start the next one
+    // At the Feros weigh station the first ramp turns away from ExoGeni and
+    // streams in the next deck. The base marker itself has no drivable approach
+    // until then. Use a cell reached by this search inside an applicable trigger.
+    if (gTarget.matchFloor && !gPlanFromEnd && !gClimbPlan && DriveGrid::Exhausted()) {
+        World::Vec goal;
+        World::StreamGate ramp;
+        if (TargetPos(goal) && std::fabs(goal.z - gPlanFrom.z) > kMarkerHeight &&
+            DriveGrid::RampGate(goal, gUsedGates, ramp)) {
+            LOG_INFO("AutoDrive: taking the ramp via (%.0f, %.0f, %.0f) to stream in %s",
+                     ramp.centre.x, ramp.centre.y, ramp.centre.z, ramp.missing.front().c_str());
+            gGate = std::move(ramp);
+            gGating = true;
+            gGateInAt = 0;
+            st = DriveGrid::Status::Found;
+        }
+    }
     // Walled in by slopes the normal search refuses (and no closed gate to blame): look for the
     // gentlest way up instead, as a sighted driver charges the slope with the jump jets.
     // Also when the search ran out of time rather than ground but stopped close by: a target on a

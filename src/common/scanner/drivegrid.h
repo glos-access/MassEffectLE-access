@@ -50,6 +50,10 @@ int Expansions();
 /// out of its expansion budget.
 bool Exhausted();
 
+/// After an exhausted search, find a reached hull position on the way up/down where a
+/// streaming volume will take over and replace Path() with the route to that cell.
+bool RampGate(const World::Vec& goal, const std::vector<void*>& used, World::StreamGate& out);
+
 /// After a finished search: how far (2D) its route's end, the reached cell nearest the goal, is from it.
 float EndDistance();
 

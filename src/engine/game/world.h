@@ -201,6 +201,7 @@ std::string StreamingLevelsText();
 
 /// Is the point inside the gate's box (with `margin` slack)?
 bool InGate(const StreamGate& g, const Vec& p, float margin = 0.f);
+bool GateAppliesAt(const StreamGate& gate, const std::vector<StreamGate>& all, const Vec& from, const Vec& p);
 
 // ---- deadly places (auto-drive keeps out of them) ----
 

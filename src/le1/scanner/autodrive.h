@@ -23,6 +23,7 @@ struct Target {
     int index = -1;
     World::Vec pos;   // last known position (used if the actor goes away)
     std::string name;
+    bool matchFloor = false; // transition or marker on another area map
 };
 
 /// Start driving to target (replaces any drive in progress). Only while in a vehicle.
