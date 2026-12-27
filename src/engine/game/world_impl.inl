@@ -496,6 +496,10 @@ UObject* CurrentAreaMap(ABioPlayerController* pc, const std::vector<ULevelBase*>
 
 UObject* gCensusAreaMap = nullptr; // CurrentAreaMap for the census in progress
 
+#ifdef GAMELE1
+#include "game/exit_console_impl.inl"
+#endif
+
 // A contiguous area can be drawn on several numbered maps, e.g. MapWAR40_01
 // through MapWAR40_05 on the Feros skyway. Keep unrelated map names distinct.
 bool SameMapArea(const std::string& a, const std::string& b)
@@ -1050,6 +1054,9 @@ std::vector<Entity> Census()
                          proxy->GetFullName(false), std::sqrt(bestD));
         }
     }
+#ifdef GAMELE1
+    LabelStationExit(gCensusAreaMap, proxies, out);
+#endif
     if (AActor* at = self ? static_cast<AActor*>(self) : player)
         AddDestination(pc, at, out);
     // Background crew and guards nobody can talk to are clutter to a listener: only people the use
