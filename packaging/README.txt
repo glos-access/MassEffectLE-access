@@ -1,6 +1,6 @@
 @LE1ACCESS_PACKAGE@
 Screen reader accessibility for Mass Effect 1, Legendary Edition, and the Legendary Edition launcher.
-Private test build: please do not share it.
+Controls and troubleshooting: https://github.com/glos-access/MassEffectLE-access#first-steps
 
 
 Requirements
@@ -35,6 +35,9 @@ options (Properties, General) to:  -game 1 -autoterminate
 
 
 Reporting a problem
+
+https://github.com/glos-access/MassEffectLE-access/issues
+Check your logs for personal information before posting them publicly.
 
 Say what you did, what you heard and what you expected, and attach these files from
 Game\ME1\Binaries\Win64\ASI:

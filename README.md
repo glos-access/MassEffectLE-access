@@ -13,8 +13,9 @@ is available for two opening sequences.
 ## Install
 
 You need the Steam version of Mass Effect Legendary Edition and a running screen
-reader such as NVDA, JAWS or Narrator. These instructions use a built
-`LE1Access-*.zip` package. GitHub's **Download ZIP** contains source code. To make
+reader such as NVDA, JAWS or Narrator. Download the `LE1Access-*.zip` package
+under **Assets** on the [latest release page](https://github.com/glos-access/MassEffectLE-access/releases/latest).
+GitHub's **Download ZIP** contains source code. To make
 an installable package yourself, see [Build from source](#build-from-source).
 
 1. Close the game and its launcher.
